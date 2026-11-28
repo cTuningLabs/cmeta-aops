@@ -430,6 +430,66 @@ def install_release(tool, ctx, params, cmd, spec):
 
 
 # Windows search distributions need their Java entrypoints: vendor .bat files corrupt ! in paths.
+
+def install_rarlab(tool, ctx, params, binary, release, version):
+    """
+    RARLAB's command-line `rar` or `unrar` (binary) into the tool's cache entry, from the package of this system named
+    in `release` (the block of tool/rar's _desc.yaml, pinned by SHA-256 - RARLAB publishes no checksums):
+
+        urls:   ['https://www.rarlab.com/rar/{file}']
+        files:  {<os>-<uarch>: 'rarlinux-x64-{rar_version}.tar.gz', ...}   ({rar_version} = 7.23 -> 723)
+        sha256: {<version>: {<os>-<uarch>: <SHA-256>}}
+
+    Linux / macOS: the .tar.gz holds rar/rar and rar/unrar (unpacked whole, with the licence). Windows: the WinRAR
+    package of that version, from which 7-Zip (global 7z of install_uses) takes UnRAR.exe, Rar.exe and License.txt -
+    the package is not run and nothing is installed in the system. A system the release has no package for: 16 (the
+    tool's install_cmd, else its install_help_text).
+    """
+
+    host = ctx['tasks']['global']['host']['os']
+    kind = f"{host['uname']}-{host['uarch']}"
+    files = release.get('files') or {}
+
+    if kind not in files:
+        return {'return': 16, 'install_cmd': None,
+                'error': f'RARLAB publishes no command-line {binary} package for {kind} (it does for: {", ".join(sorted(files))})'}
+
+    pinned = dict(release, files = {kind: files[kind].replace('{rar_version}', version.replace('.', ''))})
+    r = fetch_pinned(tool, ctx, params, pinned, kind, version)
+    if r['return'] > 0:
+        return r
+    package = r['path']
+
+    content = os.path.join(os.getcwd(), 'content')
+
+    if package.endswith('.exe'):
+        seven = (ctx['tasks']['global'].get('7z') or {}).get('path') or ''
+        if not os.path.isfile(seven):
+            return tool.cm.error('7-Zip (tool 7z) is needed to take UnRAR.exe and Rar.exe out of the WinRAR package')
+
+        os.makedirs(content, exist_ok = True)
+        p = subprocess.run([seven, 'x', '-y', '-o' + content, package, 'UnRAR.exe', 'Rar.exe', 'License.txt'],
+                           capture_output = True, stdin = subprocess.DEVNULL)
+        if p.returncode != 0:
+            return tool.cm.error(f'7-Zip could not unpack {os.path.basename(package)}: '
+                                 + (p.stdout + p.stderr).decode('utf-8', 'replace')[-300:])
+        found = os.path.join(content, {'rar': 'Rar.exe', 'unrar': 'UnRAR.exe'}[binary])
+    else:
+        shutil.rmtree(os.path.join(content, 'rar'), ignore_errors = True)
+        os.makedirs(content, exist_ok = True)
+        found = _unpack_tree(package, 'rar/' + binary, content)
+        for name in ('rar', 'unrar'):
+            p = os.path.join(content, 'rar', name)
+            if os.path.isfile(p):
+                os.chmod(p, 0o755)
+
+    if not os.path.isfile(found):
+        return tool.cm.error(f'{os.path.basename(package)} was unpacked but {found} is missing')
+
+    os.remove(package)
+    return {'return': 0, 'install_cmd': None, 'found_path': found}
+
+
 def install_windows_search_launcher(launcher, kind):
     launcher = Path(launcher)
     script = launcher.parent / ('cmeta-' + kind + '.py')

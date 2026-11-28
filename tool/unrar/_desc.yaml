@@ -1,0 +1,42 @@
+authors: Grigori Fursin
+
+# RARLAB's command-line UnRAR - FREEWARE: lists, tests and extracts RAR archives (what Midnight Commander's urar and
+# other front ends call). It comes from the same RARLAB package as tool/rar: the package, its version and its SHA-256
+# pins are the block "release" of tool/rar's _desc.yaml (one place for both tools).
+names:
+  - unrar{{global.host.vars.file_ext_exe}}
+
+match_version:
+  - regex: '^[^\s]+'
+    group: 0
+
+cmd_get_version: '{{tool_path}} -iver'
+
+# An installed WinRAR (with its own licence) is found first and used as it is: its folder is never written to
+extra_paths:
+  windows:
+    - "C:\\Program Files\\WinRAR"
+    - "C:\\Program Files (x86)\\WinRAR"
+
+# The package of tool/rar (its default_version and pins)
+release_from: rar,10da2f98848c481f
+
+unpinned: 'installed from the package of tool/rar - its default_version and SHA-256 pins apply'
+
+# Windows: 7-Zip takes UnRAR.exe out of the WinRAR package (never run)
+install_uses:
+  windows:
+    - task: setup,a2f9b61079ce4333
+      name: 7z,c897d216e7d24eb8
+
+# A Linux without a RARLAB package (arm64): the distribution's own unrar (Ubuntu multiverse, Debian non-free,
+# Fedora RPM Fusion, Alpine community) - needs sudo
+install_cmd:
+  linux: '{{global.host.os_extra.install_cmd_sudo}}'
+
+requires_sudo:
+  linux: True
+
+install_help_text: |
+  RARLAB publishes UnRAR for Linux x64, macOS (arm64, x64) and Windows x64 (inside WinRAR's package), not for this
+  system; the distribution's package "unrar" (or "unar", which also opens RAR archives) is the other way.

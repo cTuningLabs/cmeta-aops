@@ -2,6 +2,17 @@
 
 All notable changes to cMeta AOps are documented here, newest first.
 
+## DEV VERSION (0.87.0.1)
+- **tool/unrar (new) and an install for tool/rar: RARLAB's command-line UnRAR (freeware) and RAR (shareware).** An
+  installed copy is found first - PATH, and on Windows the folders of WinRAR (`extra_paths` for `rar`, `unrar` and
+  `winrar`): an installed WinRAR is used as it is, its folder and licence never written to. Else RARLAB's package
+  of the system goes into the tool's cache entry: `rarlinux-x64`, `rarmacos-arm`, `rarmacos-x64` (`rar` and `unrar`
+  with the licence), on Windows x64 the WinRAR package, from which 7-Zip takes `UnRAR.exe`, `Rar.exe` and
+  `License.txt` without running it. RARLAB publishes no checksums: the SHA-256 of each file is pinned in tool/rar's
+  `release:` block (7.23) and checked at every install; tool/unrar takes the package, version and pins from there.
+  `cx tool check-updates rar` reads the newest version from RARLAB's download page. Linux arm64 (no RARLAB package):
+  `unrar` from the distribution (sudo). The helper is `install_rarlab` of `category/tool/api/common_release.py`.
+
 ## 0.87.0
 - **Secrets: a value that cMeta makes, shown once when asked.** `cx secret store <alias> --generate` writes a new
   random 256-bit value instead of asking for one (owner-only, or sealed with `--password_protected`; a plain generated

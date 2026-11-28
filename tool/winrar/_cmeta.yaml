@@ -4,3 +4,16 @@ category: tool,c393ba5c6fa14f66
 copyright: 2025-2026 Grigori Fursin and cTuning Labs. See the COPYRIGHT and LICENSE files in the project root for details.
 creation_timestamp: '2026-01-09T13:14:50.790548+00:00'
 desc: "WinRAR archiver, detected on the host."
+last_update_timestamp: '2026-11-28T21:43:37.185150+00:00'
+last_generator:
+  method: agent
+  agent: Claude Code 2.1.332
+  via: cmeta 0.45.7
+  cmeta_task: run-ai
+  harness: claude
+  ai_run:
+    project: cc4b49b688493a7f::b76a37f677dd4ec8
+    conversation: 20261127-222100
+    run: 20261128-211926
+  by: Grigori Fursin
+  date: '2026-11-28'
