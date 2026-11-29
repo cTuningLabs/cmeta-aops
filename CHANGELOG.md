@@ -3,6 +3,10 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.87.0.1)
+- **task/run-vllm-server: found by a benchmark client.** The tag `llm-server` and the block `llm_server:` - the
+  frameworks it serves in InferenceX's words (`vllm`), the GPUs, the API, the word of the image, the port, its form
+  (`disagg: false`, `multinode: false`: aggregated on one node) and its parts (`roles: [all]`) - so a client finds
+  the server task of a configuration in the graph, never in a table.
 - **tool/unrar (new) and an install for tool/rar: RARLAB's command-line UnRAR (freeware) and RAR (shareware).** An
   installed copy is found first - PATH, and on Windows the folders of WinRAR (`extra_paths` for `rar`, `unrar` and
   `winrar`): an installed WinRAR is used as it is, its folder and licence never written to. Else RARLAB's package

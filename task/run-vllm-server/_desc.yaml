@@ -59,6 +59,19 @@ configs:
         type: int
         default: 0
 
+# What a client finds in the graph (the tag llm-server + this block, 2026-11-29): the serving frameworks this task
+# starts, in InferenceX's words (vllm), the GPUs its --gpu takes, the API, the word of the image, the port, the form
+# (aggregated: the vllm entries with disagg: true are another task's) and its one part
+llm_server:
+  frameworks: [vllm]
+  gpus: [nvidia, amd]
+  wire: openai
+  image_word: image
+  port: 8868
+  multinode: false
+  disagg: false
+  roles: [all]
+
 # Which of its words are the choices of a run, for people: the cMeta CLI builder (cserver.cmeta.cli) and help read it,
 # the engine never does. What each word means is the comment of its line in run() (api_v1.py).
 cli_help:
