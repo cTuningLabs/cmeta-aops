@@ -3,6 +3,12 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.87.0.1)
+- **program/test-ollama: a GPU run is a run on that GPU.** On an integrated GPU Ollama computed on the CPU and the
+  runs on `rocm` and `vulkan` said ok: its ROCm build had no rocBLAS for the GPU family and its Vulkan path drops an
+  integrated GPU unless `OLLAMA_IGPU_ENABLE` is set. The program now sets it for a GPU target (the GPU was asked
+  for), and fails when the model stays on the CPU (`size_vram` 0) or when the library of the target is not one
+  Ollama computes with (its "inference compute" lines) - with Ollama's own "dropping ..." reasons. An Ollama that
+  prints no such lines is not refused. Tests: `test_ollama_gpu_or_cpu.py`.
 - **task/set-wsl-network: the mode in use read from wslinfo's own line.** `wsl.exe` enters the caller's folder first and
   says so when that folder is gone for WSL (a USB drive that dropped out and came back: "chdir(/mnt/x/...) failed 19");
   that line was taken for the networking mode, and make-slurm-cluster stopped with "WSL is not in mirrored mode". Only a
