@@ -3,6 +3,11 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.87.0.1)
+- **task/set-wsl-network: the mode in use read from wslinfo's own line.** `wsl.exe` enters the caller's folder first and
+  says so when that folder is gone for WSL (a USB drive that dropped out and came back: "chdir(/mnt/x/...) failed 19");
+  that line was taken for the networking mode, and make-slurm-cluster stopped with "WSL is not in mirrored mode". Only a
+  line that is a mode counts now (`mode_in_use_of`), `wsl.exe` starts in the home folder, and a mode that cannot be read
+  is `?` with what WSL said (`mode_error`, a warning on the console). Tests: `test_set_wsl_network.py`.
 - **tool/aocc, tool/aocc-cpp: AOCC's archiver.** A program whose build makes a static library (lib-xopenme, which the
   nmm test programs link) stopped with AOCC at "tool_lib is not specified in compiler.features.paths": both tools now
   give `llvm-ar` of the installation (else its `ar`) as tool/clang does - tool/aocc-cpp gets an `api_v1.py` of its own
