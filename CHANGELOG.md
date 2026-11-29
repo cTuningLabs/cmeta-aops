@@ -3,6 +3,23 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.87.0.1)
+- **OpenCL on an AMD GPU without a system OpenCL runtime.** `target--opencl` sets up AMD's OpenCL runtime of AMD's
+  Python distribution of ROCm (`amd_gpu_runtime`: tool/rocm 10 or newer, without root) on Linux x86_64 when an
+  amdgpu GPU has no `/etc/OpenCL/vendors/amdocl*.icd` (a distribution's partial ROCm brings none); tool/rocm finds
+  the runtime of an installation in AMD's layouts (`features.opencl`) and, set up with `--with.opencl`, exports a
+  folder of ICD files beside it in OCL_ICD_VENDORS - the runtime and copies of the system's ICDs (Ubuntu's ocl-icd
+  ignored OCL_ICD_FILENAMES without /etc/OpenCL/vendors) - and its libraries on LD_LIBRARY_PATH.
+  `--use.target--opencl.skip_amd_runtime` skips it. Tests:
+  `test_amd_opencl_runtime.py`.
+- **`pip jax` on an AMD GPU without /opt/rocm: `jax[rocm10-device-<gfx>]`.** `rocm7-local` loads an AMD ROCm 7 from
+  /opt/rocm and is kept there; elsewhere (AMD's Python distribution of ROCm 10, a distribution's partial ROCm) JAX's
+  own ROCm 10 extra of the GPU family, with AMD's index added for the ROCm libraries it pulls
+  (`--with.rocm_channel`). Tests: `test_pip_jax_rocm10.py`.
+- **`pip vllm` on an AMD GPU family its ROCm wheels lack.** tool/pip-vllm shows the ROCm runtime the family they run
+  as (`rocm_runs_as:` of its `_desc.yaml`, only pairings seen to work: gfx1152 as gfx1151) through
+  HSA_OVERRIDE_GFX_VERSION, also when its entry is reused; the user's own override wins, `--with.gfx_override=no`
+  sets none. task/setup now calls `finish_dynamic_result` of a package's own tool (as `init2`, `check_params2`).
+  Tests: `test_pip_vllm_rocm_runs_as.py`.
 - **program/test-ollama: a GPU run is a run on that GPU.** On an integrated GPU Ollama computed on the CPU and the
   runs on `rocm` and `vulkan` said ok: its ROCm build had no rocBLAS for the GPU family and its Vulkan path drops an
   integrated GPU unless `OLLAMA_IGPU_ENABLE` is set. The program now sets it for a GPU target (the GPU was asked

@@ -1273,6 +1273,7 @@ class CTask(InitCTask):
             return r
 
         tool_api_code = r['tool_api_code']
+        tool_api_code2 = r.get('tool_api_code2')
         desc = r.get('desc') or {}
 
         # The features of a reused result are completed from the tool's current _desc.yaml: a key the
@@ -1298,7 +1299,17 @@ class CTask(InitCTask):
             )
             if self.cm.catch_error(r): return r
 
-            if 'result' in r: 
+            if 'result' in r:
+                result = r['result']
+                _result['result'] = result
+
+        # The hook of a package's own tool under a generic one (tool/pip-vllm under tool/pip), after the generic one's,
+        # as init2 and check_params2: what it exports for the steps that follow, also when the entry is reused
+        if tool_api_code2 and hasattr(tool_api_code2, 'finish_dynamic_result') and callable(getattr(tool_api_code2, 'finish_dynamic_result')):
+            r = tool_api_code2.finish_dynamic_result(ctx, result, params)
+            if self.cm.catch_error(r): return r
+
+            if 'result' in r:
                 result = r['result']
                 _result['result'] = result
 

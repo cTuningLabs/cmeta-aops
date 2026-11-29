@@ -11,7 +11,10 @@ accelerators come as PJRT plugins, chosen from the targets:
   cuda   jax[cuda13]       Linux; NVIDIA's CUDA 13 libraries from pip. Needs a CUDA 13 driver
                            and GPUs of compute capability 7.5 (Turing) or newer
          jax[cuda12]       Linux; for the other NVIDIA GPUs and for CUDA 12 drivers
-  rocm   jax[rocm7-local]  Linux x86_64, with the system's ROCm 7
+  rocm   jax[rocm7-local]  Linux x86_64, with an AMD ROCm 7 in /opt/rocm (what that plugin loads)
+         jax[rocm10-device-<gfx>]  Linux x86_64, everywhere else (AMD's Python distribution of ROCm 10,
+                           a distribution's partial ROCm): JAX's ROCm 10 plugin from PyPI with AMD's
+                           ROCm libraries for the GPU family from AMD's index (--with.rocm_channel)
   xpu    jax[oneapi]       Linux x86_64, not WSL2; Intel's oneAPI runtime from pip, running on
                            the Intel GPU's Level Zero driver (the xpu target sets up
                            tool/intel-gpu-runtime). An alpha release, validated on the Arc Pro
@@ -52,12 +55,24 @@ def old_intel_gpus(names):
     return old if intel and len(old) == len(intel) else []
 
 
+def opt_rocm_major(path = '/opt/rocm/.info/version'):
+    """The major version of an AMD ROCm installed in /opt/rocm, as its .info/version says it (7 for 7.0.2-56), else
+    None (no /opt/rocm; ROCm 10 lays out /opt/rocm/core-<version> and leaves no .info there)."""
+    try:
+        with open(path) as f:
+            m = re.match(r'\s*(\d+)\.', f.read())
+    except OSError:
+        return None
+    return int(m.group(1)) if m else None
+
+
 def jax_plugin(compute, uname, uarch, driver_cuda = None, gpu_arch_min = None, extras = None,
-               intel_gpus = (), wsl = False, any_intel_gpu = False):
+               intel_gpus = (), wsl = False, any_intel_gpu = False, rocm_gfx = None, rocm_opt_major = None):
     """
     The jax extras and the extra packages for the targets on this host: (extras, packages, error).
     driver_cuda is the driver's CUDA version (13.0), gpu_arch_min the compute capability of the
-    oldest GPU x 10 (50), intel_gpus the names of the GPUs that the xpu target found.
+    oldest GPU x 10 (50), intel_gpus the names of the GPUs that the xpu target found, rocm_gfx the
+    family of the AMD GPU (gfx1152), rocm_opt_major the major version of an AMD ROCm in /opt/rocm.
     """
     if extras:
         if isinstance(extras, str):
@@ -81,6 +96,12 @@ def jax_plugin(compute, uname, uarch, driver_cuda = None, gpu_arch_min = None, e
     if 'rocm' in compute:
         if not linux_x86:
             return None, [], 'JAX has a ROCm plugin for Linux x86_64 only'
+        # rocm7-local loads an AMD ROCm 7 from /opt/rocm; elsewhere - AMD's Python distribution of ROCm 10, a
+        # distribution's partial ROCm (Ubuntu 26.04's 7.1 packages: "Backend 'rocm' is not in the list of known
+        # backends", 2026-11-29) - JAX's ROCm 10 extra of the GPU family brings the ROCm libraries with it
+        # (the GPU family unknown: rocm7-local, as before)
+        if rocm_gfx and rocm_opt_major != 7:
+            return [f'rocm10-device-{rocm_gfx}'], [], None
         return ['rocm7-local'], [], None
 
     if 'xpu' in compute:
@@ -134,16 +155,30 @@ class CTool(InitCTool):
         xpu = _global.get('target--xpu', {}).get('features') or target.get('features', {}).get('xpu') or {}
         intel_gpus = [d.get('name', '') for d in xpu.get('devices', [])]
 
+        rocm = target.get('features', {}).get('rocm') or {}
+        rocm_gfx = rocm.get('gfx_first') or (rocm.get('gfx') or [None])[0]
+
         extras, packages, error = jax_plugin(compute, host['uname'], host.get('uarch'), driver_cuda,
                                              int(gpu_arch_min) if gpu_arch_min else None,
                                              _with.get('jax_extras'), intel_gpus,
                                              wsl = os.path.exists('/dev/dxg'),
-                                             any_intel_gpu = bool(_with.get('any_intel_gpu')))
+                                             any_intel_gpu = bool(_with.get('any_intel_gpu')),
+                                             rocm_gfx = rocm_gfx,
+                                             rocm_opt_major = opt_rocm_major() if 'rocm' in compute else None)
         if error:
             return self.cm.error(f'{error} (targets {",".join(compute)})')
 
         if extras and not _with.get('extras'):
             _with['extras'] = extras
+
+        # JAX's ROCm 10 extras pull AMD's ROCm libraries (rocm[libraries], rocm[device-<gfx>]): on AMD's index only
+        # (PyPI has no package of that name), so it is added to PyPI - unless the user chose the indexes
+        if any(str(x).startswith('rocm10') for x in (_with.get('extras') or [])):
+            channel = str(_with.get('rocm_channel') or 'stable').strip().lower()
+            index = f'https://{channel}.repo.amd.com/rocm/whl-next/'
+            post_flags = _with.get('post_flags') or ''
+            if index not in post_flags and '--index-url' not in post_flags:
+                _with['post_flags'] = (post_flags + ' --extra-index-url ' + index).strip()
 
         variations = _with.setdefault('variations', {})
         variations['compute'] = sorted(set(variations.get('compute', [])) | set(compute))
