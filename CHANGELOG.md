@@ -3,6 +3,12 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.87.0.1)
+- **tool/aocc, tool/aocc-cpp: AOCC's archiver.** A program whose build makes a static library (lib-xopenme, which the
+  nmm test programs link) stopped with AOCC at "tool_lib is not specified in compiler.features.paths": both tools now
+  give `llvm-ar` of the installation (else its `ar`) as tool/clang does - tool/aocc-cpp gets an `api_v1.py` of its own
+  for it. Tests: `test_tool_aocc_archiver.py`.
+- **task/run-llama-cpp-server: `--compute=vulkan` and `--compute=rocm`.** The server of an AMD (or any Vulkan) GPU:
+  tool/llama-cpp already takes the Vulkan and ROCm release builds for these targets, only the server's values did not.
 - **tool/rocm: a distribution's ROCm known by its release.** A ROCm from a distribution's packages (Ubuntu 26.04's
   ROCm 7.1.1: no `.info`, amd-smi says "ROCm version: N/A") was known by rocm-smi's own version, `4.0.0+unknown` -
   what every run summary showed, and what pinned AMD's MIGraphX wheels to a release that does not exist. After the

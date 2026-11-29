@@ -24,6 +24,16 @@ def truthy(value):
     return value is True or str(value).strip().lower() in ('true', '1', 'yes', 'on', 'accepted')
 
 
+def archiver(path_bin):
+    """The archiver of the installation, as tool/clang takes it: llvm-ar beside the compiler (AOCC ships it), else ar
+    there; None when there is none (a static library cannot be made then)."""
+    for name in ('llvm-ar', 'ar'):
+        path = os.path.join(path_bin, name)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
 class CTool(InitCTool):
     """
     """
@@ -37,7 +47,8 @@ class CTool(InitCTool):
                        paths: list,
                        params: dict,
     ):
-        """The folders of the installation the compiler belongs to (bin, and its parent with lib and include)."""
+        """The folders of the installation the compiler belongs to (bin, and its parent with lib and include), and its
+        archiver (tool_lib), which a static library of a program (lib-xopenme) is made with."""
         for p in paths:
             features = p.setdefault('features', {})
             fpaths = features.setdefault('paths', {})
@@ -46,6 +57,11 @@ class CTool(InitCTool):
             fpaths['qbin'] = self.cm.q(path_bin)
             fpaths['home'] = os.path.dirname(path_bin)
             fpaths['qhome'] = self.cm.q(fpaths['home'])
+            tool_lib = archiver(path_bin)
+            if not tool_lib:
+                return self.cm.error(f'no archiver (llvm-ar, ar) beside the compiler in "{path_bin}"')
+            fpaths['tool_lib'] = tool_lib
+            fpaths['qtool_lib'] = self.cm.q(tool_lib)
         return {'return': 0, 'paths': paths}
 
     ############################################################
