@@ -3,6 +3,21 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.87.0.1)
+- **tool/rocm: a distribution's ROCm known by its release.** A ROCm from a distribution's packages (Ubuntu 26.04's
+  ROCm 7.1.1: no `.info`, amd-smi says "ROCm version: N/A") was known by rocm-smi's own version, `4.0.0+unknown` -
+  what every run summary showed, and what pinned AMD's MIGraphX wheels to a release that does not exist. After the
+  installation's own words, the release is now what the package manager that installed the program records (dpkg,
+  then rpm: `package_release` in `api_v1.py`, run without a shell); a rocm-smi no package owns keeps its own version,
+  as before. Tests: `test_tool_rocm_release.py`.
+- **A version a setup falls back to is taken from its cache entry.** When the version a word chose ("latest",
+  "known") cannot be installed and setup falls back to the other one, an entry that holds exactly that version is
+  detected again - no new download and no new copy at every run (FastFlowLM's "latest" was a release tool/flm did not
+  know, and its pinned release went into a new entry at each run). `cached_installation` in `task/setup/upgrade.py`;
+  tests: `test_setup_fallback_reuse.py`.
+- **tool/flm: FastFlowLM 1.0.14** (2026-11-25), with the digests GitHub publishes for its Linux and Windows archives:
+  `--version=latest` takes it again.
+- **target--rocm: `gfx_first`**, the GPU family of GPU 0 as one word a `_desc.yaml` can name
+  (`{{global.target.features.rocm.gfx_first}}`: AMD's pip extras `device-<gfx>`), beside the list `gfx`.
 - **task/run-vllm-server: found by a benchmark client.** The tag `llm-server` and the block `llm_server:` - the
   frameworks it serves in InferenceX's words (`vllm`), the GPUs, the API, the word of the image, the port, its form
   (`disagg: false`, `multinode: false`: aggregated on one node) and its parts (`roles: [all]`) - so a client finds

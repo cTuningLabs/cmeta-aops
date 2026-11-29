@@ -621,6 +621,25 @@ def cached_tools(self, ctx, alias):
     return found
 
 
+def cached_installation(self, ctx, kwargs, version):
+    """
+    The program of a cache entry of this tool that holds exactly this version (its params.version), else None - for
+    a version a run falls back to, which an earlier run may have installed already. The entries are found under
+    the name the run asks for and under the tool's own alias or UID (a program names a tool "flm,<UID>",
+    "cx tool setup" "flm").
+    """
+    tool_read = kwargs.get('tool_read') or {}
+    names = []
+    for n in (kwargs.get('name'), tool_read.get('artifact_au')):
+        if n and n not in names:
+            names.append(n)
+    for n in names:
+        for found in self.cached_tools(ctx, n):
+            if str(found.get('version') or '') == str(version):
+                return found['path']
+    return None
+
+
 def _install_uses(self, ctx, desc):
     """The tools an install (and so an upgrade) needs on this OS: setup's common ones plus the tool's own."""
     uname = ctx['tasks']['global']['host']['os']['uname']

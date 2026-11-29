@@ -147,6 +147,30 @@ def release_of(chain, version_output):
     return None, None
 
 
+def package_release(chain, query):
+    """
+    The ROCm release a distribution's package manager records for a program it installed, for an installation whose
+    own files name none (Ubuntu 26.04: rocm-smi 7.1.1-0ubuntu1, no .info, amd-smi "ROCm version: N/A" - known by
+    rocm-smi's own 4.0.0+unknown until 2026-11-29). Distributions number their ROCm packages by AMD's release.
+    query(argv) answers what a command prints, None when it fails or is not there: dpkg first, then rpm, for each
+    path of the program's link chain in order. None when no package owns the program.
+    """
+    for p in chain:
+        version = None
+        owner = query(['dpkg-query', '-S', p])
+        if owner:
+            lines = [l for l in owner.splitlines() if l.strip() and not l.startswith('diversion ')]
+            package = lines[0].split(': ', 1)[0].split(',')[0].strip() if lines else ''
+            if package:
+                version = query(['dpkg-query', '-W', '-f=${Version}', package])
+        else:
+            version = query(['rpm', '-qf', '--qf', '%{VERSION}\n', p])
+        m = re.match(r'\s*(?:[0-9]+:)?([0-9]+\.[0-9]+(?:\.[0-9]+)*)', version or '')
+        if m:
+            return m.group(1)
+    return None
+
+
 def gfx_name(target_version):
     """The GPU family of the kernel's gfx_target_version (kfd): 110502 -> gfx1152, 90402 -> gfx942."""
     v = int(target_version)
@@ -204,6 +228,9 @@ class CTool(InitCTool):
                 continue
 
             release, _ = release_of(link_chain(path), lambda exe: self._output(exe, 'version', env, timeout))
+            if not release:
+                # a distribution's ROCm: the release its package manager records for the program
+                release = package_release(link_chain(path), self._query)
             if release:
                 output = f'ROCm release: {release}\n' + output
             found[xpath] = {'output': output}
@@ -295,6 +322,9 @@ class CTool(InitCTool):
             # the release of the installation itself; else, as before, what amd-smi on the PATH or in AMD's
             # folders says (a distribution's rocm-smi beside AMD's ROCm)
             rocm_version = release or self._rocm_version(path_bin, env, timeout)
+            if not rocm_version and not sdk:
+                # a distribution's ROCm that names no release itself: what its package manager records
+                rocm_version = package_release(link_chain(rocm_smi_path), self._query)
             if rocm_version:
                 features.setdefault('versions', {})['rocm'] = rocm_version
                 features['rocm_version'] = rocm_version
@@ -364,6 +394,23 @@ class CTool(InitCTool):
                 features['devices'] = devices
 
         return {'return':0, 'paths':paths}
+
+
+    ############################################################
+    def _query(self, argv):
+        """What a package manager's command prints (argv, no shell: dpkg's ${Version} stays as it is), None when
+        the program is not there or fails."""
+        import shutil
+        import subprocess
+        if not shutil.which(argv[0]):
+            return None
+        try:
+            r = subprocess.run(argv, stdin = subprocess.DEVNULL, stdout = subprocess.PIPE, stderr = subprocess.DEVNULL, timeout = 30)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if r.returncode != 0:
+            return None
+        return r.stdout.decode('utf-8', errors = 'replace').strip() or None
 
 
     ############################################################

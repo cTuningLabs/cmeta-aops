@@ -111,6 +111,9 @@ class CTask(InitCTask):
         gfx = gfx_from_kfd()
         if gfx:
             features['gfx'] = gfx
+            # the family of GPU 0, the one tool/pip installs for, as one word a _desc.yaml can name
+            # ({{global.target.features.rocm.gfx_first}}: AMD's pip extras "device-<gfx>")
+            features['gfx_first'] = gfx[0]
             for device, name in zip(features.get('devices', []), gfx):
                 device.setdefault('gfx', name)
 

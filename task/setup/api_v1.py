@@ -1016,7 +1016,17 @@ class CTask(InitCTask):
                     version = other
                     kwargs_copy['version'] = other
                     kwargs_copy.update(upgrade.split_version(other))
-                    r = self.install_tool(ctx, result, **kwargs_copy)
+
+                    # that version installed before, in an entry of its own: its installation detected again, not a
+                    # new download and one more copy on every run (FastFlowLM, 2026-11-29: "latest" was a release the
+                    # tool could not install, and 1.0.7 went into a new entry at each run)
+                    reused = upgrade.cached_installation(self, ctx, kwargs_copy, other)
+                    if reused:
+                        if con:
+                            print (f'{space}INFO: version {other} is installed in the cache already - {reused}')
+                        r = {'return': 0, 'found_path': reused}
+                    else:
+                        r = self.install_tool(ctx, result, **kwargs_copy)
 
             if not ignore_install_errors and self.cm.catch_error(r): return r
 
