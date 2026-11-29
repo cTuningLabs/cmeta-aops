@@ -3,6 +3,13 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.87.0.1)
+- **tool/opencl: a reused entry asks OpenCL again.** What OpenCL lists depends on the runtimes of the machine now and
+  on the environment of the run (an ICD a step before exported), so the platforms and devices of a reused entry are
+  probed again on every use (`finish_dynamic_result`; the entry's own stay when the library cannot be read). An entry
+  made before AMD's runtime was exported kept "no platform", and the opencl target failed until it was removed.
+- **target--opencl: detect-targets counts an AMD GPU of the kernel's ROCm interface on x86_64**, as it counts an Intel
+  GPU: `amd_gpu_runtime` brings AMD's runtime (the ROCm the rocm target uses); `--compute=auto` takes opencl only for a
+  program that supports no rocm. Tests: `test_amd_opencl_runtime.py`.
 - **OpenCL on an AMD GPU without a system OpenCL runtime.** `target--opencl` sets up AMD's OpenCL runtime of AMD's
   Python distribution of ROCm (`amd_gpu_runtime`: tool/rocm 10 or newer, without root) on Linux x86_64 when an
   amdgpu GPU has no `/etc/OpenCL/vendors/amdocl*.icd` (a distribution's partial ROCm brings none); tool/rocm finds

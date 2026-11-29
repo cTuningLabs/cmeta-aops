@@ -127,3 +127,51 @@ def test_the_icd_folder_keeps_the_systems_other_vendors(tmp_path):
     os.remove(str(system / 'nvidia.icd'))
     folder, _ = h['opencl_vendors'](icd, str(system))
     assert os.listdir(folder) == ['amdocl64.icd']
+
+
+def opencl_tool(answer):
+    """tool/opencl with a stand-in for the engine: its probe process answers `answer` (the JSON opencl_probe.py prints)."""
+    import json
+    h = module('tool/opencl/api_v1.py', [('from tool_c393ba5c6fa14f66.api.ctool import InitCTool',
+                                          'class InitCTool:\n    def __init__(self, *a, **k):\n        pass')])
+    t = h['CTool']()
+    asked = []
+
+    def access(i):
+        asked.append(i['cmd'])
+        return {'return': 0, 'stdout': json.dumps(answer)}
+    t.cm = SimpleNamespace(q = lambda p: '"%s"' % p, access = access, catch_error = lambda r: r.get('return', 0) > 0,
+                           error = lambda e: {'return': 1, 'error': e})
+    return t, asked
+
+
+AMD = {'library': '/usr/lib/x86_64-linux-gnu/libOpenCL.so.1',
+       'platforms': [{'name': 'AMD Accelerated Parallel Processing', 'version': 'OpenCL 2.1 AMD-APP (3686.0)',
+                      'devices': [{'name': 'gfx1152', 'type': 'gpu', 'vendor': 'Advanced Micro Devices, Inc.'}]}]}
+
+
+def test_a_reused_opencl_entry_is_asked_again():
+    # an entry made before AMD's runtime was exported: "no platform" - the probe of this run lists the GPU
+    t, asked = opencl_tool(AMD)
+    result = {'path': '/usr/lib/x86_64-linux-gnu/libOpenCL.so.1',
+              'features': {'platforms': [], 'devices': [], 'gpus': [], 'vendors': [], 'version': None,
+                           'error': 'the OpenCL library lists no platform (-1001)', 'paths': {'library': 'x'}}}
+    r = t.finish_dynamic_result({'control': {}}, result, {})
+    f = r['result']['features']
+    assert [g['name'] for g in f['gpus']] == ['gfx1152'] and f['version'] == '2.1' and 'error' not in f
+    assert f['paths'] == {'library': 'x'} and '--library' in asked[0]
+
+
+def test_the_entrys_features_stay_when_the_probe_cannot_read_the_library():
+    t, _ = opencl_tool({'error': 'cannot load the OpenCL library'})
+    result = {'path': '/gone/libOpenCL.so.1', 'features': {'gpus': [{'name': 'old'}]}}
+    assert t.finish_dynamic_result({'control': {}}, result, {}) == {'return': 0}
+    assert result['features']['gpus'] == [{'name': 'old'}]
+
+
+def test_the_probe_counts_an_amd_gpu_of_the_rocm_interface():
+    with open(os.path.join(ROOT, 'task', 'target--opencl', '_desc.yaml'), encoding = 'utf-8') as f:
+        linux = yaml.safe_load(f)['probe']['linux']['any']
+    assert {'all': [{'drm_vendor': '0x1002', 'drivers': ['amdgpu']}, {'kfd_gfx': True}, {'machine': ['x86_64', 'amd64']}]} in linux
+    # a system's own AMD runtime still counts on its own
+    assert {'all': [{'drm_vendor': '0x1002', 'drivers': ['amdgpu']}, {'glob': '/etc/OpenCL/vendors/amdocl*.icd'}]} in linux

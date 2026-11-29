@@ -67,32 +67,9 @@ class CTool(InitCTool):
         verbose = ctx['control'].get('verbose', False)
         space = '  ' * ctx['tasks']['nested_call'] if verbose else ''
 
-        probe = os.path.join(os.path.dirname(__file__), 'opencl_probe.py')
-
-        cmd = f'{self.cm.q(sys.executable)} {self.cm.q(probe)}'
-
-        tool_path = params.get('tool_path')
-        if tool_path:
-            cmd += f' --library {self.cm.q(tool_path)}'
-
-        rx = self.cm.access({'category': 'task,c36be4b9314a45e0',
-                             'command': 'run',
-                             'ctx': ctx,
-                             'arg1': 'cmd,c9ba0a88df394d7f',
-                             'cmd': cmd,
-                             'env': params.get('env', {}),
-                             'timeout': params.get('timeout') or 120,
-                             'con': False,
-                             'verbose': False,
-                             'text_cmd': 'RUN:',
-                             'capture_output': True,
-                             'fail_if_nonzero_return_code': False})
-        if self.cm.catch_error(rx): return rx
-
-        try:
-            data = json.loads(rx.get('stdout', ''))
-        except ValueError:
-            data = {'error': f'unexpected output of {probe}: {rx.get("stdout", "")[:500]} {rx.get("stderr", "")[:500]}'}
+        r = self._probe(ctx, params, params.get('tool_path'))
+        if self.cm.catch_error(r): return r
+        data = r['data']
 
         library = data.get('library')
         if not library:
@@ -124,3 +101,70 @@ class CTool(InitCTool):
                 'features': features}
 
         return {'return': 0, 'parsed_paths_with_versions': [tool]}
+
+    ############################################################
+    def _probe(self, ctx, params, library = None):
+        """What opencl_probe.py says in a process of its own, with the environment of the run: {'return': 0, 'data'}."""
+
+        probe = os.path.join(os.path.dirname(__file__), 'opencl_probe.py')
+
+        cmd = f'{self.cm.q(sys.executable)} {self.cm.q(probe)}'
+        if library:
+            cmd += f' --library {self.cm.q(library)}'
+
+        rx = self.cm.access({'category': 'task,c36be4b9314a45e0',
+                             'command': 'run',
+                             'ctx': ctx,
+                             'arg1': 'cmd,c9ba0a88df394d7f',
+                             'cmd': cmd,
+                             'env': params.get('env', {}),
+                             'timeout': params.get('timeout') or 120,
+                             'con': False,
+                             'verbose': False,
+                             'text_cmd': 'RUN:',
+                             'capture_output': True,
+                             'fail_if_nonzero_return_code': False})
+        if self.cm.catch_error(rx): return rx
+
+        try:
+            data = json.loads(rx.get('stdout', ''))
+        except ValueError:
+            data = {'error': f'unexpected output of {probe}: {rx.get("stdout", "")[:500]} {rx.get("stderr", "")[:500]}'}
+
+        return {'return': 0, 'data': data}
+
+    ############################################################
+    def finish_dynamic_result(self,
+                              ctx: dict,
+                              result: dict = {},
+                              params: dict = {},
+    ):
+        """
+        The platforms and devices of a reused entry asked again: what OpenCL lists depends on the runtimes of the
+        machine now and on the environment of this run (an ICD exported by a step before - AMD's runtime of
+        tool/rocm, Intel's of tool/intel-gpu-runtime), not on the day the entry was made (2026-11-29: an entry made
+        before AMD's runtime was exported kept "no platform", and the opencl target failed until it was removed). The
+        library stays the entry's; when the probe cannot read it, the entry's own features stay.
+        """
+
+        library = result.get('path')
+        if not library:
+            return {'return': 0}
+
+        r = self._probe(ctx, params, library)
+        if r['return'] > 0:
+            return {'return': 0}
+        data = r['data']
+        if not data.get('library'):
+            return {'return': 0}
+
+        features = result.setdefault('features', {})
+        fresh = summarize(data)
+        for key in ('platforms', 'devices', 'gpus', 'vendors', 'version'):
+            features[key] = fresh[key]
+        if data.get('error'):
+            features['error'] = data['error']
+        else:
+            features.pop('error', None)
+
+        return {'return': 0, 'result': result}

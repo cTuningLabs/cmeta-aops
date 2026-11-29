@@ -41,7 +41,9 @@ auto: portable
 
 # The probe of detect-targets (--compute=auto): a GPU with a driver registered for OpenCL. Linux: an NVIDIA or AMD GPU
 # and the file its driver gives the ICD loader, or an Intel GPU (cMeta's tool intel-gpu-runtime brings its driver without
-# root); WSL2 is not probed. Windows: a present display device (or a software component of one) whose driver names its
+# root), or an AMD GPU of the kernel's ROCm interface on x86_64 (amd_gpu_runtime brings AMD's runtime of its Python
+# distribution of ROCm without root - the ROCm the rocm target uses; --compute=auto takes opencl only for a program that
+# supports no rocm); WSL2 is not probed. Windows: a present display device (or a software component of one) whose driver names its
 # OpenCL library - what the Khronos loader reads - or a driver in the older list of the registry (Intel's CPU runtime).
 # macOS: the system's framework
 probe:
@@ -53,6 +55,10 @@ probe:
       - all:
           - {drm_vendor: '0x1002', drivers: [amdgpu]}
           - {glob: '/etc/OpenCL/vendors/amdocl*.icd'}
+      - all:
+          - {drm_vendor: '0x1002', drivers: [amdgpu]}
+          - {kfd_gfx: true}
+          - {machine: [x86_64, amd64]}
       - {drm_vendor: '0x8086', drivers: [i915, xe]}
   windows:
     any:
