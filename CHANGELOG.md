@@ -72,6 +72,26 @@ All notable changes to cMeta AOps are documented here, newest first.
   `release:` block (7.23) and checked at every install; tool/unrar takes the package, version and pins from there.
   `cx tool check-updates rar` reads the newest version from RARLAB's download page. Linux arm64 (no RARLAB package):
   `unrar` from the distribution (sudo). The helper is `install_rarlab` of `category/tool/api/common_release.py`.
+- **The target tpu: Google Cloud TPUs found on a TPU VM.** `task/target--tpu` is no longer a placeholder
+  that fails: its probe (`probe.py`, `{script: probe.py}`) counts the TPU chips on the PCI bus as JAX counts them - the
+  functions ending in `.0` with Google's vendor id and a TPU device id (gVNIC and NVMe disks share the vendor), each
+  generation by its id (v4, v5e, v5p, v6e, TPU7x ...; the table `tpu_pci` in its `_desc.yaml`, from JAX's
+  `hardware_utils.py`) - from files of `/sys` only, so `cx task run detect-targets` and `--compute=auto` name a TPU
+  where there is one. Nothing is set up for the system: libtpu comes with the framework a program installs. Its
+  `support.status` is `supported` (checked on Cloud TPU VMs with v6e chips: `detect-targets` names them, JAX runs on them); `cloud_accelerators:` says which accelerators of a cloud it is. Tests: `test_target_tpu_probe.py`.
+- **`pip jax` on a TPU: `jax[tpu]`.** `tool/pip-jax` picks the extra `tpu` for the target tpu (Linux only; JAX's install
+  page no longer needs a `-f` link), beside cuda13 / cuda12, rocm7-local, oneapi and Metal.
+- **`cx host sync` / `push` to a host never probed: no folder named `~`.** With no `repos_path` declared and no cMeta
+  home known, the default `~/CMETA/repos` went to rclone's sftp as it was; sftp does not expand `~`, so the files landed
+  in `<home>/~/CMETA/repos/...` and the repository was then registered empty. A remote path now goes to sftp without its
+  leading `~/` (sftp's paths without a leading `/` start at the login's home). Test: `category/host/tests/test_sftp_path.py`.
+- **A container instance on a TPU VM gets the TPU: `--on=docker --compute=tpu`.** The target tpu says
+  `instance_overlay: [docker, podman]`, and the ubuntu template has the compute overlay `tpu`: the VFIO device files
+  of the chips (`--device /dev/vfio`), locked memory without limit, and where Google's control agent of the VM listens,
+  by the engine's name for the machine (`VBAR_CONTROL_SERVICE_URL=host.docker.internal:8353`) - the same image, since
+  libtpu comes with the framework a program installs. Checked with docker on a Cloud TPU VM (a JAX program run with
+  `--compute=tpu --on=docker`); podman takes the same words and was not checked there. Tests:
+  `test_targets_from_the_graph.py`.
 
 ## 0.87.0
 - **Secrets: a value that cMeta makes, shown once when asked.** `cx secret store <alias> --generate` writes a new

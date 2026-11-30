@@ -8037,6 +8037,16 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
         return False
 
     @staticmethod
+    def _sftp_path(path):
+        """A remote path as sftp takes it: a path without a leading / starts at the login's home there, and "~" is
+        not expanded - "~/CMETA/repos" (the default of a host never probed) became a folder named "~" in the home
+        (the first cloud VM, 2026-11-29). So ~/x is x, and ~ alone is the home itself."""
+        path = str(path)
+        if path == '~':
+            return ''
+        return path[2:].lstrip('/') if path.startswith('~/') else path
+
+    @staticmethod
     def _sh_path(path):
         """A remote path for a POSIX shell: quoted, a leading ~/ kept as the home."""
         path = str(path)
@@ -8168,9 +8178,9 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
             if r['return'] > 0: return r
             dirs = r
             if method == 'copy':
-                extra += ['--backup-dir', ':sftp:' + dirs['remote']]
+                extra += ['--backup-dir', ':sftp:' + self._sftp_path(dirs['remote'])]
             else:
-                extra += ['--backup-dir1', dirs['local'], '--backup-dir2', ':sftp:' + dirs['remote']]
+                extra += ['--backup-dir1', dirs['local'], '--backup-dir2', ':sftp:' + self._sftp_path(dirs['remote'])]
             if con:
                 where = f'{dirs["here"]}/{dirs["run_id"]}/ of result::local:{dirs["artifact"]} on {h["alias"]}'
                 if method != 'copy':
@@ -10086,7 +10096,7 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
             'arg1': self.cmeta['uses_artifacts']['task::rclone-to-ssh'],
             'rclone_command': command,
             'local_dir': local,
-            'remote': f'{r["target"]}:{remote_path}',
+            'remote': f'{r["target"]}:{self._sftp_path(remote_path)}',
             'ssh_options': r['options'],
             'blacklist': list(blacklist or []),
             'whitelist': list(whitelist or []),

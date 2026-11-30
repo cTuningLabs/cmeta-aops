@@ -3,8 +3,20 @@ authors: Grigori Fursin
 category: task,c36be4b9314a45e0
 copyright: 2025-2026 Grigori Fursin and cTuning Labs. See the COPYRIGHT and LICENSE files in the project root for details.
 creation_timestamp: '2026-02-01T15:29:13.399124+00:00'
-desc: "Compute target: Google TPU (placeholder, not yet supported)."
-last_update_timestamp: '2026-05-04T14:13:34.672666+00:00'
+desc: "Compute target: Google Cloud TPU (found by the PCI ids of its chips; libtpu comes with the framework of a program)."
+last_update_timestamp: '2026-11-28T23:46:26.733480+00:00'
 name: TPU
 sort: 500
 
+last_generator:
+  method: agent
+  agent: Claude Code 2.1.332
+  via: cmeta 0.45.7
+  cmeta_task: run-ai
+  harness: claude
+  ai_run:
+    project: 8f5a33bd4b254f55::69f6787c89d94749
+    conversation: 20261128-235053
+    run: 20261128-235053
+  by: Grigori Fursin
+  date: '2026-11-28'

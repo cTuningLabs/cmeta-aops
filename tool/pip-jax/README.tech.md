@@ -13,6 +13,7 @@ targets:
 | `rocm` | `jax[rocm7-local]` | Linux x86_64, with the system's ROCm 7 |
 | `xpu` | `jax[oneapi]`: Intel's oneAPI runtime comes from pip | Linux x86_64, not WSL2 |
 | `metal` | `jax==0.5.0` and `jax-metal==0.1.1` | macOS on Apple silicon |
+| `tpu` | `jax[tpu]`: libtpu comes from pip (JAX's install page, 2026-11: no `-f` link any more; Python 3.12 or newer) | Linux, on a Google Cloud TPU VM |
 
 ```bash
 cx tool setup pip jax                                  # the CPU

@@ -4,22 +4,54 @@ store_global: True
 storage_key: target--tpu
 cache: True
 
-uses:
-  - task: force-fail,fbc834fe54894aec
-    text: 'task "{{task_artifact_alias}}" is not yet supported - to be done'
+# A TPU needs nothing installed for the system: libtpu comes with the framework a program installs in its own
+# environment (pip "jax[tpu]", vllm-tpu, torch_tpu) - the programs set it up, the target says it is there
+uses: []
 
 env_if_not_used:
   CMETA_TARGET_TPU: 0
 env:
   CMETA_TARGET_TPU: 1
-    
+
 
 # Where this target works - declared facts read by "cx program targets" and the page cserver.cmeta.targets:
 # kind (cpu, gpu, npu, stack, app), the hardware, host_os = the OS of the machine cMeta runs on (linux,
 # windows, darwin), device_os = the OS of another device the program runs on (driven from the host), status
-# (supported, placeholder).
+# (supported, placeholder). Supported since 2026-11-29: the probe and the set-up follow Google's and JAX's sources,
+# and were checked on Cloud TPU VMs with v6e chips (detect-targets names them, JAX runs on them).
 support:
   kind: npu
-  hardware: 'Google TPUs'
-  host_os: []
-  status: placeholder
+  hardware: 'Google Cloud TPUs (v4, v5e, v5p, v6e Trillium, TPU7x Ironwood) on a TPU VM'
+  host_os: [linux]
+  status: supported
+
+# The probe of detect-targets (--compute=auto): the TPU chips on the PCI bus, counted as JAX counts them (probe.py
+# reads the table below). Cheap: files of /sys only - no metadata server, no network
+probe:
+  linux:
+    any:
+      - {script: probe.py}
+
+# Google's PCI vendor id is shared with its virtual NIC (gVNIC, 0x0042) and NVMe disks (0x001f), so a TPU chip is told
+# by its device id; only the PCI functions ending in ".0" count (a TPU7x chip has several functions). From JAX,
+# jax/_src/hardware_utils.py at jax-ml/jax@f337ff51 (2026-11-29); tpu-info's device.py has the same ids up to 7x
+tpu_pci:
+  vendor: '0x1ae0'
+  devices:
+    '0x0027': v2/v3
+    '0x0056': plc
+    '0x005e': v4
+    '0x0062': v5p
+    '0x0063': v5e
+    '0x006f': v6e
+    '0x0076': tpu7x
+    '0x0083': tpu8i
+    '0x007c': tpu8t
+
+# In a container on the TPU VM (--on=docker, --on=podman) the chips must be given to the instance: it is made with
+# the template's compute overlay "tpu" (container/ubuntu: the VFIO device files, locked memory, the VM's control agent)
+instance_overlay: [docker, podman]
+
+# The accelerators of a cloud that are this target (cloud.provider adapters read it, beside their own rules)
+cloud_accelerators:
+  gcp: ['^v\d+[a-z]*-\d+$', '^v5litepod-\d+$', '^ct\d+[a-z]*-', '^tpu\d+[a-z]*-']

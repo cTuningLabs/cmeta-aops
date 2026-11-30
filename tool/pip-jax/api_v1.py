@@ -119,6 +119,12 @@ def jax_plugin(compute, uname, uarch, driver_cuda = None, gpu_arch_min = None, e
             return None, [], 'jax-metal needs macOS on Apple silicon'
         return [], [METAL_PLUGIN], None
 
+    # Google Cloud TPUs: libtpu comes as the extra "tpu" (JAX's install page, 2026-11: pip install "jax[tpu]", no -f link)
+    if 'tpu' in compute:
+        if uname != 'linux':
+            return None, [], 'JAX runs on TPUs on a Linux TPU VM only'
+        return ['tpu'], [], None
+
     return [], [], None
 
 
