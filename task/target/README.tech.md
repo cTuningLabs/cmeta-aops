@@ -215,6 +215,7 @@ The checks of a probe (one that holds is enough; `all:` / `any:` combine them):
   | `support.device_os: android` | another device, driven from the machine: pushed to and run on it; never the choice of `--compute=auto` by itself | `detect-targets`, `setup-run`, `compile-and-run-program` |
   | `instance_overlay: [docker, podman, wsl]` | in such an instance (`--on=docker` ...) the device must be given to it: the instance is made with the template's compute overlay of this target's name, and a template without one stops the run. Any other target runs in a CPU instance | the task category (`--on`) |
   | `backends: {<tool's storage key>: <backend>}` | the backend of a tool that this target selects, for a tool that does not list the target in its own `target_backends:` | the tool (`self.target_backends(compute)`) |
+  | `tool_caches: [{env, folder, failed: {file, in, unless}}]` | a cache its tools keep outside cMeta, placed by the variable `env`: it goes to a folder of the target's cache entry (`cache: True`), and the tool's records of failures (`failed`) are put aside before each run - a tool that replays a recorded failure would repeat it after its cause is gone. A variable the user set wins | this task (`tool_caches()`) |
 - **A target of a repository that a call must not see** (`--hide_repos`, a clearance of a site) is neither probed nor
   named by that call, and the findings are kept per set of targets probed - such a call never reads what a call
   that sees more has found.

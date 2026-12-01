@@ -3,6 +3,17 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.87.0.1)
+- **A target's tool caches in the cMeta home (`tool_caches:`).** A target names the caches its tools keep outside
+  cMeta (`env`: the variable that places the cache, `folder`, and `failed`: the tool's record of a failure -
+  `{file, in, unless}`); task/target gives each a folder of the target's cache entry (listed and removed with it)
+  and, before each run, puts aside the failure records a tool would replay instead of trying again (renamed
+  `<file>.failed-<time>`). A variable the user has set wins; a target without a cache entry leaves the tools their
+  own places. The first user: AWS's Neuron plugin, which kept a failed compilation in /var/tmp and repeated it after
+  its cause was gone. Tests: `test_target_tool_caches.py`.
+- **tool/python: `path_libpython`.** The folder of the base interpreter's shared libpython when the interpreter keeps
+  one in its own lib folder (uv's Pythons are linked statically and keep `libpython3.x.so.1.0` there, out of the
+  loader's path), '' otherwise: a program whose wheels link against libpython (torch-xla) says
+  `+LD_LIBRARY_PATH: ['{{global.python.path_libpython|}}']`. Tests: `test_python_libpython_folder.py`.
 - **tool/opencl: a reused entry asks OpenCL again.** What OpenCL lists depends on the runtimes of the machine now and
   on the environment of the run (an ICD a step before exported), so the platforms and devices of a reused entry are
   probed again on every use (`finish_dynamic_result`; the entry's own stay when the library cannot be read). An entry
