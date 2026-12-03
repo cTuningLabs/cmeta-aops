@@ -1,0 +1,18 @@
+artifact: fddafdc09ecb4b53
+category: tool,c393ba5c6fa14f66
+authors: Grigori Fursin
+creation_timestamp: '2026-12-02T23:17:22.706647+00:00'
+generator:
+  method: agent
+  agent: Claude Code 2.1.332
+  via: cmeta 0.46.0
+  by: Grigori Fursin
+desc: 'TensorBoard, the viewer of the event files a training writes (scalars, histograms, images, text) - installed as
+  a pinned PyPI package in its own Python 3.12 environment on Windows, Linux and macOS; it runs without TensorFlow.'
+note: '"cx tool run tensorboard -- --logdir <folder of event files> --port 6006" serves the viewer on this machine; a
+  program that writes event files takes the package into its own environment (a set-up step "pip").'
+tags:
+- tensorboard
+- training
+- monitoring
+- python

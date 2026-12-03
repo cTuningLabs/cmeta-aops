@@ -3,6 +3,9 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.87.0.1)
+- **tool/tensorboard.** TensorBoard, the viewer of the event files a training writes (scalars, histograms, images,
+  text), as the pinned PyPI package in a Python environment of its own (`common_pyvenv`); it runs without
+  TensorFlow. `cx tool run tensorboard -- --logdir <folder of event files>`.
 - **tool/fail2ban.** fail2ban, the service that shuts an address out for a while after repeated failed logins, as
   the package of the system (apt, dnf, zypper, pacman, apk; Homebrew on macOS; not for Windows):
   `cx tool setup fail2ban --install` detects or installs it - its client `fail2ban-client` is what is found - and,
