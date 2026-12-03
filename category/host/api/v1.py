@@ -1311,6 +1311,10 @@ def _host_source(function):
 ENGINE_TOOLS = {'docker': 'docker,fd2bb541ed094b7a', 'podman': 'podman,aeb171c7e6574f88'}
 ENGINE_EXE = {}
 
+# A path inside a container that another machine carries rides in one command line that two shells read (this
+# machine's, inside double quotes; the carrier's, inside single quotes): one of them would read these characters
+CARRIED_PATH_REFUSED = '"\'^%$`\n\r'
+
 
 class Category(InitCategory):
     """
@@ -3110,7 +3114,8 @@ class Category(InitCategory):
         h = r['host']
 
         if h['type'] in ('docker', 'wsl'):
-            # an instance on this machine: a local file or folder goes inside (docker cp / cp through wsl.exe)
+            # an instance on this machine: a local file or folder goes inside (docker cp / cp through wsl.exe);
+            # a container that another machine carries: the same, as one stream through that machine
             if not to:
                 return self.cm.error('--to=<path inside> is required for an instance (a local file or folder goes to it)')
             local = os.path.abspath(arg2)
@@ -5748,14 +5753,18 @@ class Category(InitCategory):
             print (f'cMeta info: {h["alias"]}: back to the snapshot {record.get("name")} of {record.get("time")}')
         return {'return': 0, 'alias': h['alias'], 'snapshot': record}
 
-    def _instance_home(self, h, acc):
-        """The home of the default user of a docker / podman container or a WSL distribution of this machine ('' when it
-        does not answer): printenv needs no quoting, the same from cmd.exe and from a POSIX shell."""
+    def _instance_home(self, h, acc, ctx=None):
+        """The home of the default user of a docker / podman container or a WSL distribution ('' when it does not
+        answer): printenv needs no quoting, the same from cmd.exe and from a POSIX shell. Asked on this machine; with
+        ctx, where the instance is - of a container that another machine carries, on that machine."""
         if h['type'] == 'docker':
-            cmd = f'{self._engine_word(None, h)} exec {acc.get("container") or h["alias"]} printenv HOME'
+            cmd = f'{self._engine_word(ctx, h)} exec {acc.get("container") or h["alias"]} printenv HOME'
         else:
             cmd = f'wsl.exe -d {acc.get("distro") or h["alias"]} -- printenv HOME'
-        rr = self._run_local(cmd, capture=True, con=False, timeout=60)
+        if ctx is None:
+            rr = self._run_local(cmd, capture=True, con=False, timeout=60)
+        else:
+            rr = self._engine_cmd(ctx, h, cmd, timeout=60)
         lines = str(rr.get('stdout') or '').strip().splitlines()
         home = lines[-1].strip() if lines and rr.get('returncode') == 0 else ''
         return home.rstrip('/') if home.startswith('/') else ''
@@ -5765,13 +5774,13 @@ class Category(InitCategory):
         A file or folder between this machine and an instance on it: into the instance (push: a folder's contents
         land in --to, a file lands at --to) or out of it (pull: into the local folder). docker: "docker cp", the
         copied files given to the instance's user; wsl: cp through wsl.exe, this machine's drives seen as
-        /mnt/<drive>. An instance carried by another machine is refused: push to that machine first.
+        /mnt/<drive>. A container that another machine carries is reached through that machine (_copy_carried).
         """
         if h.get('via'):
             rp = self._get_host(ctx, h['via'])
             if rp['return'] > 0: return rp
             if not self._here(rp['host']):
-                return self.cm.error(f'{h["alias"]} is carried by {h["via"]}: push to that machine, then copy there (cx host run {h["via"]} ...)')
+                return self._copy_carried(ctx, h, rp['host'], src, dst, into, files=files, dry_run=dry_run, con=con)
 
         acc = h['desc'].get('access') or {}
         user = str(acc.get('user') or '')
@@ -5783,12 +5792,7 @@ class Category(InitCategory):
             home = self._instance_home(h, acc)
 
         def inside(path):
-            path = str(path).replace('\\', '/')
-            if path.startswith('~/'):
-                path = path[2:]
-            if not path.startswith('/'):
-                path = (home + '/' + path) if home else ('/' + path)
-            return path
+            return self._inside(home, path)
 
         q = shlex.quote
         patterns = [p for p in (files or []) if p] if not into else []
@@ -5874,6 +5878,200 @@ class Category(InitCategory):
         if con:
             print (f'{h["alias"]}: ' + (f'{src} -> {remote}' if into else f'{remote} -> {dst}'))
         return dict(what, **{'return': 0})
+
+    @staticmethod
+    def _inside(home, path):
+        """A path inside an instance: "\\" read as "/", a leading "~/" dropped, a relative path under the home of the
+        instance's user (under "/" when that home is not known)."""
+        path = str(path).replace('\\', '/')
+        if path.startswith('~/'):
+            path = path[2:]
+        if not path.startswith('/'):
+            path = (home + '/' + path) if home else ('/' + path)
+        return path
+
+    def _copy_carried(self, ctx, h, carrier, src, dst, into, files=None, dry_run=False, con=False):
+        """
+        A file or folder between this machine and a container that ANOTHER machine carries, as one stream through
+        that machine: the engine's own "cp -" there reads a tar archive from its input (a push) or writes one to
+        its output (a pull), and the connection to that machine carries it. Nothing is written on the machine in
+        between and nothing is needed there but the engine. The archive is a file of this machine's temporary
+        folder for the time of the copy.
+
+        The paths, the folder and the file forms, --files and the owner of what lands in the container are those of
+        a container of this machine (_copy_instance). A push keeps a file's mode (from Windows, where a file has
+        none, every entry may be run - as the engine's own client does there) and copies a link as a link; a pull
+        brings plain files and folders, with their modes and times, and leaves the rest out (counted).
+
+        For a container (docker, podman) on a machine with a POSIX login shell. Refused in plain words: a WSL
+        instance of another machine, a carrier whose login shell is PowerShell or cmd, and a path inside that holds
+        a character one of the two shells on the way would read.
+        """
+        acc = h['desc'].get('access') or {}
+        via = carrier['alias']
+        if h['type'] != 'docker':
+            return self.cm.error(f'{h["alias"]} is a {h["type"]} instance that {via} carries: a copy through another machine '
+                                 f'is for containers - push to {via}, then copy there (cx host run {via} ...)')
+        shell = self._shell(carrier).strip()
+        if shell in ('powershell', 'pwsh', 'cmd'):
+            return self.cm.error(f'{h["alias"]} is carried by {via}, whose login shell is {shell}: a copy through another '
+                                 f'machine needs a POSIX shell there - push to {via}, then copy there (cx host run {via} ...)')
+
+        engine = self._engine_word(ctx, h)                  # the engine's name: the carrier's own shell finds it
+        container = acc.get('container') or h['alias']
+        user = str(acc.get('user') or '')
+        home = '/root' if user == 'root' else (f'/home/{user}' if user else '')
+        if not home:
+            home = self._instance_home(h, acc, ctx)         # the home of the container's own user, asked there
+
+        remote = self._inside(home, dst if into else src)
+        refused = sorted(set(remote) & set(CARRIED_PATH_REFUSED))
+        if refused:
+            return self.cm.error(f'the path {remote} inside {h["alias"]} holds {" ".join(repr(c) for c in refused)}: it rides in one '
+                                 f'command line that this machine\'s shell and the shell of {via} both read - copy under '
+                                 f'another name, then rename there')
+
+        q = shlex.quote
+        patterns = [p for p in (files or []) if p] if not into else []
+        marker = None
+        if into:
+            is_dir = os.path.isdir(src)
+            make = remote if is_dir else remote.rsplit('/', 1)[0] or '/'
+            # a folder's entries at the top of the archive land in the folder named; a file lands at --to
+            cmds = [f'{engine} exec {container} mkdir -p {q(make)}', f'{engine} cp - {container}:{q(make)}']
+            if user:
+                cmds.append(f'{engine} exec -u root {container} chown -R {user}:{user} {q(remote)}')
+            what = {'host': h['alias'], 'via': via, 'local': src, 'remote': remote}
+        else:
+            # a line of its own before the archive: a login shell there may say things first (a profile's echo)
+            marker = 'cmeta-carry-' + uuid.uuid4().hex
+            cmds = [f'echo {marker} && {engine} cp {container}:{q(remote)} -']
+            what = {'host': h['alias'], 'via': via, 'remote': remote, 'local': dst}
+
+        if dry_run:
+            if con:
+                for cmd in cmds:
+                    print (f'DRY RUN (on {via}): {cmd}')
+            return dict(what, **{'return': 0, 'dry_run': True, 'cmds': cmds})
+
+        fd, archive = tempfile.mkstemp(prefix='cmeta-carry-', suffix='.tar')
+        os.close(fd)
+        try:
+            if into:
+                try:
+                    self._carry_pack(src, archive, name=None if is_dir else remote.rsplit('/', 1)[-1])
+                except (OSError, tarfile.TarError) as e:
+                    return self.cm.error(f'{src} could not be packed: {e}')
+
+            for i, cmd in enumerate(cmds):
+                feed = into and i == 1
+                if feed or not into:
+                    # the archive is this command's input (a push) or its output (a pull), on the connection
+                    rc = self._cmd_run(ctx, carrier, cmd, stdin=feed)
+                    if rc['return'] > 0: return rc
+                    line = rc['cmd'] + (' < ' if feed else ' > ') + self.cm.utils.files.quote_path(archive)
+                    rr = self._run_local(line, capture=True, con=False, timeout=1800)
+                else:
+                    rr = self._engine_cmd(ctx, h, cmd, timeout=600)
+                    if rr['return'] > 0: return rr
+                if rr.get('returncode', 1) != 0:
+                    return self.cm.error(f'"{cmd}" failed on {via}: {(rr.get("stderr") or rr.get("stdout") or "").strip()}')
+
+            if not into:
+                try:
+                    written, left = self._carry_unpack(archive, dst, patterns, marker)
+                except (OSError, ValueError, EOFError, tarfile.TarError) as e:
+                    return self.cm.error(f'what {via} sent of {remote} could not be unpacked into {dst}: {e}')
+                what.update({'files': written, 'left_out': left})
+        finally:
+            try:
+                os.remove(archive)
+            except OSError:
+                pass
+
+        if con:
+            note = f' ({what["left_out"]} that are not plain files or folders left out)' if what.get('left_out') else ''
+            print (f'{h["alias"]} (through {via}): ' + (f'{src} -> {remote}' if into else f'{remote} -> {dst}') + note)
+        return dict(what, **{'return': 0})
+
+    @staticmethod
+    def _carry_pack(src, archive, name=None):
+        """
+        A file or a folder of this machine as a tar archive for an engine's "cp -": a folder's entries at the top of
+        the archive (they land in the folder named as the destination), a file under `name` (its own name when none).
+        The owner is nobody's in particular (0): the container's side decides. From Windows, where a file has no mode,
+        every entry may be run and only its owner may write - what the engine's own client makes of a Windows file.
+        """
+        windows = os.name == 'nt'
+
+        def entry(info):
+            if windows:
+                info.mode = (info.mode | 0o111) & 0o755
+            info.uid = info.gid = 0
+            info.uname = info.gname = ''
+            return info
+
+        with tarfile.open(archive, 'w') as tar:
+            if os.path.isdir(src):
+                for item in sorted(os.listdir(src)):
+                    tar.add(os.path.join(src, item), arcname=item, filter=entry)
+            else:
+                tar.add(src, arcname=name or os.path.basename(src), filter=entry)
+
+    @staticmethod
+    def _carry_unpack(archive, dst, patterns=None, marker=None):
+        """
+        What an engine's "cp <container>:<path> -" wrote - a tar archive, after the line `marker` when one was asked
+        for - into a folder of this machine. Of a folder the archive names the folder itself first: that name is
+        dropped and its contents land in `dst` with their sub-folders; a file lands in `dst`. With patterns only the
+        files whose names match come, with the folders they need (a file that was named by itself comes whatever its
+        name). Plain files and folders only, with their modes (not on Windows) and times: a link or a device is left
+        out and counted. A name that would leave `dst`, or that a Windows drive would take as something else (a ":"),
+        stops the unpacking (ValueError). Returns (files written, entries left out).
+        """
+        written = left = 0
+        with open(archive, 'rb') as f:
+            if marker:
+                head = f.read(1 << 20)
+                at = head.find(marker.encode('ascii'))
+                if at < 0:
+                    raise ValueError('no archive came: ' + (head[:300].decode('utf-8', 'replace').strip() or 'nothing at all'))
+                at += len(marker)
+                at += 1 if head[at:at + 1] == b'\r' else 0
+                at += 1 if head[at:at + 1] == b'\n' else 0
+                f.seek(at)
+
+            with tarfile.open(fileobj=f, mode='r:') as tar:
+                strip = None
+                for member in tar:
+                    parts = [p for p in member.name.replace('\\', '/').split('/') if p not in ('', '.')]
+                    if strip is None:
+                        strip = member.isdir()              # a folder comes under its own name; a file by itself
+                    if strip:
+                        parts = parts[1:]
+                    if not parts:
+                        continue
+                    if '..' in parts or (os.name == 'nt' and any(':' in p for p in parts)):
+                        raise ValueError(f'a name this machine cannot take as it is: {member.name}')
+
+                    target = os.path.join(dst, *parts)
+                    if member.isdir():
+                        if not patterns:
+                            os.makedirs(target, exist_ok=True)
+                    elif member.isfile():
+                        if strip and patterns and not any(fnmatch.fnmatch(parts[-1], p) for p in patterns):
+                            continue
+                        os.makedirs(os.path.dirname(target), exist_ok=True)
+                        with tar.extractfile(member) as data, open(target, 'wb') as out:
+                            shutil.copyfileobj(data, out)
+                        if os.name != 'nt':
+                            os.chmod(target, member.mode & 0o777)
+                        os.utime(target, (member.mtime, member.mtime))
+                        written += 1
+                    else:
+                        left += 1
+
+        return written, left
 
     @staticmethod
     def _wsl_mnt(path):

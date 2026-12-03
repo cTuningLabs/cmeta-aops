@@ -3,6 +3,15 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.87.0.1)
+- **cx host push / pull: a container that another machine carries.** It was refused ("push to that machine, then
+  copy there"), so a `test-on-hosts` round could not use a container of another machine. The copy is now one stream
+  through that machine: the engine's own `cp -` there reads a tar archive from its input (a push) or writes one to
+  its output (a pull) and the connection carries it - nothing is written on the machine in between. The paths, the
+  folder and the file forms, `--files` and the owner of what lands are those of a container of this machine; a push
+  keeps a file's mode (from Windows every entry may be run, as the engine's own client does there), a pull brings
+  plain files and folders and counts what it leaves out (links). For a container (docker, podman) on a machine with
+  a POSIX login shell: a WSL instance of another machine, a carrier with a Windows shell and a path that holds a
+  quote, `$`, `%`, `^` or a backquote are refused in plain words. Tests: `test_host_copy_carried.py`.
 - **tool/tensorboard.** TensorBoard, the viewer of the event files a training writes (scalars, histograms, images,
   text), as the pinned PyPI package in a Python environment of its own (`common_pyvenv`); it runs without
   TensorFlow. `cx tool run tensorboard -- --logdir <folder of event files>`.

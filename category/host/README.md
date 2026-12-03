@@ -78,6 +78,9 @@ cx host push <host> <repo> --dirs=task/x/,tool/y/ [--dry_run] [--delete] [--inde
 cx host push <host> <local path> --to=<remote path>      a folder goes under --to, a single file lands AT --to (rclone copyto)
 cx host pull <host> <remote file or folder> [--to=<local folder>] [--files=*.jsonl,steps.txt] [--dry_run]   the other way: host -> here (rclone copy --from_remote of rclone-to-ssh); nothing here is deleted
                                       (push and pull with -q set rclone up again when the cMeta cache was cleaned)
+cx host push|pull <container | WSL instance> ...   an instance of this machine: the engine's own cp, or cp through wsl.exe (a push needs --to);
+                                      a container that ANOTHER machine carries: one tar stream through that machine (the engine's "cp -" there
+                                      reads or writes it on the connection), nothing written on it - for a carrier with a POSIX login shell
 cx host backup <host> [--to=<folder>] [--dry_run] [--skip_commands]   what only the host has (its "backup:" block: config, state, secrets, scripts; root-only files through sudo)
                                       into <its machine artifact>/backup/<host>/<YYYYMMDD-HHMM>/ with backup.yaml
 cx host restore <host> [--source=<backup folder>] [--into=<folder>] [--paths=a,b] [--dry_run] [--yes]   a backup back onto the host (the newest of its own by default,
