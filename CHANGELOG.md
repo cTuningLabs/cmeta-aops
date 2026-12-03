@@ -6,6 +6,14 @@ All notable changes to cMeta AOps are documented here, newest first.
 - **tool/tensorboard.** TensorBoard, the viewer of the event files a training writes (scalars, histograms, images,
   text), as the pinned PyPI package in a Python environment of its own (`common_pyvenv`); it runs without
   TensorFlow. `cx tool run tensorboard -- --logdir <folder of event files>`.
+- **tool/pip-torchvision: the pair is what the releases say when the numbering's is not released.** torch 2.15.0
+  came with torchvision 0.29.2 (whose metadata says `torch>=2.14.0`), not with the 0.30.0 that PyTorch's numbering
+  gives, so a torch step followed by a torchvision step asked pip for a version that does not exist. For a released
+  torch (`2.15.0`, `2.15.0+cu132`, `2.15.0+cpu`) the tool now asks PyPI which releases there are: the numbering's
+  pair when it is among them (nothing else is asked), else the newest release whose own requirement admits the
+  installed torch - said in an INFO line; when PyPI cannot be read or no release says it takes this torch, the
+  numbering as before. A source build, a pre-release and AMD's wheels keep their own ways. Tests:
+  `test_pip_torchvision.py`.
 - **tool/fail2ban.** fail2ban, the service that shuts an address out for a while after repeated failed logins, as
   the package of the system (apt, dnf, zypper, pacman, apk; Homebrew on macOS; not for Windows):
   `cx tool setup fail2ban --install` detects or installs it - its client `fail2ban-client` is what is found - and,
