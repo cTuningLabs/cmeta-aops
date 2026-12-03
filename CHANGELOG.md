@@ -3,6 +3,11 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.87.0.1)
+- **task/fix-ssh-key-permissions: `--owner_only` for a folder.** The folder itself is made its owner's alone, and
+  so what is made in it afterwards: on Linux and macOS no group or other bits, on Windows the rules of a private
+  key passed on to what is inside. For a folder of private files that are no ssh keys (the state of a server): on
+  Windows a new file takes the rights of the folder above it, which often let every account of the machine read
+  it. Without the switch nothing changes. Tests: `test_fix_ssh_key_permissions.py`.
 - **cx host archive: `protect: <key>` - an archive locked for the holders of a key as it arrives.** With
   `protect:` in a host's `archive:` block (or `--protect=<key>`) the stream is sealed on this machine while it comes
   in, for a person's key or for every holder of a team's key of `cx protection.key`:

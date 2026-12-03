@@ -12,6 +12,11 @@ nothing of a key is printed.
 
     cx task run fix-ssh-key-permissions <file or folder> [--recursive] [--check]
     cx task run fix-ssh-key-permissions --ssh_dir [--check]
+    cx task run fix-ssh-key-permissions <folder> --owner_only [--check]
+
+--owner_only is for a folder of private files that are no ssh keys (the state of a server, say): the folder
+itself becomes its owner's alone - on Windows with rules that pass on to what is made in it, where a new file
+otherwise takes the rights of the folder above it and every account of the machine may read it.
 
 Why a task: the author's fix-permissions.bat did this by hand on Windows (2025); every place cMeta writes or
 mounts a key (cx secret import, setup-cmeta-host, the containers of the "run on any host" design) needs the
@@ -160,6 +165,8 @@ class CTask(InitCTask):
             check: bool = False,        # report only, change nothing
             recursive: bool = False,    # a folder: its sub-folders too
             ssh_dir: bool = False,      # ~/.ssh: the folder (700), its keys, config and authorized_keys (600)
+            owner_only: bool = False,   # a folder: the folder itself for its owner alone, and so what is made in it
+                                        # afterwards (no search for keys in it)
     ):
         con = ctx['control'].get('con', False)
         windows = os.name == 'nt'
@@ -183,7 +190,10 @@ class CTask(InitCTask):
             if os.path.isfile(p):
                 targets.append((p, 'private key' if is_private_key(p) else 'file', KEY_FORBIDDEN))
             elif os.path.isdir(p):
-                if recursive:
+                if owner_only:
+                    # the folder itself: what is in it, and what is made in it later, takes its rights from it
+                    targets.append((p, 'folder', KEY_FORBIDDEN))
+                elif recursive:
                     for root, dirs, files in os.walk(p):
                         dirs[:] = sorted(x for x in dirs if x not in ('.git', '__pycache__'))
                         for name in sorted(files):
@@ -232,7 +242,7 @@ class CTask(InitCTask):
                 status = 'too open'
                 if not check:
                     if windows:
-                        errors = windows_tighten(p, me, folder=False)
+                        errors = windows_tighten(p, me, folder=kind == 'folder')
                         if errors:
                             return self.cm.error(f'cannot tighten {p}: {" ".join(errors)}')
                         others, errors = windows_readers(p, me)
