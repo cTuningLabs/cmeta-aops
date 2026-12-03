@@ -3,6 +3,12 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.87.0.1)
+- **A declared server with a certificate of its own: `server: ca`.** A project's server that answers over https
+  with a certificate no authority signed (a site behind a proxy that pins its key) read `down` in `cx host status`,
+  though it was up: the check on the host trusts the host's authorities alone. Such a server now names its
+  certificate - `ca: <file on the host>` beside `url` - and the check trusts that file, and nothing else, for that
+  server. A file that cannot be read as a certificate reads `ca file unreadable`; without `ca`, and for an http
+  address, nothing changes. Tests: `test_host_server_check.py` (the check as a host runs it, which had no test).
 - **cx host push / pull: a container that another machine carries.** It was refused ("push to that machine, then
   copy there"), so a `test-on-hosts` round could not use a container of another machine. The copy is now one stream
   through that machine: the engine's own `cp -` there reads a tar archive from its input (a push) or writes one to

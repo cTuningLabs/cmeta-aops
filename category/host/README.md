@@ -302,6 +302,8 @@ projects:
     server:
       url: http://127.0.0.1:8118/
       # expected_status: [200, 302]  # optional; default: any HTTP 200-399
+      # ca: ~/projects/my-server/tls/site.crt
+      #                               # optional, for an https url: the server's own certificate, a file ON THE HOST
       # public:                       # the same server as the world sees it, checked FROM the orchestrator
       #   - https://my-site.example/healthz
       # start: setsid nohup ~/projects/my-server/start.sh > ~/cmeta-tests/my-server.log 2>&1 < /dev/null &
@@ -397,6 +399,13 @@ by `status`, one line each under the project: `works` (HTTP 2xx or 3xx; a redire
 page answers 303), `http <code>`, `timeout`, `unreachable`. A `server.url` that is not a loopback, private or
 link-local address is checked from here the same way (the static sites). The host page of the cserver shows them
 as links.
+
+A server that answers over https with a certificate of its own - one that no authority signed, as a site behind a
+proxy that pins its key has - names that certificate: `server.ca`, a file on the host (`~` is the home of the user
+the check runs as). The check then trusts that file, and nothing else, for that server; the address in `server.url`
+must be one the certificate names. Without `ca` such a server reads `down`, as every https address the host's own
+authorities do not vouch for; a `ca` that cannot be read as a certificate reads `ca file unreadable`. For an http
+address the file is not read.
 
 `path`, `venv`, and `cmeta.home` are required. Use absolute paths. A named project does
 not inherit the global cMeta upgrade command, sync repositories or restart commands.

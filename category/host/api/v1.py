@@ -1233,6 +1233,46 @@ def screen_name(value, default='cx-host'):
     return name
 
 
+# What a host runs to check the servers its projects declare (server: url): its ordinary Python, the standard
+# library alone, every server at once. A redirect is not followed and no proxy is used. A server that answers
+# over https with a certificate of its own names that certificate (server: ca: <file on the host>): the check
+# then trusts that file, and nothing else, for that server. A file that cannot be read as a certificate is said
+# ("ca file unreadable"), not passed over; for an http address the file is not read.
+PROJECT_CHECK = '''import concurrent.futures, datetime, json, os, ssl, urllib.request, urllib.error
+servers = json.loads(SERVERS)
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs): return None
+def check(item):
+    name, cfg = item
+    url = cfg.get('url')
+    result = {'url': url, 'checked_at': datetime.datetime.now(datetime.timezone.utc).isoformat()}
+    if not url: return name, dict(result, status='not configured')
+    handlers = [urllib.request.ProxyHandler({}), NoRedirect()]
+    if cfg.get('ca') and str(url).lower().startswith('https:'):
+        try: handlers.append(urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=os.path.expanduser(str(cfg['ca'])))))
+        except (OSError, ssl.SSLError): return name, dict(result, status='ca file unreadable')
+    opener = urllib.request.build_opener(*handlers)
+    try:
+        try:
+            with opener.open(url, timeout=TIMEOUT) as response: status = response.status
+        except urllib.error.HTTPError as error: status = error.code
+        expected = cfg.get('expected_status')
+        if isinstance(expected, int): expected = [expected]
+        ok = status in expected if expected is not None else 200 <= status < 400
+        result.update(status='up' if ok else 'unhealthy', http_status=status)
+    except Exception as error:
+        result.update(status='timeout' if isinstance(getattr(error, 'reason', error), TimeoutError) else 'down')
+    return name, result
+with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+    print(json.dumps(dict(pool.map(check, servers.items()))))
+'''
+
+
+def project_check_code(servers, timeout):
+    """The check of PROJECT_CHECK for these servers ({name: its server block}) with this time limit in seconds."""
+    return PROJECT_CHECK.replace('SERVERS', repr(json.dumps(servers))).replace('TIMEOUT', repr(float(timeout)))
+
+
 def declared_project_states(saved, desc):
     """The saved states of the projects the host still declares: a project taken out of _desc.yaml leaves
     state.yaml at the next probe of the host (before 2026-10-16 its last state stayed there for ever)."""
@@ -6475,30 +6515,7 @@ class Category(InitCategory):
                 server = desc['projects'][name].get('server') or {}
                 servers[name] = server
             # Execute using the host's ordinary Python, so a missing project venv is not a false host outage.
-            code = '''import concurrent.futures, datetime, json, urllib.request, urllib.error
-servers = json.loads(SERVERS)
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs): return None
-def check(item):
-    name, cfg = item
-    url = cfg.get('url')
-    result = {'url': url, 'checked_at': datetime.datetime.now(datetime.timezone.utc).isoformat()}
-    if not url: return name, dict(result, status='not configured')
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
-    try:
-        try:
-            with opener.open(url, timeout=TIMEOUT) as response: status = response.status
-        except urllib.error.HTTPError as error: status = error.code
-        expected = cfg.get('expected_status')
-        if isinstance(expected, int): expected = [expected]
-        ok = status in expected if expected is not None else 200 <= status < 400
-        result.update(status='up' if ok else 'unhealthy', http_status=status)
-    except Exception as error:
-        result.update(status='timeout' if isinstance(getattr(error, 'reason', error), TimeoutError) else 'down')
-    return name, result
-with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-    print(json.dumps(dict(pool.map(check, servers.items()))))
-'''.replace('SERVERS', repr(json.dumps(servers))).replace('TIMEOUT', repr(float(timeout)))
+            code = project_check_code(servers, timeout)
             base = copy.deepcopy(h)
             base['desc'] = copy.deepcopy(desc)
             base.pop('project', None)
