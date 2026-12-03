@@ -3,6 +3,11 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.87.0.1)
+- **tool/fail2ban.** fail2ban, the service that shuts an address out for a while after repeated failed logins, as
+  the package of the system (apt, dnf, zypper, pacman, apk; Homebrew on macOS; not for Windows):
+  `cx tool setup fail2ban --install` detects or installs it - its client `fail2ban-client` is what is found - and,
+  on a Linux with systemd, enables and starts the service. No version is pinned: a package manager installs the
+  one it carries.
 - **A target's tool caches in the cMeta home (`tool_caches:`).** A target names the caches its tools keep outside
   cMeta (`env`: the variable that places the cache, `folder`, and `failed`: the tool's record of a failure -
   `{file, in, unless}`); task/target gives each a folder of the target's cache entry (listed and removed with it)

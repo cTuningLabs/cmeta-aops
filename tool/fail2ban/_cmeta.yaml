@@ -1,0 +1,23 @@
+artifact: cef9f65e348943c2
+category: tool,c393ba5c6fa14f66
+authors: Grigori Fursin
+creation_timestamp: '2026-12-02T22:05:01.655533+00:00'
+generator:
+  method: agent
+  agent: Claude Code 2.1.332
+  via: cmeta 0.46.0
+  by: Grigori Fursin
+note: "fail2ban, the service that shuts an address out for a while after repeated failed logins: the distribution's package (its client fail2ban-client is what is detected). Linux; Homebrew on macOS; not for Windows."
+tags:
+  - fail2ban
+  - ssh
+  - security
+  - firewall
+  - host
+last_update_timestamp: '2026-12-02T22:38:36.080700+00:00'
+last_generator:
+  method: agent
+  agent: Claude Code 2.1.332
+  via: cmeta 0.46.0
+  by: Grigori Fursin
+  date: '2026-12-02'
