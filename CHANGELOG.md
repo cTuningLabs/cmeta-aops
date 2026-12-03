@@ -3,6 +3,23 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.87.0.1)
+- **cx host archive: `protect: <key>` - an archive locked for the holders of a key as it arrives.** With
+  `protect:` in a host's `archive:` block (or `--protect=<key>`) the stream is sealed on this machine while it comes
+  in, for a person's key or for every holder of a team's key of `cx protection.key`:
+  `<host>-<when>.tar.zst.locked`. Nothing plain is written here and nothing is asked - the holders' public halves
+  are enough - so an unattended run locks its archive. The read-back check goes through the lock while the key of
+  that one archive is in memory; copies, pruning, listings and incremental chains work as before (a chain is of
+  one kind; a locked chain's snapshot, which lists every name of the host, stays in this machine's state, never
+  on a drive; the `.json` beside a locked archive names no file of the host). `cx host restore --archive` and
+  `cx task run untar --chain` open a locked chain with a holder's own key and one passphrase, each part opened
+  piece by piece and handed on, never written plain; a part whose key is not the one this machine recorded for
+  that name is refused. Without `protect:` nothing changes. Tests: `test_host_archive.py`.
+- **task/lock-file.** A file or a folder locked for the holders of a key (`cx task run lock-file <file>
+  --key=<a person's or a team's key>`), with no passphrase to lock and one to unlock; `--action=keys` lists what
+  something can be locked for on this machine, a locked file says what it holds and whether a key here opens it.
+  One file (`<name>.locked`: a short description, then the content in the form of `cx protection`); the plain one
+  goes only after the locked file was read back whole. Its module also locks a stream as it comes and opens a
+  chain of locked files with one passphrase - what `cx host archive` uses. cMeta 0.46 or newer with libsodium.
 - **A declared server with a certificate of its own: `server: ca`.** A project's server that answers over https
   with a certificate no authority signed (a site behind a proxy that pins its key) read `down` in `cx host status`,
   though it was up: the check on the host trusts the host's authorities alone. Such a server now names its

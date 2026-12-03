@@ -1,0 +1,660 @@
+"""
+Licensed under the Apache License, Version 2.0.
+See the COPYRIGHT and LICENSE files in the project root for details.
+
+cmeta_lock_file - a file or a folder locked for the holders of a key, and unlocked again (the task lock-file).
+
+LOCK needs no passphrase: a key is made for this one file, the content is sealed with it as `cx protection` seals
+a file, and that key is itself sealed once for the public half of each person who may open the file - the person
+whose key is named, or every holder of the team's key that is named. Whoever copies the locked file reads nothing.
+
+UNLOCK needs one of those persons' own key and its passphrase.
+
+The locked file is ONE file, so that nothing has to travel beside it:
+
+    8 bytes    CMLOCK1 and a line end
+    4 bytes    the length of the description that follows (big-endian)
+    N bytes    the description, JSON: what is inside, for whom it is locked, the file's key sealed once per holder
+    the rest   the content, sealed in the form of cx protection (PF2) with the file's key
+
+Everything of cMeta is asked through the engine object the caller hands over: the keys of the machine
+(protection.key status), a person's private half (protection.key open, which asks the passphrase itself), the
+sealing code (the category protection). Nothing here keeps a key or a passphrase.
+"""
+
+import base64
+import datetime
+import hashlib
+import json
+import os
+import shutil
+import struct
+import tarfile
+import threading
+import time
+
+KEYS = 'protection.key,26da69567c10456c'
+PROTECTION = 'protection,f879b85c86694178'
+CATEGORIES = 'category,dd9ea50e7f76467f'
+
+MAGIC = b'CMLOCK1\n'
+EXTENSION = '.locked'
+LIMIT = 4 * 1000 * 1000                       # the largest description read: a header that asks for more is not ours
+PIECE = 4 * 1024 * 1024
+
+
+class Failed(Exception):
+    """What a person can act on: said as it is, nothing was changed unless the text says so."""
+
+
+############################################################################################################
+# plain helpers
+
+def size_text(n):
+    """A size for people, 1000-based."""
+    n = float(n)
+    for unit in ('bytes', 'KB', 'MB', 'GB', 'TB'):
+        if n < 1000 or unit == 'TB':
+            return ('%d %s' % (n, unit)) if unit == 'bytes' else ('%.1f %s' % (n, unit))
+        n /= 1000
+
+
+def time_text(seconds):
+    """An elapsed time as 2h34m20s."""
+    s = int(max(0, seconds))
+    h, m, s = s // 3600, (s % 3600) // 60, s % 60
+    return ('%dh%02dm%02ds' % (h, m, s)) if h else (('%dm%02ds' % (m, s)) if m else '%ds' % s)
+
+
+def uid_of(name):
+    """The UID of a key named alias,UID (or UID): what a holder is told by."""
+    return str(name or '').rsplit(',', 1)[-1].strip().lower()
+
+
+def read_description(f):
+    """The description of a locked file open at its start: (dictionary, the position where the content begins).
+    Raises Failed when the file is not a locked file."""
+    head = f.read(len(MAGIC) + 4)
+    if len(head) < len(MAGIC) + 4 or head[:len(MAGIC)] != MAGIC:
+        raise Failed('not a locked file (it does not start with CMLOCK1)')
+    n = struct.unpack('>I', head[len(MAGIC):])[0]
+    if not 2 <= n <= LIMIT:
+        raise Failed('not a locked file this code reads (its description would be %d bytes)' % n)
+    raw = f.read(n)
+    try:
+        d = json.loads(raw.decode('utf-8'))
+    except (UnicodeDecodeError, ValueError):
+        d = None
+    if len(raw) != n or not isinstance(d, dict) or d.get('format') != 1 or not isinstance(d.get('holders'), list):
+        raise Failed('the description of the locked file cannot be read: the file is cut or changed')
+    return d, len(MAGIC) + 4 + n
+
+
+def safe_members(tar, into):
+    """The members of a tar that may be written under `into`: plain files and folders with names that stay inside
+    it. Anything else (a link, a device, a name that climbs out) stops the unlock: a backup of ours holds none."""
+    root = os.path.realpath(into)
+    for m in tar:
+        target = os.path.realpath(os.path.join(root, m.name))
+        if not (target == root or target.startswith(root + os.sep)):
+            raise Failed('the folder inside holds a name that leaves it (%s): not unpacked' % m.name)
+        if not (m.isfile() or m.isdir()):
+            raise Failed('the folder inside holds something that is neither a file nor a folder (%s): not unpacked' % m.name)
+        yield m
+
+
+############################################################################################################
+# what cMeta says
+
+class Engine:
+    """The questions asked of cMeta, through the engine object of the caller."""
+
+    def __init__(self, cm):
+        self.cm = cm
+        self._module = None
+
+    def keys(self):
+        """(the keys of this machine as `cx protection.key status` lists them, who I am here)."""
+        r = self.cm.access({'category': KEYS, 'command': 'status', 'con': False})
+        if not isinstance(r, dict) or r.get('return', 1) > 0:
+            raise Failed('the keys of this machine cannot be listed (%s): cMeta 0.46 or newer is needed'
+                         % ((r or {}).get('error') if isinstance(r, dict) else 'no answer'))
+        return list(r.get('keys') or []), str(r.get('identity') or '')
+
+    def sealing(self):
+        """(the code of the category protection, its libsodium)."""
+        if self._module is None:
+            r = self.cm.access({'category': CATEGORIES, 'command': 'find', 'arg1': PROTECTION, 'con': False})
+            found = (r.get('artifacts') or []) if r.get('return', 1) == 0 else []
+            if len(found) != 1:
+                raise Failed('the category protection is not in this cMeta (0.46 or newer is needed)')
+            r = self.cm.utils.sys.load_module(os.path.join(found[0]['path'], 'api', 'v1.py'), self.cm.module_cache,
+                                              init_class = 'Category', cmeta = self.cm, suffix = PROTECTION.split(',')[1],
+                                              self_meta = found[0]['cmeta'])
+            if r['return'] > 0:
+                raise Failed(r.get('error') or 'the category protection cannot be loaded')
+            self._module = r['cache']['python_module']
+        try:
+            return self._module, self._module.provider()
+        except Exception as e:
+            raise Failed('no libsodium for this Python (%s): cx protection check says what gives one' % e)
+
+    def private_half(self, person, passphrase_file = None, passphrase_env = None, ask = False):
+        """The private half of a person's key, opened by the engine (which asks the passphrase when it may)."""
+        got = {}
+        p = {'category': KEYS, 'command': 'open', 'arg1': person, 'into': got, 'ask': bool(ask), 'con': False}
+        if passphrase_file:
+            p['passphrase_file'] = passphrase_file
+        if passphrase_env:
+            p['passphrase_env'] = passphrase_env
+        r = self.cm.access(p)
+        if not isinstance(r, dict) or r.get('return', 1) > 0 or not got.get('private'):
+            raise Failed('the key %s does not open here: %s' % (person, (r or {}).get('error') or 'no private half came back'))
+        return got['private']
+
+
+def holders_of(rows, name):
+    """Whom a file locked for the key `name` is sealed for: (the key's row, [person rows with a public half here],
+    [holders whose public half is not on this machine]). Raises Failed for a name that is no key, or several."""
+    name = str(name or '').strip()
+    if not name:
+        raise Failed('for which key? --key=<a person\'s or a team\'s key> (the action "keys" lists them)')
+    hits = [k for k in rows if name in (k['name'], k['name'].rsplit(',', 1)[0], uid_of(k['name']))]
+    if not hits:
+        raise Failed('no key "%s" on this machine (the action "keys" lists them)' % name)
+    if len(hits) > 1:
+        raise Failed('"%s" names %d keys here: say which by alias,UID' % (name, len(hits)))
+    key = hits[0]
+    persons = {uid_of(k['name']): k for k in rows if k.get('kind') == 'person'}
+    if key.get('kind') == 'person':
+        wanted = [key['name']]
+    else:
+        wanted = [str(h.get('key') or '') for h in key.get('holders') or []]
+    there, missing = [], []
+    for w in wanted:
+        row = persons.get(uid_of(w))
+        if row is not None and row.get('public'):
+            there.append(row)
+        else:
+            missing.append(w)
+    return key, there, missing
+
+
+############################################################################################################
+# streams: a thread seals or opens behind a caller that writes or reads
+
+class Pipe:
+    """Bytes handed from one thread to another, at most `limit` of them waiting: write() waits while it is full,
+    read(n) waits until n bytes came or the writer closed (then what is left, at last nothing). Either side may end
+    it with an error, which the other side then gets."""
+
+    def __init__(self, limit = 8 * 1024 * 1024):
+        self.limit, self.buffer, self.closed, self.error = limit, bytearray(), False, None
+        self.changed = threading.Condition()
+
+    def write(self, data):
+        with self.changed:
+            while len(self.buffer) >= self.limit and self.error is None and not self.closed:
+                self.changed.wait()
+            if self.error is not None:
+                raise self.error
+            if self.closed:
+                raise Failed('written after its end')
+            self.buffer += data
+            self.changed.notify_all()
+        return len(data)
+
+    def read(self, n):
+        with self.changed:
+            while len(self.buffer) < n and self.error is None and not self.closed:
+                self.changed.wait()
+            if self.error is not None:
+                raise self.error
+            piece = bytes(self.buffer[:n])
+            del self.buffer[:n]
+            self.changed.notify_all()
+        return piece
+
+    def close(self):
+        with self.changed:
+            self.closed = True
+            self.changed.notify_all()
+
+    def fail(self, error):
+        with self.changed:
+            if self.error is None:
+                self.error = error
+            self.changed.notify_all()
+
+
+def whole(read):
+    """read(n) of a pipe may give less than n before its end; the sealing takes whole pieces. The same read, asked
+    again until the piece is whole or the end came."""
+    def exact(n):
+        parts, left = [], n
+        while left > 0:
+            piece = read(left)
+            if not piece:
+                break
+            parts.append(piece)
+            left -= len(piece)
+        return b''.join(parts)
+    return exact
+
+
+class _Writer:
+    """What is written to it is sealed into `write` by a thread, as it comes. close() waits for the last piece
+    and returns the plain bytes; an error of either side is raised on the other."""
+
+    def __init__(self, P, sodium, key, head, write):
+        self.pipe, self.error, self.total = Pipe(), None, None
+        write(head)
+
+        def work():
+            try:
+                self.total = P.seal_stream(self.pipe.read, write, key, None, sodium)
+            except BaseException as e:                     # the writer's next write() tells it
+                self.error = e
+                self.pipe.fail(e)
+
+        self.thread = threading.Thread(target = work, daemon = True)
+        self.thread.start()
+
+    def write(self, data):
+        return self.pipe.write(data)
+
+    def close(self):
+        self.pipe.close()
+        self.thread.join()
+        if self.error is not None:
+            raise Failed('not sealed: %s' % self.error)
+        return self.total
+
+    def abandon(self):
+        """The writer gave up: the thread ends, nothing more is sealed."""
+        self.pipe.fail(Failed('the writer gave up'))
+        self.thread.join()
+
+
+class _Reader:
+    """A locked content read plain: read(n) gives what a thread opens behind it. Every piece is checked before it
+    is handed on; a file that was cut or changed raises where it was."""
+
+    def __init__(self, P, sodium, key, read):
+        self.pipe, self.total = Pipe(), None
+
+        def work():
+            try:
+                self.total = P.open_stream(read, self.pipe.write, key, None, sodium)
+                self.pipe.close()
+            except BaseException as e:
+                self.pipe.fail(e if isinstance(e, Failed) else Failed('the locked content does not open: %s' % e))
+
+        self.thread = threading.Thread(target = work, daemon = True)
+        self.thread.start()
+
+    def read(self, n = -1):
+        if n is None or n < 0:
+            parts = []
+            while True:
+                piece = self.pipe.read(1024 * 1024)
+                if not piece:
+                    return b''.join(parts)
+                parts.append(piece)
+        return self.pipe.read(n)
+
+    def close(self):
+        """The reader stops, at the end or before it: the thread ends."""
+        self.pipe.fail(Failed('the reader stopped'))
+        self.thread.join()
+
+
+class Locked:
+    """Something locked for the holders of a key, and read back while the key of that one file is still in memory.
+    Nothing is asked: no passphrase is needed to lock.
+
+        locked = Locked(cm, key)                 # who may open it: refused when nobody could
+        locked.begin({'name': ..., 'kind': ...}) # the key of this one file; the bytes the locked file starts with
+        locked.seal(read, write)                 # or: w = locked.writer(write); w.write(...); w.close()
+        locked.read_back(f, write)               # or: r = locked.reader(f); r.read(n); r.close()
+        locked.forget()
+    """
+
+    def __init__(self, cm, key):
+        engine = Engine(cm)
+        rows, _ = engine.keys()
+        self.for_key, self.holders, self.missing = holders_of(rows, key)
+        if not self.holders:
+            raise Failed('nobody could open it: the public half of %s is not on this machine' % ', '.join(self.missing))
+        self.P, self.sodium = engine.sealing()
+        self._key, self.description, self.head = None, None, b''
+
+    def begin(self, content):
+        """The key of one file, sealed once for each holder, and the description that says so. `content`: what is
+        inside ({'name', 'kind', 'bytes'}; a stream does not know its size before its end)."""
+        self._key = self.P.new_key()
+        self.description = {
+            'format': 1,
+            'content': dict(content),
+            'locked': datetime.datetime.now().astimezone().replace(microsecond = 0).isoformat(),
+            'for': {'key': self.for_key['name'], 'kind': self.for_key.get('kind'), 'team': self.for_key.get('team') or ''},
+            'key_fingerprint': self.P.fingerprint(self._key),
+            'holders': [{'key': h['name'], 'who': h.get('who') or '', 'public_fingerprint': h.get('public_fingerprint') or '',
+                         'box': base64.b64encode(self.sodium.box_seal(self._key.encode(), base64.b64decode(h['public']))).decode()}
+                        for h in self.holders],
+            'not_sealed_for': list(self.missing),
+        }
+        raw = json.dumps(self.description, ensure_ascii = False, indent = 1).encode('utf-8')
+        self.head = MAGIC + struct.pack('>I', len(raw)) + raw
+        return self.head
+
+    def _begun(self):
+        if not self._key:
+            raise Failed('nothing was begun (or it was forgotten already)')
+
+    def seal(self, read, write):
+        """What read(n) gives, until it gives nothing, sealed into write. Returns the plain bytes."""
+        self._begun()
+        write(self.head)
+        return self.P.seal_stream(whole(read), write, self._key, None, self.sodium)
+
+    def writer(self, write):
+        """An object to write the content to: write(bytes) ... close() (the plain bytes); abandon() to give up."""
+        self._begun()
+        return _Writer(self.P, self.sodium, self._key, self.head, write)
+
+    def _mine(self, f):
+        d, start = read_description(f)
+        if d.get('key_fingerprint') != self.description['key_fingerprint']:
+            raise Failed('the locked file is not the one that was just written')
+        return start
+
+    def read_back(self, f, write):
+        """The locked file `f`, open at its start, opened into write. Returns the plain bytes."""
+        self._begun()
+        self._mine(f)
+        return self.P.open_stream(f.read, write, self._key, None, self.sodium)
+
+    def reader(self, f):
+        """The locked file `f`, open at its start, as an object with read(n) and close()."""
+        self._begun()
+        self._mine(f)
+        return _Reader(self.P, self.sodium, self._key, f.read)
+
+    def forget(self):
+        self._key = None
+
+
+class Opener:
+    """A person's own key, for any number of locked files with ONE passphrase.
+
+        opener = Opener(cm, identity)            # who: the person's key on this machine (default: who I am here)
+        opener.holds(description)                # refused before anything is asked when the file is not theirs
+        opener.open(passphrase_file, passphrase_env, ask)     # the engine asks the passphrase, once
+        opener.stream(f, write)                  # or: d, r = opener.reader(f); r.read(n); r.close()
+        opener.forget()
+    """
+
+    def __init__(self, cm, identity = None):
+        self.engine = Engine(cm)
+        rows, me = self.engine.keys()
+        name = str(identity or me or '').strip()
+        if not name:
+            raise Failed('with whose key? --identity=<person key>, or say who you are on this machine: cx protection.key identity <person key>')
+        hits = [k for k in rows if k.get('kind') == 'person' and name in (k['name'], k['name'].rsplit(',', 1)[0], uid_of(k['name']))]
+        if len(hits) != 1:
+            raise Failed('"%s" is not one person\'s key on this machine (%d found)' % (name, len(hits)))
+        self.person = hits[0]
+        self.P = self.sodium = self._private = None
+
+    def _box(self, description):
+        return next((h for h in description['holders'] if uid_of(h.get('key')) == uid_of(self.person['name'])), None)
+
+    def holds(self, description):
+        """Refused when the file is not locked for this person: said before any passphrase is asked."""
+        if self._box(description) is None:
+            raise Failed('this file is not locked for %s. It opens with: %s'
+                         % (self.person['name'], ', '.join(str(h.get('key')) for h in description['holders'])))
+
+    def open(self, passphrase_file = None, passphrase_env = None, ask = False):
+        """The private half, opened by the engine (which asks the passphrase when it may) and kept until forget()."""
+        self.P, self.sodium = self.engine.sealing()
+        self._private = self.engine.private_half(self.person['name'], passphrase_file, passphrase_env, ask)
+
+    def key_of(self, description):
+        """The key of one locked file, from the box that was sealed for this person."""
+        if self._private is None:
+            raise Failed('the key of %s was not opened (or it was forgotten already)' % self.person['name'])
+        self.holds(description)
+        try:
+            return self.sodium.box_open(base64.b64decode(self._box(description)['box']), base64.b64decode(self.person['public']),
+                                        self._private).decode()
+        except Exception:
+            raise Failed('the key of %s does not open this file: the file was locked for another key of that name, or it was changed'
+                         % self.person['name'])
+
+    def fingerprint(self, description):
+        """The fingerprint of the key of one locked file, worked out from the key itself (never read from the
+        file): what tells a file that was made here from one that was put in its place. A locked file keeps its
+        content secret; it does not say who made it - anybody who knows the holders' public halves can lock a file
+        for them."""
+        return self.P.fingerprint(self.key_of(description))
+
+    def stream(self, f, write):
+        """The locked file `f`, open at its start, opened into write. Returns (its description, the plain bytes)."""
+        d, _ = read_description(f)
+        return d, self.P.open_stream(f.read, write, self.key_of(d), None, self.sodium)
+
+    def reader(self, f):
+        """The locked file `f`, open at its start: (its description, an object with read(n) and close())."""
+        d, _ = read_description(f)
+        return d, _Reader(self.P, self.sodium, self.key_of(d), f.read)
+
+    def forget(self):
+        self._private = None
+
+
+############################################################################################################
+# lock
+
+def lock(cm, source, key, to = None, keep = False, overwrite = False, say = None, now = time.monotonic):
+    """Lock a file or a folder for the holders of a key. Returns what was made; raises Failed.
+
+    The plain file (or folder) is removed only after the locked file was read back whole and found to hold the
+    same bytes - unless `keep`. Nothing is asked: no passphrase is needed to lock."""
+    say = say or (lambda text: None)
+    source = os.path.abspath(source)
+    if not os.path.exists(source):
+        raise Failed('no such file or folder: %s' % source)
+    if source.lower().endswith(EXTENSION):
+        raise Failed('%s is locked already' % source)
+
+    locked = Locked(cm, key)
+    missing = locked.missing
+
+    folder = os.path.isdir(source)
+    name = os.path.basename(source.rstrip('/\\')) + ('.tar' if folder else '')
+    target = os.path.abspath(to) if to else os.path.join(os.path.dirname(source.rstrip('/\\')), name + EXTENSION)
+    if os.path.exists(target) and not overwrite:
+        raise Failed('%s is there already (--overwrite replaces it)' % target)
+
+    packed = None
+    tmp = '%s.tmp-%s' % (target, os.urandom(4).hex())
+    try:
+        content = source
+        if folder:
+            # the folder as one tar beside the output, for the time of the sealing
+            packed = '%s.tar-%s' % (target, os.urandom(4).hex())
+            say('packing the folder (%s)' % source)
+            def plain(member):
+                if not (member.isfile() or member.isdir()):
+                    raise Failed('the folder holds something that is neither a file nor a folder (%s): not locked' % member.name)
+                return member
+
+            with tarfile.open(packed, 'w') as tar:
+                tar.add(source, arcname = os.path.basename(source.rstrip('/\\')), filter = plain)
+            content = packed
+        size = os.path.getsize(content)
+
+        locked.begin({'name': name, 'kind': 'folder' if folder else 'file', 'bytes': size})
+        description = locked.description
+
+        digest, started, last = hashlib.sha256(), now(), [now()]
+        done = [0]
+
+        def read(n, f = None):
+            piece = f.read(n)
+            digest.update(piece)
+            done[0] += len(piece)
+            if now() - last[0] >= 10 and size:
+                last[0] = now()
+                speed = done[0] / max(now() - started, 0.001)
+                say('%d%% sealed: %s of %s, %s/s, about %s left' % (100 * done[0] // size, size_text(done[0]), size_text(size),
+                                                                  size_text(speed), time_text((size - done[0]) / max(speed, 1))))
+            return piece
+
+        with open(content, 'rb') as fin, open(tmp, 'xb') as fout:
+            total = locked.seal(lambda n: read(n, fin), fout.write)
+            fout.flush()
+            os.fsync(fout.fileno())
+        if total != size:
+            raise Failed('the content changed while it was sealed (%d bytes read, %d expected): nothing was locked' % (total, size))
+
+        # read back whole before anything plain goes: the same bytes must come out
+        say('reading the locked file back')
+        check = hashlib.sha256()
+        with open(tmp, 'rb') as f:
+            back = locked.read_back(f, check.update)
+        locked.forget()
+        if back != size or check.digest() != digest.digest():
+            raise Failed('the locked file did not read back as the content: nothing was locked, nothing was removed')
+
+        os.replace(tmp, target)
+    except Failed:
+        raise
+    except Exception as e:
+        raise Failed('not locked: %s' % e)
+    finally:
+        locked.forget()
+        for leftover in (tmp, packed):
+            if leftover and os.path.exists(leftover):
+                os.remove(leftover)
+
+    removed, not_removed = False, ''
+    if not keep:
+        try:
+            if folder:
+                shutil.rmtree(source)
+            else:
+                os.remove(source)
+            removed = True
+        except OSError as e:
+            not_removed = str(e)
+
+    return {'locked': target, 'content': description['content'], 'for': description['for'],
+            'holders': [h['key'] for h in description['holders']], 'not_sealed_for': list(missing),
+            'locked_bytes': os.path.getsize(target), 'sha256': digest.hexdigest(), 'plain_removed': removed,
+            'plain_not_removed': not_removed, 'seconds': now() - started}
+
+
+############################################################################################################
+# what a locked file says of itself
+
+def describe(cm, path):
+    """What a locked file says of itself, and whether a key of this machine opens it. No passphrase is asked."""
+    path = os.path.abspath(path)
+    if not os.path.isfile(path):
+        raise Failed('no such file: %s' % path)
+    with open(path, 'rb') as f:
+        d, start = read_description(f)
+    rows, me = Engine(cm).keys()
+    # the persons' keys whose private half is on this machine (as `status` words it)
+    mine = {uid_of(k['name']): k for k in rows
+            if k.get('kind') == 'person' and str(k.get('private')).startswith(('sealed by', 'a plain file'))}
+    opens = [h['key'] for h in d['holders'] if uid_of(h.get('key')) in mine]
+    return {'file': path, 'bytes': os.path.getsize(path), 'content': d.get('content') or {}, 'locked': d.get('locked'),
+            'for': d.get('for') or {}, 'holders': [{'key': h.get('key'), 'who': h.get('who'), 'public_fingerprint': h.get('public_fingerprint')}
+                                                    for h in d['holders']],
+            'not_sealed_for': d.get('not_sealed_for') or [], 'opens_here_with': opens, 'i_am': me}
+
+
+############################################################################################################
+# unlock
+
+def unlock(cm, path, identity = None, to = None, overwrite = False, passphrase_file = None, passphrase_env = None,
+           ask = False, say = None, now = time.monotonic):
+    """Unlock a locked file with a person's own key. Returns what was made; raises Failed. The locked file stays."""
+    say = say or (lambda text: None)
+    path = os.path.abspath(path)
+    if not os.path.isfile(path):
+        raise Failed('no such file: %s' % path)
+    with open(path, 'rb') as f:
+        d, start = read_description(f)
+
+    opener = Opener(cm, identity)
+    person = opener.person
+    opener.holds(d)
+
+    content = d.get('content') or {}
+    inside = os.path.basename(str(content.get('name') or 'content'))
+    folder = content.get('kind') == 'folder'
+    made = os.path.abspath(to) if to else os.path.join(os.path.dirname(path), inside[:-4] if folder and inside.endswith('.tar') else inside)
+    if os.path.exists(made) and not overwrite:
+        raise Failed('%s is there already (--overwrite replaces it)' % made)
+
+    opener.open(passphrase_file, passphrase_env, ask)
+    P, sodium = opener.P, opener.sodium
+    try:
+        file_key = opener.key_of(d)
+    finally:
+        opener.forget()
+
+    size = int(content.get('bytes') or 0)
+    started, last, done = now(), [now()], [0]
+
+    def write(piece, f = None):
+        f.write(piece)
+        done[0] += len(piece)
+        if now() - last[0] >= 10 and size:
+            last[0] = now()
+            speed = done[0] / max(now() - started, 0.001)
+            say('%d%% opened: %s of %s, %s/s, about %s left' % (100 * done[0] // size, size_text(done[0]), size_text(size),
+                                                              size_text(speed), time_text((size - done[0]) / max(speed, 1))))
+
+    tmp = '%s.tmp-%s' % (made, os.urandom(4).hex())
+    try:
+        with open(path, 'rb') as fin, open(tmp, 'xb') as fout:
+            fin.seek(start)
+            total = P.open_stream(fin.read, lambda piece: write(piece, fout), file_key, None, sodium)
+            fout.flush()
+            os.fsync(fout.fileno())
+        file_key = None
+
+        if folder:
+            # the tar is unpacked beside, then moved to its name: a failure leaves no half folder under that name
+            staging = '%s.dir-%s' % (made, os.urandom(4).hex())
+            try:
+                os.makedirs(staging)
+                with tarfile.open(tmp, 'r') as tar:
+                    careful = {'filter': 'data'} if hasattr(tarfile, 'data_filter') else {}
+                    for m in safe_members(tar, staging):
+                        tar.extract(m, staging, set_attrs = bool(careful), **careful)
+                tops = os.listdir(staging)
+                if len(tops) != 1:
+                    raise Failed('the folder inside is not one folder (%d entries at its top): not unpacked' % len(tops))
+                if os.path.exists(made):
+                    shutil.rmtree(made) if os.path.isdir(made) else os.remove(made)
+                os.replace(os.path.join(staging, tops[0]), made)
+            finally:
+                shutil.rmtree(staging, ignore_errors = True)
+        else:
+            os.replace(tmp, made)
+    except Failed:
+        raise
+    except Exception as e:
+        raise Failed('not unlocked: %s' % e)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+    return {'unlocked': made, 'kind': 'folder' if folder else 'file', 'bytes': total, 'with': person['name'], 'seconds': now() - started}

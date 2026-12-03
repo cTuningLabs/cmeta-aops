@@ -686,6 +686,7 @@ next ones a copy). The host's `archive:` block says what and where:
       keep: 1                    # archives kept per drive: 1 = the new one replaces the old one once it is checked
       every: 7d                  # how often it should run (the /backups page of cmeta-aops-ext2 colours its age)
       level: 3                   # zstd's level
+      protect: my-admins-key     # locked for the holders of this key as it arrives (below); none: a plain archive
 
 - **One stream, nothing written on the host.** `sudo tar` reads the paths there (owners as numbers, modes, links;
   tar and not zip, which keeps none of them; ACLs and extended attributes are not kept) and `zstd -T0` compresses
@@ -734,6 +735,39 @@ next ones a copy). The host's `archive:` block says what and where:
   size, and the last speed of another host as a rough guide) - `cx host archives` and the /backups page show it.
 - The copy to the next drive is read back to its end with a line every 10 s too (it takes as long as the copy).
 
+**A protected archive** - `protect: <key>` in the block (or `--protect=<key>` for one run; `--protect=no` for a run
+that is not locked). The key is one of cMeta's own (`cx protection.key status`): a person's, or a team's - then
+every holder of the team's key opens the archive.
+
+- **Sealed as it arrives.** The stream is sealed on this machine while it comes in, into
+  `<host>-<when>.tar.zst.locked` (the form of the task `lock-file`: a short description, then the content sealed
+  as `cx protection` seals a file). Nothing plain is written here, not for a moment.
+- **Nothing is asked to make it.** A key is made for the one archive and sealed once for the public half of each
+  holder. So a run nobody watches locks its archive, on a machine that could not open it again. Who may open it
+  is asked of cMeta's keys before anything is read; a key that nobody here could use is refused at once.
+- **Checked through the lock.** The read-back check runs as for a plain archive, with the key of that one archive
+  still in memory; then the key is forgotten. Copies, the pruning (`keep`) and the listings treat a locked archive
+  as any other: the sha256 that a copy is compared by is the locked file's.
+- **Increments work unchanged, and ask nothing.** The next increment needs the chain's snapshot, never an earlier
+  archive. The snapshot lists every name of the host, so the one of a locked chain is kept in this machine's
+  state (`state::local:host-archives`, `snapshots/`), never on a drive. When it is not there - another machine
+  took over, the state was lost - the next run makes a new full archive by itself. A chain is of one kind: a
+  locked run starts a chain of its own after a plain one, and a plain run after a locked one.
+- **What a drive tells.** The `.json` beside a locked archive names its sizes, its times, the paths of the block
+  and for whom it is locked - no file name of the host (tar's warning lines are left out).
+- **Restore** is `cx host restore <host> --archive` as for any archive: one of the holders opens the chain with
+  their own key and its passphrase, asked once. Each part is opened here piece by piece - every piece checked
+  before it is passed on - and sent to the host: nothing plain is written on this machine on the way back either.
+  `--identity=<person key>` names the key when it is not the one of who I am here.
+- **A locked archive keeps its content secret; it does not say who made it.** Anybody who knows the holders'
+  public halves can lock a file for them. This machine therefore keeps, in its own record of each run, the
+  fingerprint of the key of the archive it made, and a restore refuses a part under that name whose key is another
+  one (a file put in its place on the drive). A part this machine has no record of - made elsewhere, or long ago
+  - is restored with a line that says so. (The check is made for ssh hosts; not yet for a Windows machine that
+  restores its own archives through the untar task.)
+- A machine that archives itself (`on_host`) locks with the keys that are on that machine: the holders' public
+  halves must be there (`cx protection.key person <name> --public=<their public half>` puts one there).
+
 **Restore** - `cx host restore <host> --archive`: the chain's parts in order (its full archive, then every increment,
 each with `--listed-incremental=/dev/null` so that what was deleted between them is deleted again), streamed from a
 drive here into the host's `zstd | tar` - both set up by cMeta there - with a line every 10 s:
@@ -750,7 +784,8 @@ that archives itself restores from its own drives (the command runs there); a Wi
 The /backups page has a Restore button per host: the part, a folder or in place (behind "I am sure"), some paths, a
 dry run first.
 
-By hand, on any machine that holds the parts (zstd and tar set up by cMeta; the Python archiver's parts by Python):
+By hand, on any machine that holds the parts (zstd and tar set up by cMeta; the Python archiver's parts by Python;
+locked parts with `--identity=<person key>` when it is not who I am there - the passphrase is asked once):
 
     cx task run untar <host>-<chain>+<when>.tar.zst --chain --directory=restore            # the chain up to that part
     cx task run untar <host>-<chain>.tar.zst --chain --until=20261120 --directory=restore   # up to a day

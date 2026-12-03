@@ -183,6 +183,11 @@ ARCHIVE_TOOLS = (('TAR', 'tool::gnu-tar'), ('ZSTD', 'tool::zstd'))
 # time) says what was there - and lists what was removed since in .cmeta-archive/deleted.txt, its first member
 ARCHIVE_META_DIR = '.cmeta-archive'
 ARCHIVE_SNAPSHOT_FORMAT = 'cmeta-archive-snapshot 1'
+# A protected archive (2026-12-03): "protect: <key>" in the block - the stream is sealed as it arrives for the
+# holders of that key (a person's or a team's key of cx protection.key; the form of the task lock-file), so that
+# nothing plain is written here: <name>.tar.zst.locked. A chain is of one kind, locked or plain. A chain's snapshot
+# lists every name of the host: a locked chain's is kept in this machine's state, never on a drive
+ARCHIVE_LOCKED = '.locked'
 # Windows attributes of a file whose data is elsewhere (OneDrive's online-only files): reading it would download it
 WIN_ONLINE_ONLY = 0x1000 | 0x40000 | 0x400000      # OFFLINE, RECALL_ON_OPEN, RECALL_ON_DATA_ACCESS
 WIN_REPARSE_POINT = 0x400
@@ -236,12 +241,17 @@ def _every_seconds(text):
 def _archive_name_parts(alias, name):
     """A file of a host's archives by its name -> (kind, chain, stamp): ('full', c, c), ('increment', c, when),
     ('snar', c, c); None for anything else (another host's, a .json, a .part)."""
-    m = re.match(re.escape(alias) + r'-(\d{8}-\d{4})(?:\+(\d{8}-\d{4}))?\.(tar\.zst|snar)$', name)
+    m = re.match(re.escape(alias) + r'-(\d{8}-\d{4})(?:\+(\d{8}-\d{4}))?\.(tar\.zst(?:\.locked)?|snar)$', name)
     if not m or (m.group(3) == 'snar' and m.group(2)):
         return None
     if m.group(3) == 'snar':
         return ('snar', m.group(1), m.group(1))
     return ('increment', m.group(1), m.group(2)) if m.group(2) else ('full', m.group(1), m.group(1))
+
+
+def _archive_is_locked(name):
+    """Whether an archive's name is a protected one's (<name>.tar.zst.locked)."""
+    return str(name).endswith('.tar.zst' + ARCHIVE_LOCKED)
 
 
 def _archive_chains(folder, alias):
@@ -259,7 +269,8 @@ def _archive_chains(folder, alias):
         kind, chain, stamp = parts
         c = chains.setdefault(chain, {'chain': chain, 'full': '', 'increments': [], 'snar': ''})
         if kind == 'full':
-            c['full'] = name
+            # a part that is there twice, plain and locked (a lock that was not finished): the locked one is the part
+            c['full'] = name if (_archive_is_locked(name) or not c['full']) else c['full']
         elif kind == 'snar':
             c['snar'] = name
         else:
@@ -267,7 +278,11 @@ def _archive_chains(folder, alias):
     out = []
     for chain in sorted(chains):
         c = chains[chain]
-        c['increments'] = [n for _, n in sorted(c['increments'])]
+        by_stamp = {}
+        for stamp, n in sorted(c['increments']):
+            if stamp not in by_stamp or _archive_is_locked(n):
+                by_stamp[stamp] = n
+        c['increments'] = [by_stamp[s] for s in sorted(by_stamp)]
         out.append(c)
     return out
 
@@ -3510,6 +3525,9 @@ class Category(InitCategory):
         archive=None,       # from the archives of "cx host archive": bare - the newest; =<part> - its chain up to that part
         until=None,         # with --archive: the parts made at or before this time (YYYYMMDD-HHMM, or a day YYYYMMDD)
         drive=None,         # with --archive: the drive to read from (its label; default: the first that has the archives)
+        identity=None,      # with --archive, locked archives: the person's key that opens them (default: who I am on this machine)
+        passphrase_file=None,   # ... a file whose first line is the passphrase of that key (a test, a script)
+        passphrase_env=None,    # ... the environment variable that holds it
     ):
         """
         Put a backup back on a host: every path of "cx host backup" to where it came from, root-only ones through
@@ -3530,6 +3548,11 @@ class Category(InitCategory):
             cx host restore my-vm --archive --paths=~/work,/etc/nginx --into=/tmp/r   # only these
             cx host restore my-vm --archive --until=20261115 --yes            # in place, as it was on that day
 
+        Locked archives ("protect: <key>" in the archive block) are opened with a person's own key - one of the
+        holders they were locked for - and its passphrase, asked once for the whole chain. Each part is opened here
+        piece by piece and sent on: nothing plain is written on this machine. --identity names the key when it is
+        not the one of who I am here (cx protection.key identity).
+
         An instance cMeta made (docker, wsl) goes back to a snapshot instead: cx host restore <instance> [--name=<snapshot>].
         """
 
@@ -3545,7 +3568,8 @@ class Category(InitCategory):
         if archive not in (None, False, ''):
             if h['type'] != 'ssh':
                 return self.cm.error(f'--archive restores ssh hosts ({h["alias"]} is {h["type"]})')
-            return self._restore_archive(ctx, h, archive, until, into, paths, drive, dry_run, yes)
+            return self._restore_archive(ctx, h, archive, until, into, paths, drive, dry_run, yes, identity=identity,
+                                         passphrase_file=passphrase_file, passphrase_env=passphrase_env)
         if h['type'] in ('docker', 'wsl'):
             return self._restore_instance(ctx, arg1, name, force)
         if h['type'] != 'ssh':
@@ -3796,6 +3820,7 @@ class Category(InitCategory):
         project=None,       # named environment; omitted: the host's global environment
         incremental=None,   # yes / no: increments of a chain (GNU tar --listed-incremental) instead of the block's choice
         full=False,         # with incremental: a new full archive (a new chain) now
+        protect=None,       # the key the archive is locked for (a key of cx protection.key) instead of the block's; no: not locked
     ):
         """
         Archive a host as one dated file on this machine's backup drives, the way the "archive:" block of its
@@ -3809,6 +3834,7 @@ class Category(InitCategory):
               every: 7d                 # how often it should run (the /backups page colours its age)
               incremental: false        # true: a full archive starts a chain, later runs add only what changed
               full_every: 30d           # incremental: a new full archive (a new chain) after this
+              protect: my-admins-key    # locked for the holders of this key as it arrives (cx protection.key)
 
         On the host, sudo tar reads the paths (owners, modes, links kept) and zstd compresses them; the stream comes
         over ssh into <drive>\\cmeta_backup\\<host>\\<host>-<YYYYMMDD-HHMM>.tar.zst - no file is made on the host. The
@@ -3822,6 +3848,14 @@ class Category(InitCategory):
             cx host archive my-vm --incremental=yes  # the next increment of the chain (or its full archive)
             cx host archive my-vm --incremental=yes --full   # a new chain now
             cx host archives                         # what is where (the drives here, every host's archives)
+
+        With "protect: <key>" the stream is sealed as it arrives, for the person whose key is named or for every
+        holder of the team's key that is named: <host>-<when>.tar.zst.locked. Nothing plain is written here and no
+        passphrase is needed to make it - the public halves of the holders are enough - so a run nobody watches
+        locks its archive. It is checked through the lock while its key is still in memory, copied and pruned as
+        any archive, and restored by one of the holders with their own key (cx host restore). The snapshot of a
+        locked chain, which lists every name of the host, stays in this machine's state, never on a drive: without
+        it the next run makes a new full archive.
 
         Restore: zstd -dc <archive> | ssh <host> "sudo tar -xpf - --numeric-owner -C /"   (or into a folder: -C /tmp/restore);
         a chain: its full archive, then each increment in order, with --listed-incremental=/dev/null added.
@@ -3838,12 +3872,13 @@ class Category(InitCategory):
         # script by the local bash instead of ssh); Windows has no GNU tar: the Python archiver (2026-11-12)
         py = self._here(h) and os.name == 'nt'
 
-        block = self._archive_block(h, to=to, paths=paths, exclude=exclude, keep=keep, incremental=incremental)
+        block = self._archive_block(h, to=to, paths=paths, exclude=exclude, keep=keep, incremental=incremental, protect=protect)
         # a machine that archives itself (on_host: true) and is not this one: the same command run there, its lines
         # streamed back (2026-11-11: the fleet's backups started from the Hub)
         if block['on_host'] and not self._here(h):
             words = [f'cx host archive {h["alias"]}'] + [f'--{k}={v}' for k, v in (('to', to), ('paths', paths), ('exclude', exclude),
-                                                                                  ('keep', keep), ('incremental', incremental)) if v not in (None, '')]
+                                                                                  ('keep', keep), ('incremental', incremental),
+                                                                                  ('protect', protect)) if v not in (None, '')]
             words += [w for w, on in (('--dry_run', dry_run), ('--copy_only', copy_only), ('--full', full)) if on]
             if con:
                 print(f'=== {h["alias"]} archives itself onto its own drives: {" ".join(words)}', flush=True)
@@ -3870,6 +3905,22 @@ class Category(InitCategory):
 
         if copy_only:
             return self._archive_copy_only(h, block, present, folders, con)
+
+        # a protected archive: who may open it is asked of cMeta's keys now, before anything is read. No passphrase is
+        # needed to lock: the public halves of the holders are enough
+        lock = None
+        if block['protect']:
+            L, e = self._lock_library()
+            if e:
+                return e
+            try:
+                lock = L.Locked(self.cm, block['protect'])
+            except L.Failed as e:
+                return self.cm.error(f'{alias}: protect: {e}')
+            if con:
+                print(f'    locked for {lock.for_key["name"]}: it opens for {", ".join(x["name"] for x in lock.holders)}'
+                      + (f'\n    cMeta warning: NOT for {", ".join(lock.missing)} - their public half is not on this machine'
+                         if lock.missing else ''), flush=True)
 
         # GNU tar and zstd where tar runs, set up by cMeta there (the Python archiver: zstd of Python or the zstd tool)
         tools = {}
@@ -3953,12 +4004,12 @@ class Category(InitCategory):
                                  f'{_size_text(est["bytes"] * 0.5)} - nothing sent')
         if dry_run:
             return {'return': 0, 'host': alias, 'estimate': est['bytes'], 'paths': block['paths'], 'drives': present,
-                    'absent': absent, 'folders': folders, 'dry_run': True, 'plan': plan['reason'],
+                    'absent': absent, 'folders': folders, 'dry_run': True, 'plan': plan['reason'], 'protect': block['protect'],
                     'tools': tools.get('text') or 'Python\'s tarfile and zstd'}
 
         stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M')
         chain = stamp if plan['level'] == 0 else plan['chain']
-        name = f'{alias}-{stamp}.tar.zst' if plan['level'] == 0 else f'{alias}-{chain}+{stamp}.tar.zst'
+        name = (f'{alias}-{stamp}.tar.zst' if plan['level'] == 0 else f'{alias}-{chain}+{stamp}.tar.zst') + (ARCHIVE_LOCKED if lock else '')
         os.makedirs(folders[first], exist_ok=True)
         target = os.path.join(folders[first], name)
         if os.path.exists(target):
@@ -3978,17 +4029,22 @@ class Category(InitCategory):
         t0 = time.monotonic()
         started = datetime.datetime.now().astimezone().isoformat(timespec='seconds')
         deleted = []
+        if lock:
+            lock.begin({'name': name[:-len(ARCHIVE_LOCKED)], 'kind': 'file'})        # the key of this one archive
         if py:
             deleted = _archive_deleted(old, {e[0] for e in walk['entries']}) if plan['level'] > 0 else []
             r = self._archive_stream_py(walk, target + '.part', est['bytes'] if plan['level'] == 0 else 0, con, alias,
-                                        plan['level'], old, deleted, block['level'])
+                                        plan['level'], old, deleted, block['level'], lock=lock)
         else:
             r = self._archive_stream(h, block, target + '.part', est['bytes'] if plan['level'] == 0 else 0, con, tools,
-                                     snar=snar, fresh=plan['level'] == 0)
+                                     snar=snar, fresh=plan['level'] == 0, lock=lock)
         chained = bool(snar) or (py and block['incremental'])
         run = {'host': alias, 'started': started, 'paths': block['paths'], 'exclude': block['exclude'], 'drives': present,
-               'absent': absent, 'estimate': est['bytes'], 'level': plan['level'], 'chain': chain if chained else ''}
+               'absent': absent, 'estimate': est['bytes'], 'level': plan['level'], 'chain': chain if chained else '',
+               'locked': bool(lock)}
         if r['return'] > 0:
+            if lock:
+                lock.forget()
             try:
                 os.remove(target + '.part')
             except OSError:
@@ -4001,7 +4057,9 @@ class Category(InitCategory):
                 print(self._banner(False, f'STATUS: FAILED - {alias}: {r["error"]}'))
             return r
         stream = r
-        check = self._archive_check(target + '.part', con, alias)
+        check = self._archive_check(target + '.part', con, alias, lock=lock)
+        if lock:
+            lock.forget()                # the key of this archive was in memory until here; its holders open it now
         # tar tells what it read every 10 MiB: a small archive ends before its first word - the check counted it
         if check.get('bytes') and stream['read'] < check['bytes']:
             stream['read'] = check['bytes']
@@ -4023,14 +4081,20 @@ class Category(InitCategory):
         snar_name, snar_warning = '', ''
         if snar:
             rc, data, err = self._ssh_io(h, f'sudo -n cat {snar} && sudo -n rm -rf {snar_dir}')
-            if rc == 0 and data:
+            kept_snar = (self._archive_snapshot_path(alias, chain) if lock else os.path.join(folders[first], f'{alias}-{chain}.snar')) \
+                if rc == 0 and data else ''
+            if kept_snar:
+                # a locked chain's snapshot stays on this machine; a plain chain's lies with the chain on the drive
                 snar_name = f'{alias}-{chain}.snar'
-                with open(os.path.join(folders[first], snar_name + '.part'), 'wb') as f:
+                os.makedirs(os.path.dirname(kept_snar), exist_ok=True)
+                with open(kept_snar + '.part', 'wb') as f:
                     f.write(data)
-                os.replace(os.path.join(folders[first], snar_name + '.part'), os.path.join(folders[first], snar_name))
+                os.replace(kept_snar + '.part', kept_snar)
             else:
                 self._ssh_io(h, f'sudo -n rm -rf {snar_dir}')
-                snar_warning = ('the snapshot file did not come back from the host' + (f' ({err.strip()[-160:]})' if err.strip() else '')
+                snar_warning = (('the snapshot file did not come back from the host' if not (rc == 0 and data) else
+                                 'this machine has no state to keep the snapshot of a locked chain in')
+                                + (f' ({err.strip()[-160:]})' if err.strip() else '')
                                 + (' - the next run makes a new full archive' if plan['level'] == 0 else
                                    ' - the next increment repeats what this one holds (still correct)'))
                 if con:
@@ -4039,7 +4103,11 @@ class Category(InitCategory):
         if py and block['incremental']:
             snar_name = f'{alias}-{chain}.snar'
             try:
-                _snapshot_write(os.path.join(folders[first], snar_name), stream['snapshot'])
+                kept_snar = self._archive_snapshot_path(alias, chain) if lock else os.path.join(folders[first], snar_name)
+                if not kept_snar:
+                    raise OSError('this machine has no state to keep the snapshot of a locked chain in')
+                os.makedirs(os.path.dirname(kept_snar), exist_ok=True)
+                _snapshot_write(kept_snar, stream['snapshot'])
             except OSError as e:
                 snar_name = ''
                 snar_warning = (f'the snapshot of the chain could not be written ({e})'
@@ -4055,17 +4123,30 @@ class Category(InitCategory):
             restore = (f'zstd -dc {name} | ssh <host> "sudo tar -xpf - --numeric-owner -C /"' if not snar else
                        f'the chain {chain} in order - its full archive, then each increment: zstd -dc <part> | ssh <host> '
                        f'"sudo tar -xpf - --listed-incremental=/dev/null --numeric-owner -C /" (deletions applied)')
+        if lock:
+            # the state keeps the snapshot of the newest locked chain only; nothing of it goes to a drive
+            if snar_name:
+                self._archive_snapshots_keep(alias, chain)
+            snar_name = ''
+            restore = (f'cx host restore <host> --archive={name} - a locked archive: one of its holders opens it with their own '
+                       f'key and its passphrase (cx task run lock-file <the file> says who)')
         info = {'host': f'{alias},{h["uid"]}', 'machine': h['desc'].get('machine'), 'address': self._address_text(h),
                 'started': started, 'finished': datetime.datetime.now().astimezone().isoformat(timespec='seconds'),
                 'seconds': round(time.monotonic() - t0), 'paths': block['paths'], 'exclude': block['exclude'],
                 'read': stream['read'], 'size': stream['written'], 'sha256': stream['sha256'], 'entries': check['entries'],
                 'content': check['bytes'], 'checked': check['checked'], 'tar_exit': stream['tar_exit'],
-                'warnings': stream['warnings'], 'warning_lines': stream['warning_lines'][:20],
+                # the lines of tar name files of the host: not beside a locked archive
+                'warnings': stream['warnings'], 'warning_lines': [] if lock else stream['warning_lines'][:20],
                 'kind': 'increment' if plan['level'] > 0 else 'full', 'incremental': chained, 'chain': chain if chained else '',
                 'level': plan['level'], 'snar': snar_name, 'restore': restore, 'made_by': 'cx host archive',
                 'format': 'python-tar' if py else 'gnu-tar', 'tools': tools.get('text') or "Python's tarfile and zstd"}
         if py:
             info.update(deleted=len(deleted), names='the paths without the colon of their drive (C/Users/...)')
+        if lock:
+            d = lock.description
+            info['locked'] = {'for': d['for'], 'holders': [{'key': x['key'], 'who': x['who']} for x in d['holders']],
+                              'not_sealed_for': d['not_sealed_for'], 'key_fingerprint': d['key_fingerprint'], 'when': d['locked'],
+                              'snapshot': 'in the state of the machine that made the archive' if chained else ''}
         with open(target + '.json', 'w', encoding='utf-8', newline='\n') as f:
             json.dump(info, f, indent=2)
         kept = {first: target}
@@ -4095,6 +4176,9 @@ class Category(InitCategory):
         run.update(ok=not bad, archive=name, size=stream['written'], read=stream['read'], entries=check['entries'],
                    seconds=round(time.monotonic() - t0), copies=copies, removed=sorted({os.path.basename(x) for x in removed}),
                    removed_on={d: v for d, v in removed_on.items() if v})
+        if lock:
+            # kept on this machine, not on a drive: what tells this archive from one put in its place (a restore checks it)
+            run['key_fingerprint'] = lock.description['key_fingerprint']
         if snar_warning:
             run['warning'] = snar_warning
         if bad:
@@ -4109,7 +4193,8 @@ class Category(InitCategory):
             summary = (f'{alias}: {name}' + (f' (increment {plan["level"]} of the chain of {chain})' if plan['level'] else
                                              (' (the full archive of a new chain)' if chained else '')) +
                        f' - {_size_text(stream["written"])}, {check["entries"]:,} entries, {_dur_text(run["seconds"])}; '
-                       f'on {", ".join(kept)}' + (f'; not attached: {", ".join(absent)}' if absent else ''))
+                       f'on {", ".join(kept)}' + (f'; locked for {lock.for_key["name"]}' if lock else '')
+                       + (f'; not attached: {", ".join(absent)}' if absent else ''))
             print(self._banner(not bad, ('STATUS: SUCCESS - ' if not bad else 'STATUS: FAILED - ') + summary
                                + (' | ' + run['error'] if bad else '')))
         out = {'return': 0, 'host': alias, 'archive': name, 'drives': kept, 'size': stream['written'], 'read': stream['read'],
@@ -4151,7 +4236,8 @@ class Category(InitCategory):
                 entry = {'host': h['alias'], 'address': self._address_text(h), 'machine': h['desc'].get('machine'),
                          'paths': block['paths'], 'exclude': block['exclude'], 'to': block['to'], 'keep': block['keep'],
                          'every': block['every'], 'every_seconds': _every_seconds(block['every']), 'archives': {},
-                         'incremental': block['incremental'], 'full_every': block['full_every'], 'on_host': True}
+                         'incremental': block['incremental'], 'full_every': block['full_every'], 'on_host': True,
+                         'protect': block['protect']}
                 # its state as the machine reports it: asked when named, when --fresh, or when none is kept of the
                 # last 10 minutes (fleet.json of this machine's state); else as last seen
                 cached = fleet.get(h['alias']) or {}
@@ -4184,7 +4270,8 @@ class Category(InitCategory):
                             meta = json.load(f)
                     except (OSError, ValueError):
                         pass
-                    items.append({'name': n, 'path': p, 'size': os.path.getsize(p),
+                    items.append({'name': n, 'path': p, 'size': os.path.getsize(p), 'locked': _archive_is_locked(n),
+                                  'locked_for': ((meta.get('locked') or {}).get('for') or {}).get('key', ''),
                                   'finished': meta.get('finished') or '', 'entries': meta.get('entries'),
                                   'read': meta.get('read'), 'seconds': meta.get('seconds'), 'checked': meta.get('checked'),
                                   'sha256': meta.get('sha256', ''), 'kind': kind_chain[0], 'chain': kind_chain[1],
@@ -4198,13 +4285,14 @@ class Category(InitCategory):
                           'last_run': mine[-1] if mine else None,
                           'last_success': next((x for x in reversed(mine) if x.get('ok')), None),
                           'estimate': estimates.get(h['alias']), 'incremental': block['incremental'],
-                          'full_every': block['full_every']})
+                          'full_every': block['full_every'], 'protect': block['protect']})
         if con:
             print('DRIVES HERE: ' + (', '.join(f'{d} ({v["root"]}, {_size_text(v["free"])} free of {_size_text(v["size"])})'
                                                for d, v in sorted(drives.items())) or 'none with a label'))
             for x in hosts:
                 print('')
-                print(f'{x["host"]}: {", ".join(x["paths"])} -> {", ".join(x["to"])} (every {x["every"]}, keep {x["keep"]})')
+                print(f'{x["host"]}: {", ".join(x["paths"])} -> {", ".join(x["to"])} (every {x["every"]}, keep {x["keep"]}'
+                      + (f', locked for {x["protect"]}' if x.get('protect') else '') + ')')
                 own = x.get('on_host')
                 if own:
                     print(f'    archives itself onto its own drives' + (f' (as seen {x["checked_at"][11:16]})' if x.get('checked_at') else '')
@@ -4241,7 +4329,7 @@ class Category(InitCategory):
             return {}
 
     # ------------------------------------------------------------ archive helpers
-    def _archive_block(self, h, to=None, paths=None, exclude=None, keep=None, incremental=None):
+    def _archive_block(self, h, to=None, paths=None, exclude=None, keep=None, incremental=None, protect=None):
         """The "archive:" block of a host with its defaults, and the command line's words over it."""
         a = h['desc'].get('archive') if isinstance(h['desc'].get('archive'), dict) else {}
         # the run's own choice (--incremental=yes|no, the page's switch) over the block's
@@ -4256,6 +4344,12 @@ class Category(InitCategory):
             return [('~' if x is None else str(x).strip()) for x in (v.split(',') if isinstance(v, str) else v)
                     if x is None or str(x).strip()]
 
+        # the key the archives are locked for (a person's or a team's key of cx protection.key): the run's own word
+        # over the block's; "no" for a run that is not locked
+        lock_for = a.get('protect') if protect in (None, '', True) else protect
+        lock_for = '' if lock_for in (None, False) or str(lock_for).strip().lower() in ('', 'no', 'false', 'off', '0', 'none') \
+            else str(lock_for).strip()
+
         try:
             k = int(keep if keep not in (None, '', True) else a.get('keep', 1))
         except (TypeError, ValueError):
@@ -4264,7 +4358,7 @@ class Category(InitCategory):
                 'exclude': words(exclude, a.get('exclude') if a.get('exclude') is not None else ARCHIVE_DEFAULT_EXCLUDE),
                 'to': words(to, a.get('to') or []), 'keep': max(k, 1),
                 'incremental': bool(inc), 'full_every': str(a.get('full_every') or '30d'),
-                'every': str(a.get('every') or '7d'), 'level': int(a.get('level', 3)),
+                'every': str(a.get('every') or '7d'), 'level': int(a.get('level', 3)), 'protect': lock_for,
                 # the machine archives itself onto its own drives (a fleet machine with its drive attached)
                 'on_host': bool(a.get('on_host', False))}
 
@@ -4446,11 +4540,12 @@ class Category(InitCategory):
                                  + ((err.decode('utf-8', 'replace').strip()[-300:] + ' ' + text.strip()[-300:]).strip() or 'no answer'))
         return {'return': 0, 'bytes': max(size, 0), 'missing': missing}
 
-    def _archive_stream(self, h, block, part, estimate, con, tools, snar='', fresh=False):
+    def _archive_stream(self, h, block, part, estimate, con, tools, snar='', fresh=False, lock=None):
         """sudo tar | zstd on the host, its stdout written to part: a line every 10 s (read of the estimate, the speed,
         the time left; an increment - estimate 0 - says what it has read so far). tools: the paths of GNU tar and zstd
         there (_archive_tools). snar: tar's snapshot file on the host (--listed-incremental), removed first when fresh
-        (a full archive of a new chain). -> read, written, sha256, seconds, tar_exit, warnings."""
+        (a full archive of a new chain). lock: a protected archive - what comes is sealed into part as it arrives
+        (written and sha256 are then the locked file's). -> read, written, sha256, seconds, tar_exit, warnings."""
         inc = (f' --listed-incremental={shlex.quote(snar)} --no-check-device' if snar else '')
         script = ('set -o pipefail\ncd / || exit 9\n' + self._archive_tools_script(tools) + self._archive_paths_script(block) +
                   'XA=(); for x in "${X[@]}"; do XA+=("--exclude=$x"); done\n' +
@@ -4484,46 +4579,58 @@ class Category(InitCategory):
         reader = threading.Thread(target=errors, daemon=True)
         reader.start()
 
-        sha = hashlib.sha256()
-        written, head, started = 0, b'', False
+        head, started = b'', False
         t0 = last = time.monotonic()
         window = [(t0, 0)]
         last_data = t0
         with open(part, 'wb') as f:
-            while True:
-                chunk = p.stdout.read1(1 << 20)          # what has come, so that the line every 10 s never waits for a full MiB
-                if not chunk:
-                    break
-                last_data = time.monotonic()
-                if not started:
-                    head += chunk
-                    i = head.find(ARCHIVE_MARK)
-                    if i < 0:
-                        if len(head) > (1 << 20):
-                            p.kill()
-                            return self.cm.error(f'{h["alias"]}: the host sent something else than an archive: {head[:200]!r}')
-                        continue
-                    chunk, started = head[i + len(ARCHIVE_MARK):], True
-                f.write(chunk)
-                sha.update(chunk)
-                written += len(chunk)
-                now = time.monotonic()
-                if con and now - last >= ARCHIVE_PROGRESS_EVERY:
-                    last = now
-                    window = [w for w in window if now - w[0] <= 30] + [(now, st['read'])]
-                    rate = (window[-1][1] - window[0][1]) / max(window[-1][0] - window[0][0], 1e-6) if len(window) > 1 else 0
-                    if rate <= 0:
-                        rate = st['read'] / max(now - t0, 1e-6)
-                    if estimate:
-                        left = max(estimate - st['read'], 0)
-                        eta = _dur_text(left / rate) if rate > 0 else '?'
-                        print(f'    {h["alias"]} {_dur_text(now - t0)}: {_size_text(st["read"])} of ~{_size_text(estimate)} read '
-                              f'({min(100 * st["read"] / estimate, 100):.0f}%), {_size_text(rate)}/s, archive {_size_text(written)}, '
-                              f'ETA {eta}', flush=True)
-                    else:
-                        # an increment: only what changed is read - no share of the whole to tell
-                        print(f'    {h["alias"]} {_dur_text(now - t0)}: {_size_text(st["read"])} read so far (only what changed), '
-                              f'{_size_text(rate)}/s, archive {_size_text(written)}', flush=True)
+            # what comes is counted and hashed as it is written; a protected archive is sealed on the way (the lock
+            # writes the file: a thread behind sink.write), so that nothing plain is ever written here
+            out = _HashWriter(f)
+            sink = None
+            try:
+                while True:
+                    chunk = p.stdout.read1(1 << 20)          # what has come, so that the line every 10 s never waits for a full MiB
+                    if not chunk:
+                        break
+                    last_data = time.monotonic()
+                    if not started:
+                        head += chunk
+                        i = head.find(ARCHIVE_MARK)
+                        if i < 0:
+                            if len(head) > (1 << 20):
+                                p.kill()
+                                return self.cm.error(f'{h["alias"]}: the host sent something else than an archive: {head[:200]!r}')
+                            continue
+                        chunk, started = head[i + len(ARCHIVE_MARK):], True
+                        sink = lock.writer(out.write) if lock else out
+                    sink.write(chunk)
+                    written = out.n
+                    now = time.monotonic()
+                    if con and now - last >= ARCHIVE_PROGRESS_EVERY:
+                        last = now
+                        window = [w for w in window if now - w[0] <= 30] + [(now, st['read'])]
+                        rate = (window[-1][1] - window[0][1]) / max(window[-1][0] - window[0][0], 1e-6) if len(window) > 1 else 0
+                        if rate <= 0:
+                            rate = st['read'] / max(now - t0, 1e-6)
+                        if estimate:
+                            left = max(estimate - st['read'], 0)
+                            eta = _dur_text(left / rate) if rate > 0 else '?'
+                            print(f'    {h["alias"]} {_dur_text(now - t0)}: {_size_text(st["read"])} of ~{_size_text(estimate)} read '
+                                  f'({min(100 * st["read"] / estimate, 100):.0f}%), {_size_text(rate)}/s, archive {_size_text(written)}, '
+                                  f'ETA {eta}', flush=True)
+                        else:
+                            # an increment: only what changed is read - no share of the whole to tell
+                            print(f'    {h["alias"]} {_dur_text(now - t0)}: {_size_text(st["read"])} read so far (only what changed), '
+                                  f'{_size_text(rate)}/s, archive {_size_text(written)}', flush=True)
+                if lock and sink is not None:
+                    sink.close()                             # the last piece sealed and written
+            except Exception as e:                           # the drive, or the lock
+                p.kill()
+                if lock and sink is not None:
+                    sink.abandon()
+                return self.cm.error(f'{h["alias"]}: the archive could not be written: {type(e).__name__}: {e}')
+        written, sha = out.n, out.sha
         p.wait()
         reader.join(timeout=10)
         seconds = time.monotonic() - t0
@@ -4540,23 +4647,50 @@ class Category(InitCategory):
         return {'return': 0, 'read': st['read'], 'written': written, 'sha256': sha.hexdigest(), 'seconds': round(seconds),
                 'tar_exit': tar_rc, 'warnings': st['warnings'], 'warning_lines': st['lines']}
 
-    def _archive_check(self, path, con, label):
+    def _archive_check(self, path, con, label, lock=None):
         """The archive read through to its end (the zstd frames and every tar header): its entries and content bytes;
         a line every 10 s. zstd: Python's own (3.14+), else the zstd tool of cMeta here; neither - size checks only
         (checked: false)."""
-        proc = None
+        proc = locked_file = plain = feeder = None
+        feed_error = []
         try:
             t0 = last = time.monotonic()
             n = total = 0
             size = os.path.getsize(path)
+            if lock:
+                # a protected archive is read back through its lock, with the key of this one file still in memory:
+                # every piece is checked before it is handed on, and the file is read to its very end
+                locked_file = open(path, 'rb')
+                plain = lock.reader(locked_file)
             try:
                 from compression import zstd as _z      # noqa: F401 - tarfile reads zstd through it
-                tf = tarfile.open(path, mode='r|zst')
+                tf = tarfile.open(fileobj=plain, mode='r|zst') if lock else tarfile.open(path, mode='r|zst')
             except ImportError:
                 r = self._local_tool('tool::zstd')
                 if r['return'] > 0:
+                    if lock:
+                        while plain.read(1 << 20):          # no zstd here: the lock itself is read to its end
+                            pass
+                        return {'ok': True, 'entries': None, 'bytes': None, 'checked': False, 'error': ''}
                     return {'ok': size > 0, 'entries': None, 'bytes': None, 'checked': False, 'error': ''}
-                proc = subprocess.Popen([r['path'], '-dc', '-q', path], stdout=subprocess.PIPE, stdin=subprocess.DEVNULL)
+                if lock:
+                    proc = subprocess.Popen([r['path'], '-dc', '-q'], stdout=subprocess.PIPE, stdin=subprocess.PIPE)
+
+                    def feed():
+                        try:
+                            for piece in iter(lambda: plain.read(1 << 20), b''):
+                                proc.stdin.write(piece)
+                        except Exception as e:
+                            feed_error.append(e)
+                        finally:
+                            try:
+                                proc.stdin.close()
+                            except OSError:
+                                pass
+                    feeder = threading.Thread(target=feed, daemon=True)
+                    feeder.start()
+                else:
+                    proc = subprocess.Popen([r['path'], '-dc', '-q', path], stdout=subprocess.PIPE, stdin=subprocess.DEVNULL)
                 tf = tarfile.open(fileobj=proc.stdout, mode='r|')
             with tf:
                 for m in tf:
@@ -4566,6 +4700,14 @@ class Category(InitCategory):
                     if con and now - last >= ARCHIVE_PROGRESS_EVERY:
                         last = now
                         print(f'    check {label} {_dur_text(now - t0)}: {n:,} entries, {_size_text(total)} read back', flush=True)
+            if lock and feeder is None:
+                while plain.read(1 << 20):                  # past tar's end, to the lock's own end: a cut file shows here
+                    pass
+            if feeder:
+                feeder.join()
+                if feed_error:
+                    return {'ok': False, 'entries': n, 'bytes': total, 'checked': True,
+                            'error': f'the locked archive does not open: {feed_error[0]}'}
             if proc and proc.wait() != 0:
                 return {'ok': False, 'entries': n, 'bytes': total, 'checked': True, 'error': f'zstd ended with {proc.returncode}'}
             if con:
@@ -4576,6 +4718,10 @@ class Category(InitCategory):
         finally:
             if proc and proc.poll() is None:
                 proc.kill()
+            if plain is not None:
+                plain.close()
+            if locked_file is not None:
+                locked_file.close()
 
     @staticmethod
     def _archive_copy(src, folder, sha256, con, label='copy'):
@@ -4778,7 +4924,7 @@ class Category(InitCategory):
         return {'entries': entries, 'bytes': total, 'files': files, 'missing': missing, 'skipped': skipped,
                 'warnings': warnings}
 
-    def _archive_stream_py(self, walk, part, estimate, con, label, level, old, deleted, zlevel):
+    def _archive_stream_py(self, walk, part, estimate, con, label, level, old, deleted, zlevel, lock=None):
         """The walked entries as a tar.zst written to part - tarfile, then zstd (Python 3.14's own, else the zstd tool
         of cMeta): a full archive (level 0) every entry; an increment the files whose size or time differ from old (the
         snapshot of the part before), the new folders and links, and deleted (the names gone since) in
@@ -4793,6 +4939,9 @@ class Category(InitCategory):
         window = [(t0, 0, 0)]
         raw = open(part, 'wb')
         hw = _HashWriter(raw)
+        # a protected archive: what zstd gives is sealed into the file by the lock (a thread behind sealed.write)
+        sealed = lock.writer(hw.write) if lock else None
+        target = sealed if lock else hw
         proc = pump = None
         if pyzstd is not None:
             opts = {pyzstd.CompressionParameter.compression_level: zlevel}
@@ -4801,16 +4950,18 @@ class Category(InitCategory):
                     opts[pyzstd.CompressionParameter.nb_workers] = min(os.cpu_count() or 1, 8)
             except (AttributeError, ValueError, pyzstd.ZstdError):
                 pass
-            zout = pyzstd.ZstdFile(hw, 'wb', options=opts)
+            zout = pyzstd.ZstdFile(target, 'wb', options=opts)
             how = 'zstd of Python'
         else:
             r = self._local_tool('tool::zstd')
             if r['return'] > 0:
+                if sealed:
+                    sealed.abandon()
                 raw.close()
                 return r
             proc = subprocess.Popen([r['path'], '-T0', f'-{zlevel}', '-q', '-c'], stdin=subprocess.PIPE,
                                     stdout=subprocess.PIPE)
-            pump = threading.Thread(target=lambda: [hw.write(c) for c in iter(lambda: proc.stdout.read(1 << 20), b'')],
+            pump = threading.Thread(target=lambda: [target.write(c) for c in iter(lambda: proc.stdout.read(1 << 20), b'')],
                                     daemon=True)
             pump.start()
             zout = proc.stdin
@@ -4912,12 +5063,16 @@ class Category(InitCategory):
                 pump.join()
                 if proc.returncode != 0:
                     raise OSError(f'zstd ended with {proc.returncode}')
+            if sealed:
+                sealed.close()                               # the last piece sealed and written
         except Exception as e:
             try:
                 if proc:
                     proc.kill()
             except OSError:
                 pass
+            if sealed:
+                sealed.abandon()
             raw.close()
             return self.cm.error(f'{label}: the archive could not be written: {type(e).__name__}: {e}')
         raw.close()
@@ -4994,9 +5149,18 @@ class Category(InitCategory):
         if not chains:
             return {'level': 0, 'chain': '', 'snar': '', 'reason': 'a full archive: the first of a new chain'}
         c = chains[-1]
-        if not c['snar']:
-            return {'level': 0, 'chain': '', 'snar': '', 'reason': f'a full archive: the newest one ({c["full"]}) was made '
-                                                                  f'without incremental - a new chain starts'}
+        # a chain is of one kind: a locked part is never added to a plain chain, nor a plain one to a locked chain
+        locked = bool(block.get('protect'))
+        if any(_archive_is_locked(n) != locked for n in [c['full']] + c['increments']):
+            return {'level': 0, 'chain': '', 'snar': '', 'reason': f'a full archive: the newest chain ({c["full"]}) is '
+                    + ('not locked and this run is' if locked else 'locked and this run is not') + ' - a new chain starts'}
+        # the snapshot of a locked chain is on this machine (it lists every name of the host), a plain chain's on the drive
+        snar = self._archive_snapshot_path(alias, c['chain']) if locked else (os.path.join(folder, c['snar']) if c['snar'] else '')
+        if not snar or not os.path.isfile(snar):
+            return {'level': 0, 'chain': '', 'snar': '', 'reason': (
+                f'a full archive: the snapshot of the chain of {c["chain"]} is not on this machine (a locked chain keeps it '
+                f'here, never on a drive) - a new chain starts' if locked else
+                f'a full archive: the newest one ({c["full"]}) was made without incremental - a new chain starts')}
         try:
             began = datetime.datetime.strptime(c['chain'], '%Y%m%d-%H%M')
         except ValueError:
@@ -5005,7 +5169,7 @@ class Category(InitCategory):
             return {'level': 0, 'chain': '', 'snar': '', 'reason': f'a full archive: the chain of {c["chain"]} is older '
                                                                   f'than full_every ({block["full_every"]})'}
         level = len(c['increments']) + 1
-        return {'level': level, 'chain': c['chain'], 'snar': os.path.join(folder, c['snar']),
+        return {'level': level, 'chain': c['chain'], 'snar': snar,
                 'reason': f'increment {level} of the chain of {c["chain"]} (only what changed since its newest part)'}
 
     def _ssh_io(self, h, command, data=None, timeout=900):
@@ -5031,7 +5195,8 @@ class Category(InitCategory):
     # tar (both set up by cMeta there; the increments with --listed-incremental=/dev/null, so their deletions apply).
     # A machine that archives itself restores from its own drives (the command run there); a Windows one through
     # "cx task run untar --chain" (its Python archiver's parts)
-    def _restore_archive(self, ctx, h, archive, until, into, paths, drive, dry_run, yes):
+    def _restore_archive(self, ctx, h, archive, until, into, paths, drive, dry_run, yes, identity=None, passphrase_file=None,
+                         passphrase_env=None):
         con = ctx['control'].get('con', False)
         alias = h['alias']
         block = self._archive_block(h)
@@ -5040,7 +5205,9 @@ class Category(InitCategory):
             def q(v):
                 return f'"{v}"' if any(c.isspace() for c in str(v)) else str(v)
             words = [f'cx host restore {alias} --archive' + (f'={q(named)}' if named else '')]
-            words += [f'--{k}={q(v)}' for k, v in (('until', until), ('into', into), ('paths', paths), ('drive', drive))
+            words += [f'--{k}={q(v)}' for k, v in (('until', until), ('into', into), ('paths', paths), ('drive', drive),
+                                                   ('identity', identity), ('passphrase_file', passphrase_file),
+                                                   ('passphrase_env', passphrase_env))
                       if v not in (None, '', True, False)]
             words += [w for w, on in (('--dry_run', dry_run), ('--yes', yes)) if on]
             if con:
@@ -5093,6 +5260,22 @@ class Category(InitCategory):
             return self.cm.error(f'{alias}: its archives were made by the Python archiver of a Windows machine - restore them '
                                  f'there (or into a folder: cx task run untar <part> --chain --directory=<folder>)')
         chained = len(parts) > 1 or any(i.get('incremental') for i in infos)
+        # locked parts: who opens them is settled now, before anything is asked or sent - a person's own key on this
+        # machine, for which every part was locked
+        L = opener = None
+        if any(_archive_is_locked(x) for x in parts):
+            if not all(_archive_is_locked(x) for x in parts):
+                return self.cm.error(f'{alias}: the chain of {c["chain"]} mixes locked and plain parts - nothing restored')
+            L, e = self._lock_library()
+            if e:
+                return e
+            try:
+                opener = L.Opener(self.cm, identity or None)
+                for x in parts:
+                    with open(os.path.join(folder, x), 'rb') as f:
+                        opener.holds(L.read_description(f)[0])
+            except L.Failed as e:
+                return self.cm.error(f'{alias}: {e}')
         only = self._csv(paths)
         into = str(into or '').strip()
         if into.replace('\\', '/').strip('/') == '':
@@ -5109,9 +5292,11 @@ class Category(InitCategory):
                       + (f'  ({i.get("kind", "full")}, made {str(i.get("finished") or "")[:16].replace("T", " ")})' if i else ''))
             print('    into: ' + (f'{into} on the host' if into else 'the places the files come from (in place)')
                   + (f'; only {", ".join(only)}' if only else '')
-                  + ('; the deletions of the increments applied' if chained else ''), flush=True)
+                  + ('; the deletions of the increments applied' if chained else '')
+                  + (f'\n    locked: opened with {opener.person["name"]} - its passphrase is asked once' if opener else ''), flush=True)
         if dry_run:
-            return {'return': 0, 'host': alias, 'drive': d, 'folder': folder, 'parts': parts, 'into': into, 'dry_run': True}
+            return {'return': 0, 'host': alias, 'drive': d, 'folder': folder, 'parts': parts, 'into': into, 'dry_run': True,
+                    'locked': bool(opener), 'opens_with': opener.person['name'] if opener else ''}
 
         t0 = time.monotonic()
         if py:
@@ -5126,6 +5311,12 @@ class Category(InitCategory):
                 ii['in_place'] = True
             if only:
                 ii['paths'] = ','.join(_win_tar_name(_win_abs(p, home)) for p in only)
+            if opener:
+                # the untar task opens the locked parts itself, with the same key (it asks the passphrase)
+                ii['identity'] = opener.person['name']
+                for k, v in (('passphrase_file', passphrase_file), ('passphrase_env', passphrase_env)):
+                    if v:
+                        ii[k] = v
             r = self.cm.access(ii)
             ok = r.get('return', 1) == 0
             summary = (f'{alias}: {len(parts)} part(s) of the chain of {c["chain"]} restored '
@@ -5139,6 +5330,30 @@ class Category(InitCategory):
         if self.cm.catch_error(tools): return tools
         if con:
             print(f'    tools: {tools["text"]}' + (f'\n    cMeta warning: {tools["warning"]}' if tools['warning'] else ''), flush=True)
+        if opener:
+            # the person's key, opened once for the whole chain: the engine asks its passphrase when a person is there
+            try:
+                opener.open(passphrase_file or None, passphrase_env or None, ask=bool(con and not ctx['control'].get('quiet', False)))
+                # A locked archive keeps its content secret; it does not say who made it (anybody who knows the holders'
+                # public halves can lock a file for them). This machine's own record of the run does: the fingerprint
+                # of the key of each archive it made. A part whose key is another one was put there - not restored
+                made = {x.get('archive'): x.get('key_fingerprint') for x in self._archive_runs()
+                        if x.get('host') == alias and x.get('key_fingerprint')}
+                unknown = []
+                for x in parts:
+                    with open(os.path.join(folder, x), 'rb') as f:
+                        print_of = opener.fingerprint(L.read_description(f)[0])
+                    if x not in made:
+                        unknown.append(x)
+                    elif made[x] != print_of:
+                        opener.forget()
+                        return self.cm.error(f'{alias}: {x} is not the archive this machine made under that name (the key of the '
+                                             f'file is another one): it was put in its place on {d} - nothing restored')
+                if unknown and con:
+                    print(f'    cMeta info: {len(unknown)} of {len(parts)} part(s) were not made by this machine (or long ago): it has '
+                          f'no record to check where they come from', flush=True)
+            except L.Failed as e:
+                return self.cm.error(f'{alias}: {e}')
         # in place: tar through sudo - the owners and modes as they were; into a folder (a look, a file to get back):
         # tar as the host's user - the files become the user's (modes kept), the whole folder the user's to remove
         # (through sudo, the folders tar makes above the archived paths, and the folder itself, would be root's)
@@ -5159,12 +5374,17 @@ class Category(InitCategory):
                       + f'"$ZSTD" -dc -q | {tar_cmd}'
                       + (' --listed-incremental=/dev/null' if chained else '') + ' -C "$T" -- "${M[@]}"\n'
                       'echo "CMETA-RESTORE-EXIT ${PIPESTATUS[0]} ${PIPESTATUS[1]}" >&2\n')
-            r = self._restore_feed(h, script, os.path.join(folder, x), label, con)
+            r = self._restore_feed(h, script, os.path.join(folder, x), label, con, opener=opener) if opener else \
+                self._restore_feed(h, script, os.path.join(folder, x), label, con)
             if r['return'] > 0:
+                if opener:
+                    opener.forget()
                 if con:
                     print(self._banner(False, f'STATUS: FAILED - {alias}: {r["error"]}'))
                 return r
             warnings += r['warnings']
+        if opener:
+            opener.forget()
         summary = (f'{alias}: {len(parts)} part(s) of the chain of {c["chain"]} restored '
                    + (f'into {into}' if into else 'in place') + f' in {_dur_text(time.monotonic() - t0)}'
                    + (f'; {warnings} warnings of tar' if warnings else ''))
@@ -5189,9 +5409,10 @@ class Category(InitCategory):
         p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         return {'return': 0, 'process': p}
 
-    def _restore_feed(self, h, script, path, label, con):
+    def _restore_feed(self, h, script, path, label, con, opener=None):
         """One part of an archive sent into the restore script on the host: a line every 10 s (sent, the speed, the
-        time left) -> {return, warnings, lines}."""
+        time left). opener: the part is a locked one - it is opened with that person's key as it is sent
+        -> {return, warnings, lines}."""
         r = self._ssh_feed(h, script)
         if r['return'] > 0:
             return r
@@ -5217,23 +5438,42 @@ class Category(InitCategory):
         size = os.path.getsize(path)
         t0 = last = time.monotonic()
         done = 0
+        failed = ''
+
+        def send(chunk):
+            nonlocal done, last
+            p.stdin.write(chunk)
+            done += len(chunk)
+            now = time.monotonic()
+            if con and now - last >= ARCHIVE_PROGRESS_EVERY:
+                last = now
+                rate = done / max(now - t0, 1e-6)
+                print(f'    {label}: {_size_text(done)} of {_size_text(size)} sent ({100 * done / max(size, 1):.0f}%), '
+                      f'{_size_text(rate)}/s, ETA {_dur_text((size - done) / rate) if rate and size > done else "?"}', flush=True)
+
         try:
             with open(path, 'rb') as f:
-                for chunk in iter(lambda: f.read(1 << 20), b''):
-                    p.stdin.write(chunk)
-                    done += len(chunk)
-                    now = time.monotonic()
-                    if con and now - last >= ARCHIVE_PROGRESS_EVERY:
-                        last = now
-                        rate = done / max(now - t0, 1e-6)
-                        print(f'    {label}: {_size_text(done)} of {_size_text(size)} sent ({100 * done / max(size, 1):.0f}%), '
-                              f'{_size_text(rate)}/s, ETA {_dur_text((size - done) / rate) if rate else "?"}', flush=True)
+                if opener:
+                    # a locked part: opened here piece by piece, each piece checked, and sent on plain - nothing of it
+                    # is written on this machine
+                    opener.stream(f, send)
+                else:
+                    for chunk in iter(lambda: f.read(1 << 20), b''):
+                        send(chunk)
             p.stdin.close()
         except OSError:
             pass                    # the host's side ended: its exit codes tell why
+        except Exception as e:      # a locked part that does not open: cut, changed, locked for another key
+            failed = f'{type(e).__name__}: {e}'
+            try:
+                p.stdin.close()
+            except OSError:
+                pass
         p.wait()
         for t in threads:
             t.join(timeout=10)
+        if failed:
+            return self.cm.error(f'{label}: the locked part does not open ({failed}) - what the host got of it is not whole')
         if st['nosudo']:
             return self.cm.error(f'{h["alias"]}: sudo asks a password there - a restore needs passwordless sudo')
         codes = list(st['exit'] or []) + [None, None]
@@ -5243,6 +5483,45 @@ class Category(InitCategory):
         if con:
             print(f'    {label}: {_size_text(size)} in {_dur_text(time.monotonic() - t0)}', flush=True)
         return {'return': 0, 'warnings': len(st['lines']), 'lines': st['lines'][:20]}
+
+    def _lock_library(self):
+        """The module of the task lock-file (a file locked for the holders of a key, a stream locked as it comes):
+        found as cMeta finds the task, loaded once -> (module, None) or (None, the error)."""
+        if getattr(self, '_lock_module', None) is None:
+            uses = self.cmeta.get('uses_artifacts') or {}
+            if not uses.get('task::lock-file'):
+                # the category's own record names the task; an index made before that line was added does not know it
+                return None, self.cm.error('a protected archive needs the task lock-file, which this cMeta\'s index does not '
+                                           'name yet - after an update of cmeta-aops: cx repo reindex <that repository>')
+            r = self.cm.access({'category': self.cmeta['uses_categories']['task'], 'command': 'find',
+                                'arg1': uses.get('task::lock-file'), 'con': False})
+            found = (r.get('artifacts') or []) if r.get('return', 1) == 0 else []
+            path = os.path.join(found[0]['path'], 'src', 'cmeta_lock_file.py') if len(found) == 1 else ''
+            if not path or not os.path.isfile(path):
+                return None, self.cm.error('a protected archive needs the task lock-file of cmeta-aops, which is not found here')
+            import importlib.util
+            spec = importlib.util.spec_from_file_location('cmeta_lock_file', path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            self._lock_module = module
+        return self._lock_module, None
+
+    def _archive_snapshot_path(self, alias, chain):
+        """Where the snapshot of a locked chain is kept: in this machine's state, never on a drive (it lists every
+        name of the host); '' when the machine has no state."""
+        folder = self._archive_state_folder()
+        return os.path.join(folder, 'snapshots', f'{alias}-{chain}.snar') if folder else ''
+
+    def _archive_snapshots_keep(self, alias, chain):
+        """The state keeps the snapshot of a host's newest locked chain only: an increment is added to no other."""
+        folder = os.path.join(self._archive_state_folder() or '', 'snapshots')
+        for n in (os.listdir(folder) if os.path.isdir(folder) else []):
+            parts = _archive_name_parts(alias, n)
+            if parts and parts[0] == 'snar' and parts[1] != chain:
+                try:
+                    os.remove(os.path.join(folder, n))
+                except OSError:
+                    pass
 
     def _archive_state_folder(self):
         r = self.cm.access({'category': 'state,a1ed1ed7ca7043b6', 'command': 'get', 'arg1': ARCHIVE_STATE, 'con': False,
