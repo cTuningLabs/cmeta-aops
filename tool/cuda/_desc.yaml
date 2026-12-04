@@ -13,7 +13,9 @@ match_version:
   - regex: 'CUDA Version\s*:\s*([0-9.]+)'
     group: 1
 
-cmd_get_version: '{{tool_path}} --version'
+# An older driver's nvidia-smi has no --version (535: "Option --version is not recognized"): its plain output says the
+# CUDA version in its header, as every nvidia-smi does
+cmd_get_version: '{{tool_path}} --version || {{tool_path}}'
 
 install_help_text:
   The CUDA version of the driver comes with the NVIDIA driver - "cx tool upgrade nvidia-driver" installs the newest

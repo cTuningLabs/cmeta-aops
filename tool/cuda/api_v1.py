@@ -6,8 +6,27 @@ See the COPYRIGHT and LICENSE files in the project root for details.
 """
 
 import os
+import re
 
 from tool_c393ba5c6fa14f66.api.ctool import InitCTool
+
+
+def header_versions(output):
+    """
+    The versions in the header of nvidia-smi's plain output, on one line of every driver's table:
+    "NVIDIA-SMI 535.183.01   Driver Version: 535.183.01   CUDA Version: 12.2". An older driver's nvidia-smi has no
+    --version (535: "Option --version is not recognized"), so this is how its versions are read. Only what the header
+    says is returned: {'nvidia-smi version', 'driver version', 'cuda version'}.
+    """
+
+    versions = {}
+    for key, pattern in [('nvidia-smi version', r'NVIDIA-SMI\s+([0-9][0-9.]*)'),
+                         ('driver version', r'Driver Version:\s*([0-9][0-9.]*)'),
+                         ('cuda version', r'CUDA Version:\s*([0-9][0-9.]*)')]:
+        m = re.search(pattern, output or '')
+        if m:
+            versions[key] = m.group(1)
+    return versions
 
 class CTool(InitCTool):
     """
@@ -50,6 +69,10 @@ class CTool(InitCTool):
 
                 if len(oo) == 2:
                     versions[oo[0].strip().lower()] = oo[1].strip().lower()
+
+            # An older driver's nvidia-smi has no --version (535): the versions are in the header of its plain output
+            if not versions.get('cuda version', '')[:1].isdigit() and not versions.get('cuda umd version'):
+                versions.update(header_versions(p['output']))
 
             # Drivers 610+ deprecate "DRIVER version" and "CUDA version" (their value is
             # 'Deprecated, see "KMD version" instead') in favour of "KMD version" and

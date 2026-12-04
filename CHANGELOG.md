@@ -3,6 +3,10 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.87.0.1)
+- **tool/cuda: the versions of a driver whose nvidia-smi has no `--version`.** NVIDIA driver 535 does not know the
+  option, so the detection read nothing and a run on `cuda` stopped with "no NVIDIA GPU". The detection now falls
+  back to nvidia-smi's plain table, and the driver's and CUDA's versions are read from its header line
+  (`header_versions`); a driver that has `--version` is read as before. Tests: `test_cuda_smi_header.py`.
 - **tool/gcc-cpp: the C++ compiler of the run's own gcc.** On Debian and Ubuntu a version range for g++ installed
   the newest `g++-<major>` package of the range. On a system with gcc 15 and no g++, a request for `<17` therefore
   installed g++-16, which is not the C++ compiler of that gcc - and the tool, which looks for g++ beside the run's
