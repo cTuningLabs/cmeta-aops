@@ -113,3 +113,45 @@ def test_the_gcc_tools_install_the_versioned_package(rel, pattern):
         {'return': 0, 'package_name': pattern.format(major = 11)}
     assert t.customize_install_cmd({}, 'apt install -y {{name}}', {}) == {'return': 0}
     assert asked == [('<12', pattern), (None, pattern)]
+
+
+def test_the_cpp_compiler_of_the_run_s_gcc_comes_first(cm, tmp_path):
+    # a system with gcc 15 and no g++: "<17" takes g++-15, the C++ compiler of that gcc - not g++-16, the newest
+    # below 17, which the tool would then not find beside gcc 15
+    asked = []
+
+    def pick(tool, version, pat):
+        asked.append(version)
+        return {'15': 'g++-15', '<17': 'g++-16', '<12': 'g++-11'}.get(version)
+
+    ns = load('tool/gcc-cpp/api_v1.py', ['from tool_c393ba5c6fa14f66.api.ctool import InitCTool',
+                                         'from tool_c393ba5c6fa14f66.api.common_deb import apt_versioned_package'],
+              {'InitCTool': object, 'apt_versioned_package': pick})
+    t = ns['CTool'].__new__(ns['CTool'])
+    t.cm = cm
+
+    gcc = tmp_path / 'gcc'
+    gcc.write_text('')
+    ctx = {'tasks': {'global': {'gcc': {'version': '15.2.0', 'path': str(gcc)}}}}
+
+    assert t.customize_install_cmd(ctx, '', {'version': '<17'}) == {'return': 0, 'package_name': 'g++-15'}
+    assert asked == ['15']
+
+    # a range the run's gcc is not in: the newest package of the range, as before
+    assert t.customize_install_cmd(ctx, '', {'version': '<12'}) == {'return': 0, 'package_name': 'g++-11'}
+
+    # found beside that gcc: g++ itself when it is there, and the g++ of the gcc's own major (the versioned package)
+    assert t.find_paths(ctx) == {'return': 0, 'found_paths': []}
+    (tmp_path / 'g++-16').write_text('')
+    assert t.find_paths(ctx)['found_paths'] == []                       # another major is not this gcc's
+    (tmp_path / 'g++-15').write_text('')
+    assert t.find_paths(ctx)['found_paths'] == [str(tmp_path / 'g++-15')]
+    (tmp_path / 'g++').write_text('')
+    assert t.find_paths(ctx)['found_paths'] == [str(tmp_path / 'g++'), str(tmp_path / 'g++-15')]
+
+    # a gcc that is itself a versioned one (gcc-13) keeps its own g++-13, as before
+    gcc13 = tmp_path / 'gcc-13'
+    gcc13.write_text('')
+    (tmp_path / 'g++-13').write_text('')
+    ctx['tasks']['global']['gcc'] = {'version': '13.4.0', 'path': str(gcc13)}
+    assert t.find_paths(ctx)['found_paths'] == [str(tmp_path / 'g++-13')]

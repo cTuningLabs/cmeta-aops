@@ -3,6 +3,13 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.87.0.1)
+- **tool/gcc-cpp: the C++ compiler of the run's own gcc.** On Debian and Ubuntu a version range for g++ installed
+  the newest `g++-<major>` package of the range. On a system with gcc 15 and no g++, a request for `<17` therefore
+  installed g++-16, which is not the C++ compiler of that gcc - and the tool, which looks for g++ beside the run's
+  gcc, then found none ("failed to setup tool gcc-cpp"). Now the package of the gcc's own major is taken when that
+  gcc is in the range asked (`g++-15`), and a plain `gcc` is also matched with the `g++-<its major>` beside it. A
+  range the run's gcc is not in (`<12` for nvcc with an older CUDA) installs the newest package of the range, as
+  before. Tests: `test_gcc_versioned_packages.py`.
 - **task/fix-ssh-key-permissions: `--owner_only` for a folder.** The folder itself is made its owner's alone, and
   so what is made in it afterwards: on Linux and macOS no group or other bits, on Windows the rules of a private
   key passed on to what is inside. For a folder of private files that are no ssh keys (the state of a server): on
