@@ -6821,7 +6821,11 @@ class Category(InitCategory):
     def _public_status_all(self, hosts, timeout=DEFAULT_STATUS_TIMEOUT):
         """The public URLs of every project's server checked from this machine, all at once: "works" (HTTP 2xx or
         3xx, a redirect not followed - a sign-in page answers 303), "http <code>", "timeout", "unreachable". Kept in
-        h['public_status'] = {project: [{'url', 'status', 'http_status', 'checked_at'}]}."""
+        h['public_status'] = {project: [{'url', 'status', 'http_status', 'checked_at'}]}.
+
+        A server whose public address answers otherwise when all is well says so (server: public_expected_status,
+        one status or a list, as expected_status is for the check on the host): a site behind a sign-in proxy
+        answers 401 to a request that carries no sign-in. Those answers, and only those, are "works" then."""
         from concurrent.futures import ThreadPoolExecutor
 
         class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -6837,11 +6841,15 @@ class Category(InitCategory):
             desc = h.get('host_desc') or h['desc']
             names = [h['project']] if h.get('project') else list(desc.get('projects') or {})
             for name in names:
-                for url in self._public_urls(((desc.get('projects') or {}).get(name) or {}).get('server') or {}):
-                    jobs.append((h, name, url))
+                server = ((desc.get('projects') or {}).get(name) or {}).get('server') or {}
+                expected = server.get('public_expected_status')
+                if isinstance(expected, int):
+                    expected = [expected]
+                for url in self._public_urls(server):
+                    jobs.append((h, name, url, expected))
 
         def check(job):
-            h, name, url = job
+            h, name, url, expected = job
             result = {'url': url, 'checked_at': datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds')}
             try:
                 request = urllib.request.Request(url, headers={'User-Agent': 'cmeta-host-status'})
@@ -6850,7 +6858,8 @@ class Category(InitCategory):
                         status = response.status
                 except urllib.error.HTTPError as error:
                     status = error.code
-                result.update(http_status=status, status='works' if 200 <= status < 400 else f'http {status}')
+                ok = status in expected if expected is not None else 200 <= status < 400
+                result.update(http_status=status, status='works' if ok else f'http {status}')
             except Exception as error:
                 reason = getattr(error, 'reason', error)
                 timed_out = isinstance(reason, (TimeoutError, socket.timeout)) or 'timed out' in str(error).lower()
@@ -6859,7 +6868,7 @@ class Category(InitCategory):
 
         if jobs:
             with ThreadPoolExecutor(max_workers=min(16, len(jobs))) as pool:
-                for (h, name, url), result in pool.map(check, jobs):
+                for (h, name, url, expected), result in pool.map(check, jobs):
                     h['public_status'].setdefault(name, []).append(result)
 
     def _project_details(self, hosts, columns):

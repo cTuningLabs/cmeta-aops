@@ -324,6 +324,7 @@ projects:
       #                               # optional, for an https url: the server's own certificate, a file ON THE HOST
       # public:                       # the same server as the world sees it, checked FROM the orchestrator
       #   - https://my-site.example/healthz
+      # public_expected_status: [401] # optional; default: any HTTP 200-399 (a sign-in proxy answers 401)
       # start: setsid nohup ~/projects/my-server/start.sh > ~/cmeta-tests/my-server.log 2>&1 < /dev/null &
       #                               # optional: run ON THE HOST by "cx host up <host> --project=my-server"
       # stop: ~/projects/my-server/stop.sh
@@ -417,6 +418,12 @@ by `status`, one line each under the project: `works` (HTTP 2xx or 3xx; a redire
 page answers 303), `http <code>`, `timeout`, `unreachable`. A `server.url` that is not a loopback, private or
 link-local address is checked from here the same way (the static sites). The host page of the cserver shows them
 as links.
+
+A site whose public address answers otherwise when all is well says which answers are the right ones:
+`server.public_expected_status`, one status or a list, as `expected_status` is for the check on the host. A site
+behind a sign-in proxy answers 401 to a request that carries no sign-in: that is such a site at work, not a broken
+one. With `public_expected_status: [401]` its line reads `works`; every other answer reads `http <code>` - a 200
+too, which there would say that the proxy no longer asks. List both (`[200, 401]`) where both are fine.
 
 A server that answers over https with a certificate of its own - one that no authority signed, as a site behind a
 proxy that pins its key has - names that certificate: `server.ca`, a file on the host (`~` is the home of the user
