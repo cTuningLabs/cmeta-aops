@@ -3,6 +3,14 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.87.0.1)
+- **host: a command whose output is captured gets no input.** On Windows, two `ssh.exe` at once that read one
+  console do not end when their remote commands have ended. A server that runs in a console window (the cserver)
+  handed that console to every command the host category started with captured output - `cx host run --capture`,
+  the start and stop lines of a project's server, `autostart` - so a page that asked several hosts at once saw
+  each command run to its time limit: a server's stop "did not return" although it had stopped, and its start was
+  never tried. Such a command now gets the null device as its input, as the status checks already had. A command
+  that names its input in its own text (a script for the host's shell, an archive) keeps it; a command at a
+  terminal is unchanged. Tests: `test_host_captured_command_has_no_input.py`.
 - **tool/cuda: the versions of a driver whose nvidia-smi has no `--version`.** NVIDIA driver 535 does not know the
   option, so the detection read nothing and a run on `cuda` stopped with "no NVIDIA GPU". The detection now falls
   back to nvidia-smi's plain table, and the driver's and CUDA's versions are read from its header line

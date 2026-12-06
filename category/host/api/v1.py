@@ -7103,42 +7103,58 @@ class Category(InitCategory):
         return out, 'ok'
 
     @staticmethod
-    def _run_quick(cmd, timeout):
+    def _run_quick(cmd, timeout, decode=None, flags=0):
         """
         A status check: `cmd` through the local shell, output captured, the whole process tree killed at
         the timeout (the engine's run helper waits for a hung child; a shell's child, ssh.exe, would keep
         the pipes open after the shell alone is killed). {'returncode', 'stdout', 'stderr', 'timeout'}.
         No check reads stdin, so it is closed: Windows' ssh.exe on a console stdin (a cserver or a cx started in
         cmd.exe) waits for a key after the remote command ended - every check through ssh timed out (2026-10-29).
+        What it is: two ssh.exe at once that read one console do not end when their remote commands have ended
+        (reproduced 2026-12-06: a short command beside a longer one ran to its limit, and came back at once with
+        its input closed) - a page that asks several hosts at once makes exactly that of its server's console.
+
+        Every command whose output is captured runs this way too (_run_local): `timeout` None = no limit,
+        `decode` the engine's own decoding of a command's output, `flags` the creation flags of a process
+        without a console (Windows). The tree is ended as well when this call is interrupted (Ctrl+C).
         """
         posix = os.name != 'nt'
-        try:
-            p = subprocess.Popen(cmd, shell=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                 start_new_session=posix)
-        except OSError as e:
-            return {'returncode': 127, 'stdout': '', 'stderr': str(e), 'timeout': False}
-        timed_out = False
-        try:
-            out, err = p.communicate(timeout=max(1, int(timeout)))
-        except subprocess.TimeoutExpired:
-            timed_out = True
+        limit = None if timeout is None else max(1, int(timeout))
+
+        def end_tree():
             try:
                 if posix:
                     import signal
                     os.killpg(os.getpgid(p.pid), signal.SIGKILL)
                 else:
-                    subprocess.run(['taskkill', '/T', '/F', '/PID', str(p.pid)], capture_output=True)
+                    subprocess.run(['taskkill', '/T', '/F', '/PID', str(p.pid)], capture_output=True, stdin=subprocess.DEVNULL)
             except Exception:
                 pass
             try:
                 p.kill()
             except Exception:
                 pass
+
+        try:
+            p = subprocess.Popen(cmd, shell=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 start_new_session=posix, creationflags=flags)
+        except OSError as e:
+            return {'returncode': 127, 'stdout': '', 'stderr': str(e), 'timeout': False}
+        timed_out = False
+        try:
+            out, err = p.communicate(timeout=limit)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            end_tree()
             try:
                 out, err = p.communicate(timeout=5)
             except subprocess.TimeoutExpired:
                 out, err = b'', b''
-        decode = lambda b: (b or b'').decode('utf-8', errors='replace') if isinstance(b, bytes) else (b or '')
+        except BaseException:
+            end_tree()
+            raise
+        if decode is None:
+            decode = lambda b: (b or b'').decode('utf-8', errors='replace') if isinstance(b, bytes) else (b or '')
         return {'returncode': None if timed_out else p.returncode, 'stdout': decode(out), 'stderr': decode(err),
                 'timeout': timed_out}
 
@@ -7890,8 +7906,26 @@ class Category(InitCategory):
         # The child writes straight to the terminal: push out what was printed before it, or the
         # host header lands after the command output when stdout is a pipe
         sys.stdout.flush()
-        rr = self.cm.utils.sys.run(cmd, capture_output=capture, timeout=timeout, con=con, verbose=verbose,
-                                   print_cmd=verbose, fail_on_error=False, logger=self.logger)
+        if capture:
+            # Nobody types into a command whose output is captured: it gets no input (the null device), unless its
+            # own text names one ("... < file": a script for the host's shell, an archive). Left to inherit this
+            # process's input, Windows' ssh.exe reads the console of a cserver or of a terminal, and two of them at
+            # once on one console do not end when their remote commands have ended: each runs to its limit, so a
+            # page that asks several hosts at once waits for all of them and a server's stop "did not return"
+            # although it had stopped (2026-12-06). The same shape as the engine's helper returns: returncode -1
+            # and timed_out for a command stopped at its limit.
+            if con and verbose:
+                print(f'RUN {cmd}')
+            decode = getattr(self.cm.utils.sys, 'decode_output', None)
+            no_window = getattr(self.cm.utils.sys, 'no_window_flags', None)
+            q = self._run_quick(cmd, timeout, decode=decode, flags=no_window() if no_window else 0)
+            rr = {'return': 0, 'returncode': -1 if q['timeout'] else q['returncode'], 'stdout': q['stdout'],
+                  'stderr': q['stderr'], 'cmd': cmd}
+            if timeout is not None:
+                rr['timed_out'] = q['timeout']
+        else:
+            rr = self.cm.utils.sys.run(cmd, capture_output=capture, timeout=timeout, con=con, verbose=verbose,
+                                       print_cmd=verbose, fail_on_error=False, logger=self.logger)
         if rr.get('stderr'):
             rr['stderr'] = clixml_text(rr['stderr'])
         return rr
