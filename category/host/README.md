@@ -55,6 +55,7 @@ cx host status [host] [-d] [--timeout=3] [--cmd_timeout=20]
                                       an ssh host whose port THIS machine refuses to Python (WinError 10013: a local firewall, or a VPN
                                       with per-program split tunnelling that lets ssh out and not Python) is asked through its own ssh
                                       command ("exit" there, ~1 s): up | down (through ssh) | timeout (..., through ssh); never otherwise
+                                      a failed login says why under the table ("why: <ssh's last line>", the row's "why")
 cx host probe [host|selection]        -> state.yaml: OS, kernel, GPU, sudo, python, uv, cx, cMeta version/home, AOPS version, disk, repos
 cx host show <host>                   _desc.yaml + state.yaml
 cx host run <host> "<command>"        locally when the host is this machine, else ssh / wsl.exe / docker exec / adb shell
@@ -64,6 +65,10 @@ cx host run <host> --script=<file>    a local script on the host's shell stdin (
 cx host run <host> "<command>" --interactive   a terminal for the command (ssh -t / docker exec -it): it can ask its questions; needs a terminal here (not with --capture or --script)
 cx host ssh <host> [--screen[=<name>]] [--x11] [--forward=1455,8080:80] [--dry_run]   interactive shell (also: shell, login)
 cx host screens <host|selection> [--quit=<name>]   the GNU Screen sessions there: name, pid, state, start time, window titles (read only; --quit ends one first)
+                                      a host without cMeta (a testbed's frontend): its own GNU Screen lists them; neither there: said
+cx host wait <host> --until="<shell condition>" [--every=30] [--timeout=3600]   wait on the host until the condition
+                                      holds there (exit 0 of a POSIX shell command), in ONE login - a loop there, not a
+                                      login from here for every try; a lost connection is tried again (5 in a row at most)
 cx host key <host | <category>::<artifact>/<file>>   the key cx uses to reach the host, as this machine finds it, and the public key beside it (paths only)
 cx host up|down <host>                WSL distro, container (created from its image on the first up), or "commands: up/down"
 cx host destroy <instance> [--image] [--keep_artifact] [--force]   an instance cMeta made (get-host--docker / get-host--wsl): the container (or the WSL distribution and its disk), the artifact, with --image its image
@@ -234,6 +239,13 @@ access:
                                # status, run and probe (Grid'5000, 2026-12-06); push and sync build their ssh from
                                # the same parts, not yet tried through a jump. One level (a jump host has no jump of
                                # its own), and no path with spaces in the jump's command
+  gate:                        # in a JUMP host's record, optional: cMeta's own pace of the new connections through it,
+    gap: 1                     # shared by every cx process of this machine (files/gate.py runs before the jump's ssh in
+    per_minute: 20             # the ProxyCommand, the starts in state::local:host-gate): gap seconds apart, at most
+    max_wait: 300              # per_minute in any 60 s, a connection waits max_wait at most (its ssh waits that long
+                               # too). Your setting for that gate, never guessed: a testbed's access machine closed a
+                               # dozen logins at once, and a dozen more soon after, before any login (2026-12-06).
+                               # A status asks a jump host's own status once for all the hosts behind it
   x11: true                    # ssh -X for "cx host ssh", optional
   shell: bash -l               # bash -l (default) | sh | powershell | cmd | none - wraps every command
   distro: ubuntu-24.04-on-usb-x        # wsl

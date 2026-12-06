@@ -164,6 +164,11 @@ STATS_START = re.compile(r'^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d (?:INFO|NOTICE)\s*:\s
 # 1000 records of 10 KiB tells how much it has read; the marker before the stream drops what a login script may print
 ARCHIVE_DIR = 'cmeta_backup'
 ARCHIVE_STATE = 'local:host-archives'
+GATE_STATE = 'local:host-gate'     # the starts of the new connections through each jump host with a gate (files/gate.py)
+GATE_MAX_WAIT = 300               # seconds a connection waits at most for its gate (access: gate: max_wait:)
+WAIT_EVERY = 30                   # cx host wait: seconds between two tries of the condition on the host
+WAIT_TIMEOUT = 3600               # cx host wait: seconds at most
+WAIT_RETRIES = 5                  # cx host wait: lost connections in a row before it gives up
 ARCHIVE_DEFAULT_PATHS = ['~', '/etc', '/var/www', '/root', '/var/spool/cron']
 ARCHIVE_DEFAULT_EXCLUDE = ['~/.cache']
 ARCHIVE_PROGRESS_EVERY = 10
@@ -1148,8 +1153,17 @@ def parse_screens(text):
 
 
 # The script "cx host screens" runs on a POSIX host: Screen's listing, then the windows of each session (-Q, where the
-# Screen has it - an older one answers with its usage and exit 1, so nothing is kept); nothing is installed
-SCREENS_SCRIPT = f'''scr() {{ {SCREEN_TOOL} --con- --skip_install -q {SCREEN_QUERY_TIMEOUT} -- "$@"; }}
+# Screen has it - an older one answers with its usage and exit 1, so nothing is kept); nothing is installed. A host
+# without cMeta (a testbed's frontend, where only the system's Screen is - the sessions the AI sessions page starts
+# there): that Screen, with the same 10 s limit where "timeout" is; neither: said, not "no screens" (2026-12-06: a
+# session started on a testbed's frontend was listed as none - "cx: command not found" read as an empty listing)
+SCREENS_SCRIPT = f'''if command -v cx > /dev/null 2>&1; then
+    scr() {{ {SCREEN_TOOL} --con- --skip_install -q {SCREEN_QUERY_TIMEOUT} -- "$@"; }}
+elif command -v screen > /dev/null 2>&1; then
+    if command -v timeout > /dev/null 2>&1; then scr() {{ timeout 10 screen "$@"; }}; else scr() {{ screen "$@"; }}; fi
+else
+    echo "cMeta notice: neither cMeta nor GNU Screen on this host - no sessions can be listed!" >&2; exit 2
+fi
 out=$(scr -ls 2>&1)
 printf '%s\\n' '@@ls' "$out"
 for s in $(printf '%s\\n' "$out" | sed -n 's/^[[:space:]]*\\([0-9][0-9]*\\.[^[:space:]]*\\)[[:space:]].*/\\1/p'); do
@@ -1380,6 +1394,8 @@ class Category(InitCategory):
         self._key_cache = {}
         self._host_cache = {}
         self._adb_batch = None        # {parent alias (None = here): (devices, reason)} while _status_all runs
+        self._jump_memo = None        # the status of each jump host, asked once while _status_all runs
+        self._gate_dir = None         # the folder of the state artifact of the gates (GATE_STATE), found once
         self._adb_locks = {}
         self._adb_lock = threading.Lock()
 
@@ -1512,8 +1528,11 @@ class Category(InitCategory):
                 if verbose:
                     line.append(f'{h.get("status_time", 0):.1f}s')
                 table.append(line)
-            self._print_table(columns, table, details=self._status_details(hosts) if verbose else None,
-                              projects=self._project_details(hosts, columns))
+            details = self._status_details(hosts) if verbose else {}
+            for h in hosts:
+                if h.get('why'):
+                    details.setdefault(h['alias'], []).append('why: ' + h['why'])
+            self._print_table(columns, table, details=details or None, projects=self._project_details(hosts, columns))
 
         return {'return': 0, 'hosts': rows}
 
@@ -2000,6 +2019,109 @@ class Category(InitCategory):
         if x11:
             message += ' (X11: a window made before today takes this login\'s display with: . ~/.cmeta-screen-display)'
         return {'return': 0, 'cmd': f'printf \'%s\\n\' {shlex.quote(message)}; {query}; {SCREEN_DISPLAY_SAVE}exec {launch}'}
+
+    ############################################################
+    def wait_(
+        self,
+        ctx,
+        arg1=None,          # host alias (one host)
+        until=None,         # the condition, a POSIX shell command run there: true (exit 0) ends the wait
+        every=WAIT_EVERY,   # seconds between two tries there
+        timeout=WAIT_TIMEOUT,  # seconds at most
+        dry_run=False,      # print the script that would run there, run nothing
+    ):
+        """
+        Wait on a host until a condition holds there - in one login: a loop runs on the host and tries the condition
+        every --every seconds, instead of a login from here for every try (a watcher that logged in every 2 minutes
+        through a testbed's access machine made 20 logins for one wait, 2026-12-06). A lost connection is tried again
+        (each try a new login), at most WAIT_RETRIES times in a row; the time limit counts from the start here.
+
+            cx host wait my-node --until="! pgrep -f ubuntu-release-upgrader" --every=60 --timeout=3600
+            cx host wait my-node --until="grep -q 'BUILD EXIT' /tmp/build.log"
+
+        The condition's output is not shown; "cMeta info: not yet" every few minutes keeps the connection busy. Exit 0
+        when it held, 1 when the time was over or the host could not be reached. A host whose shell is PowerShell or cmd
+        is refused (its loop is not written yet).
+        """
+        con = ctx['control'].get('con', False)
+        if not arg1:
+            return self.cm.error('no host given: cx host wait <host> --until="<shell condition>"')
+        if not until or not str(until).strip():
+            return self.cm.error('no condition: --until="<a shell command that exits 0 when the wait is over>"')
+        try:
+            every = max(1, int(every))
+            timeout = max(1, int(timeout))
+        except (TypeError, ValueError):
+            return self.cm.error(f'--every and --timeout are seconds, not {every!r} / {timeout!r}')
+
+        r = self._select(ctx, arg1, None, None, None)
+        if self.cm.catch_error(r): return r
+        hosts = r['hosts']
+        if len(hosts) != 1:
+            return self.cm.error(f'cx host wait takes one host: "{arg1}" matches {len(hosts)}')
+        h = hosts[0]
+        if h['type'] not in ('ssh', 'wsl', 'docker'):
+            return self.cm.error(f'{h["alias"]}: cx host wait runs a POSIX shell loop - not on a host of type {h["type"]}')
+        if self._shell(h).strip() in ('powershell', 'pwsh', 'cmd'):
+            return self.cm.error(f'{h["alias"]}: cx host wait runs a POSIX shell loop - its shell is {self._shell(h)}')
+
+        start = time.monotonic()
+        lost = 0
+        while True:
+            left = int(timeout - (time.monotonic() - start))
+            if left <= 0:
+                return {'return': 1, 'error': f'{h["alias"]}: the condition did not hold within {timeout} s', 'held': False}
+            script = self._wait_script(str(until), every, left)
+            if dry_run:
+                print(script)
+                return {'return': 0, 'dry_run': True, 'script': script}
+            path = os.path.join(tempfile.gettempdir(), f'cmeta-host-wait-{os.getpid()}-{uuid.uuid4().hex[:8]}.sh')
+            with open(path, 'w', encoding='utf-8', newline='\n') as f:
+                f.write(script)
+            try:
+                r = self._cmd_stdin(ctx, h, path)
+                if self.cm.catch_error(r): return r
+                rr = self._run_local(r['cmd'], capture=not con, timeout=left + 120, con=con)
+            finally:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+            rc = rr.get('returncode')
+            if rc == 0:
+                seconds = int(time.monotonic() - start)
+                if con:
+                    print(f'cMeta info: {h["alias"]}: the condition holds (after {seconds} s)')
+                return {'return': 0, 'held': True, 'seconds': seconds}
+            if rc == 3:
+                return {'return': 1, 'error': f'{h["alias"]}: the condition did not hold within {timeout} s', 'held': False}
+            # anything else: the connection was lost (ssh 255) or the host's shell did not run the loop
+            lost += 1
+            said = [x.strip() for x in str(rr.get('stderr') or '').splitlines() if x.strip()]
+            why = said[-1] if said else f'exit code {rc}'
+            if lost >= WAIT_RETRIES:
+                return {'return': 1, 'error': f'{h["alias"]}: the wait lost its connection {lost} times in a row - {why}',
+                        'held': False}
+            if con:
+                print(f'cMeta warning: {h["alias"]}: the wait lost its connection ({why}) - again in {every} s')
+            time.sleep(min(every, max(1, int(timeout - (time.monotonic() - start)))))
+
+    @staticmethod
+    def _wait_script(until, every, timeout):
+        """The loop cx host wait runs on the host (POSIX sh): exit 0 when the condition held, 3 when the time was over;
+        a line every few minutes so that the connection is never idle for long."""
+        return '\n'.join([
+            '# cx host wait: the condition, tried every %d s for at most %d s, in this one login' % (every, timeout),
+            'C=%s' % shlex.quote(until),
+            'T0=$(date +%s); LAST=$T0',
+            'while :; do',
+            '  if sh -c "$C" > /dev/null 2>&1; then exit 0; fi',
+            '  NOW=$(date +%s)',
+            '  [ $((NOW - T0)) -ge %d ] && { echo "cMeta notice: the condition did not hold within %d s!" >&2; exit 3; }' % (timeout, timeout),
+            '  if [ $((NOW - LAST)) -ge 240 ]; then echo "cMeta info: not yet ($((NOW - T0)) s)"; LAST=$NOW; fi',
+            '  sleep %d' % every,
+            'done',
+            ''])
 
     ############################################################
     def restart_(
@@ -7199,11 +7321,13 @@ class Category(InitCategory):
         if not hosts:
             return
         self._adb_batch = {}          # one "adb devices" per parent for this status, shared by the moving devices
+        self._jump_memo = {'lock': threading.Lock(), 'slots': {}}
         try:
             with ThreadPoolExecutor(max_workers=min(16, len(hosts))) as ex:
                 list(ex.map(one, hosts))
         finally:
             self._adb_batch = None
+            self._jump_memo = None
 
     @staticmethod
     def _ssh_server_status(h, status, timeout=DEFAULT_STATUS_TIMEOUT):
@@ -7233,7 +7357,7 @@ class Category(InitCategory):
                 r = self._get_host(ctx, self._ref_alias(acc['jump']) or str(acc['jump']))
                 if r['return'] > 0:
                     return f'error: jump {acc["jump"]} - {r["error"]}'
-                js = self._status(ctx, r['host'], timeout, cmd_timeout)
+                js = self._jump_status(ctx, r['host'], timeout, cmd_timeout)
                 if js != 'up':
                     return f'jump {r["host"]["alias"]} {js}'
                 return self._status_through_ssh(ctx, h, cmd_timeout)
@@ -7349,6 +7473,22 @@ class Category(InitCategory):
 
         return f'unknown type "{t}"'
 
+    def _jump_status(self, ctx, j, timeout, cmd_timeout):
+        """
+        The status of a jump host, asked once for a whole status (_status_all keeps it, the other threads wait for it):
+        a dozen hosts behind one jump host made a dozen probes of it at once - connections that never log in, which a
+        server such as a testbed's access machine may count against this machine's address (2026-12-06).
+        """
+        memo = getattr(self, '_jump_memo', None)
+        if memo is None:
+            return self._status(ctx, j, timeout, cmd_timeout)
+        with memo['lock']:
+            slot = memo['slots'].setdefault(j['alias'], {'lock': threading.Lock()})
+        with slot['lock']:
+            if 'status' not in slot:
+                slot['status'] = self._status(ctx, j, timeout, cmd_timeout)
+            return slot['status']
+
     def _status_through_ssh(self, ctx, h, cmd_timeout):
         """
         The status of an ssh host whose port this machine's Python may not open (ssh_banner_status said "blocked
@@ -7361,7 +7501,14 @@ class Category(InitCategory):
         rr = self._run_quick(r['cmd'], cmd_timeout)
         if rr.get('timeout'):
             return f'timeout ({int(cmd_timeout)}s, through ssh)'
-        return 'up' if rr.get('returncode') == 0 else 'down (through ssh)'
+        if rr.get('returncode') == 0:
+            return 'up'
+        # why: ssh's own last line ("Connection closed by <the jump host> port 22", "Permission denied (publickey)"),
+        # kept beside the status - h['why'], the row's "why", a line under the table (2026-12-06)
+        said = [x.strip() for x in str(rr.get('stderr') or '').splitlines() if x.strip()]
+        if said:
+            h['why'] = said[-1][:300]
+        return 'down (through ssh)'
 
     def _usable(self, h):
         """
@@ -7536,7 +7683,8 @@ class Category(InitCategory):
             if not fw: continue
             local_port, _, remote_port = fw.partition(':')
             opts += ['-L', f'{local_port}:localhost:{remote_port or local_port}']
-        opts += ['-o', f'ConnectTimeout={acc.get("connect_timeout", DEFAULT_CONNECT_TIMEOUT)}']
+        connect = acc.get("connect_timeout", DEFAULT_CONNECT_TIMEOUT)
+        opts += ['-o', f'ConnectTimeout={connect}']
         if acc.get('port'):
             opts += ['-p', str(acc['port'])]
         if acc.get('options'):
@@ -7549,6 +7697,12 @@ class Category(InitCategory):
             r = self._jump_command(acc['jump'], batch)
             if r['return'] > 0: return r
             opts += ['-o', r['option']]
+            if r.get('wait'):
+                # the jump's gate may hold the connection back for up to its max_wait before the jump's ssh starts, and
+                # ssh counts that time in its timeout of the banner ("Connection timed out during banner exchange"
+                # after a wait of 15 s, 2026-12-06): this ssh waits for the gate too
+                i = opts.index(f'ConnectTimeout={connect}')
+                opts[i] = f'ConnectTimeout={int(float(connect) + r["wait"])}'
 
         options = ' '.join(opts)
         return {'return': 0, 'target': target, 'options': options,
@@ -7578,7 +7732,49 @@ class Category(InitCategory):
             return self.cm.error(f'jump host "{name}": its ssh command needs quotes (a path with spaces: the key or '
                                  f'ssh itself), which cannot be nested in ProxyCommand: {r["cmd"]}')
         inner = f'{self._ssh_exe()} {r["options"]} -W %h:%p {r["target"]}'
-        return {'return': 0, 'option': f'"ProxyCommand={inner}"'}
+        gate = (j['desc'].get('access') or {}).get('gate')
+        if gate:
+            g = self._gate_prefix(j['alias'], gate)
+            if g['return'] > 0: return g
+            inner = f'{g["prefix"]} -- {inner}'
+            return {'return': 0, 'option': f'"ProxyCommand={inner}"', 'wait': g['max_wait']}
+        return {'return': 0, 'option': f'"ProxyCommand={inner}"', 'wait': 0}
+
+    def _gate_prefix(self, alias, gate):
+        """
+        What comes before the jump host's own ssh in the ProxyCommand when its record has "access: gate:" - gap: seconds
+        at least between two new connections through it, per_minute: new connections in any 60 seconds at most,
+        max_wait: seconds a connection waits for its turn at most (GATE_MAX_WAIT): files/gate.py run by this Python, the
+        starts kept in the state artifact GATE_STATE, shared by every cx process of this machine (status, run, sync,
+        an interactive ssh, rclone's sftp). The pace is the user's own setting for that jump host, never guessed.
+        """
+        if not isinstance(gate, dict):
+            return self.cm.error(f'jump host "{alias}": access: gate: is a block (gap, per_minute, max_wait), not {gate!r}')
+        try:
+            gap = float(gate.get('gap') or 0)
+            per_minute = int(gate.get('per_minute') or 0)
+            max_wait = float(gate.get('max_wait') or GATE_MAX_WAIT)
+        except (TypeError, ValueError):
+            return self.cm.error(f'jump host "{alias}": access: gate: gap, per_minute and max_wait are numbers ({gate})')
+        if gap < 0 or per_minute < 0 or max_wait <= 0 or (gap == 0 and per_minute == 0):
+            return self.cm.error(f'jump host "{alias}": access: gate: needs gap > 0 or per_minute > 0, and max_wait > 0 ({gate})')
+        if not re.match(r'^[A-Za-z0-9._-]+$', str(alias)):
+            return self.cm.error(f'jump host "{alias}": a gate needs an alias of letters, digits, ".", "_" and "-"')
+        if not getattr(self, '_gate_dir', None):
+            r = self.cm.access({'category': 'state,a1ed1ed7ca7043b6', 'command': 'get', 'arg1': GATE_STATE, 'con': False,
+                                'meta': {'desc': 'cx host: the new connections through each jump host with a gate '
+                                                 '(<jump host>.json, files/gate.py of the host category)',
+                                         'generator': {'method': 'script', 'script': 'cx host'}}})
+            if r.get('return', 1) > 0:
+                return self.cm.error(f'jump host "{alias}": the state of its gate ({GATE_STATE}): {r.get("error")}')
+            self._gate_dir = r['artifact']['path']
+        script = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'files', 'gate.py')
+        for part in (sys.executable, script, self._gate_dir):
+            if any(c in str(part) for c in ' "\''):
+                # one double-quoted ProxyCommand, as for the jump's own command: no quotes inside it
+                return self.cm.error(f'jump host "{alias}": its gate needs a path without spaces or quotes: {part}')
+        return {'return': 0, 'prefix': f'{sys.executable} {script} {self._gate_dir} {alias} {gap:g} {per_minute} {max_wait:g}',
+                'max_wait': max_wait}
 
     def _shell(self, h):
         acc = h['desc'].get('access') or {}
@@ -10832,6 +11028,8 @@ class Category(InitCategory):
                 row['ssh'] = 'retired' if row['retired'] else h['ssh']      # the ssh server (_ssh_server_status)
             if h.get('parents'):
                 row['parents'] = list(h['parents'])
+            if h.get('why'):
+                row['why'] = h['why']                   # why a check failed, in the words of its program (ssh)
         return row
 
     @staticmethod
