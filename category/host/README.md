@@ -228,6 +228,12 @@ access:
                                # which"), else ~/.ssh/<file name> with a warning (see "Another orchestrator")
   port: 22                     # optional
   options: "-o ..."            # extra ssh flags, optional
+  jump: host,...::bastion,...  # ssh through another ssh host (a bastion that lets no shell in), optional: that host's
+                               # own ssh command (its key, user, port, options) becomes the ProxyCommand; the address
+                               # is resolved there; status = the jump's status, then a login through it. Checked with
+                               # status, run and probe (Grid'5000, 2026-12-06); push and sync build their ssh from
+                               # the same parts, not yet tried through a jump. One level (a jump host has no jump of
+                               # its own), and no path with spaces in the jump's command
   x11: true                    # ssh -X for "cx host ssh", optional
   shell: bash -l               # bash -l (default) | sh | powershell | cmd | none - wraps every command
   distro: ubuntu-24.04-on-usb-x        # wsl

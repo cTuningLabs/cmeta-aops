@@ -7211,6 +7211,16 @@ class Category(InitCategory):
         if t == 'ssh':
             if self._here(h):
                 return 'here'
+            if acc.get('jump'):
+                # reached through another host (access: jump): its address means something there only - the jump's
+                # own status first, then this host's own ssh command through it (a login, as after "blocked here")
+                r = self._get_host(ctx, self._ref_alias(acc['jump']) or str(acc['jump']))
+                if r['return'] > 0:
+                    return f'error: jump {acc["jump"]} - {r["error"]}'
+                js = self._status(ctx, r['host'], timeout, cmd_timeout)
+                if js != 'up':
+                    return f'jump {r["host"]["alias"]} {js}'
+                return self._status_through_ssh(ctx, h, cmd_timeout)
             addr = acc.get('address') or h['alias']
             port = int(acc.get('port') or DEFAULT_SSH_PORT)
             status = ssh_banner_status(addr, port, timeout)
@@ -7515,9 +7525,44 @@ class Category(InitCategory):
             opts += ['-p', str(acc['port'])]
         if acc.get('options'):
             opts.append(str(acc['options']).strip())
+
+        # A host reached through another one ("access: jump: <host>" - a bastion that lets no shell in, such as the
+        # access machine of Grid'5000, 2026-12-06): the jump host's own ssh command, made from its record (its key
+        # resolved on this machine), is the ProxyCommand. ssh's -J would not do: -i reaches the destination alone
+        if acc.get('jump'):
+            r = self._jump_command(acc['jump'], batch)
+            if r['return'] > 0: return r
+            opts += ['-o', r['option']]
+
         options = ' '.join(opts)
         return {'return': 0, 'target': target, 'options': options,
                 'cmd': f'{q(self._ssh_exe())} {options} {q(target)}'.strip()}
+
+    def _jump_command(self, jump, batch):
+        """
+        The option '"ProxyCommand=<the jump host's ssh> -W %h:%p <user@address>"' (after -o) for a host declared
+        with "access: jump: <host>" - an alias or a cRef of a host of type ssh that has no jump of its own.
+        """
+        name = self._ref_alias(jump) or str(jump)
+        r = self.cm.access({'category': 'host,' + self.cmeta['artifact'], 'command': 'find', 'arg1': name,
+                            'base': True, 'con': False})
+        arts = r.get('artifacts', []) if r['return'] == 0 else []
+        if len(arts) != 1:
+            return self.cm.error(f'jump host "{name}": ' + ('not found' if not arts else f'{len(arts)} hosts match'))
+        j = self._host_cache.get(name) or self._load_host(arts[0])
+        if j['type'] != 'ssh':
+            return self.cm.error(f'jump host "{name}" is of type {j["type"]}, not ssh')
+        if (j['desc'].get('access') or {}).get('jump'):
+            # its ProxyCommand would have to be quoted inside this one, which cmd.exe cannot do
+            return self.cm.error(f'jump host "{name}" has a jump of its own: a chain of jump hosts is not supported')
+        r = self._ssh_parts(j, batch=batch)
+        if r['return'] > 0: return r
+        if '"' in r['cmd']:
+            # the jump's own command must fit in one double-quoted value on every shell (cmd.exe has no other quote)
+            return self.cm.error(f'jump host "{name}": its ssh command needs quotes (a path with spaces: the key or '
+                                 f'ssh itself), which cannot be nested in ProxyCommand: {r["cmd"]}')
+        inner = f'{self._ssh_exe()} {r["options"]} -W %h:%p {r["target"]}'
+        return {'return': 0, 'option': f'"ProxyCommand={inner}"'}
 
     def _shell(self, h):
         acc = h['desc'].get('access') or {}
