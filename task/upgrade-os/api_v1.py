@@ -12,6 +12,7 @@ decides the commands; run() executes them.
 """
 
 import os
+import re
 import shlex
 import sys
 
@@ -75,6 +76,34 @@ WINDOWS_UPDATE = {'upgrade': PS_WINDOWS_UPDATE, 'check': PS_WINDOWS_UPDATE + ' -
 FWUPD = {'update': 'fwupdmgr refresh --force', 'check': 'fwupdmgr get-updates', 'upgrade': 'fwupdmgr update -y', 'sudo': True}
 
 REBOOT = {'linux': 'shutdown -r now', 'darwin': 'shutdown -r now', 'windows': 'shutdown /r /t 5'}
+
+# --release: the next release of the OS, the way the OS does it (2026-12-06: Ubuntu 24.04 -> 26.04 on a testbed's
+# node). Ubuntu: everything of this release first (do-release-upgrade refuses otherwise), a reboot first when one
+# is due (it refuses that too: "You have not rebooted after updating a package which requires a reboot"), then
+# do-release-upgrade without questions. It runs detached in a session of its own (setsid + nohup, its log in
+# RELEASE_LOG, its pid and exit code in /run) so that a dropped ssh does not stop it half way; this task waits for it
+# on the host - no login per look - and says how it goes; run again while it runs, it follows that run instead of
+# starting another one. No reboot by itself: its non-interactive view leaves that to --reboot.
+RELEASE_LOG = '/var/log/cmeta-upgrade-os-release.log'
+RELEASE_STATE = '/run/cmeta-upgrade-os-release'
+RELEASE_UPGRADES = '/etc/update-manager/release-upgrades'
+RELEASE_RUN = '''L={log}; S={state}
+if [ -f $S.pid ] && kill -0 "$(cat $S.pid)" 2> /dev/null; then
+    echo "upgrade-os: a release upgrade runs already (pid $(cat $S.pid), its log: $L) - following it"
+else
+    rm -f $S.pid $S.rc
+    setsid nohup sh -c 'echo $$ > '$S'.pid; do-release-upgrade -f DistUpgradeViewNonInteractive; echo $? > '$S'.rc' > $L 2>&1 < /dev/null &
+    n=0; while [ ! -s $S.pid ] && [ $n -lt 30 ]; do sleep 1; n=$((n+1)); done
+    echo "upgrade-os: do-release-upgrade runs (pid $(cat $S.pid 2> /dev/null), its log: $L)"
+fi
+P=$(cat $S.pid 2> /dev/null)
+while [ -n "$P" ] && kill -0 "$P" 2> /dev/null; do
+    sleep 30; echo "upgrade-os: still upgrading: $(tail -n 1 $L 2> /dev/null | tr -d '\\r' | cut -c1-110)"
+done
+tail -n 15 $L
+R=$(cat $S.rc 2> /dev/null || echo 1); rm -f $S.pid; exit $R'''
+RELEASE_NOW = '. /etc/os-release && echo "$PRETTY_NAME"'
+RELEASE_MODES = ('lts', 'normal')
 
 
 def truthy(value):
@@ -150,6 +179,41 @@ def plan(uname, os_extra, system = True, apps = True, firmware = False, windows_
     return steps
 
 
+def plan_release(os_extra, mode = 'lts', root = False):
+    """
+    The steps of --release (the next release of the OS), in the format of plan(): (name, command, needs_sudo, kind,
+    codes). mode: "lts" (from an LTS, the next LTS - the default of an LTS) or "normal" (the next release, whatever it
+    is). -> (steps, None) or ([], why not). Ubuntu only for now: its own do-release-upgrade.
+    """
+    extra = os_extra or {}
+    os_id = str(extra.get('id') or '').lower()
+    pm = extra.get('package_manager') or ''
+    if mode not in RELEASE_MODES:
+        return [], f'--release={mode}: lts (the next LTS, the default) or normal (the next release)'
+    if os_id != 'ubuntu' or pm not in ('apt-get', 'apt'):
+        return [], (f'--release: Ubuntu only for now (do-release-upgrade); this is {os_id or "an OS"} '
+                    f'({pm or "no package manager known"}) - not built')
+    steps = []
+
+    def add(name, cmd, sudo, kind, codes = None):
+        steps.append((name, cmd, bool(sudo) and not root, kind, codes))
+
+    add('release before', RELEASE_NOW, False, 'release-now')
+    add('update', APT['update'].format(pm = pm), True, 'system')
+    add('mounts aside', FILE_MOUNTS + ' aside', True, 'system')
+    add('configure', APT['configure'], True, 'system')
+    add('upgrade', APT['upgrade'].format(pm = pm, kind = APT['full']), True, 'system')
+    add('reboot first?', f'test -f {APT["reboot_file"]}', False, 'reboot-first?', (0,))
+    add('upgrader', f'env DEBIAN_FRONTEND=noninteractive {pm} install -y -q ubuntu-release-upgrader-core', True, 'system')
+    add('prompt', f"sed -i 's/^Prompt=.*/Prompt={mode}/' {RELEASE_UPGRADES}", True, 'system')
+    add('release?', 'do-release-upgrade -c', False, 'release?')
+    add('release upgrade', 'sh -c ' + shlex.quote(RELEASE_RUN.format(log = RELEASE_LOG, state = RELEASE_STATE)), True, 'release')
+    add('mounts back', FILE_MOUNTS + ' back', True, 'restore')       # also after a stop or a failed step
+    add('release after', RELEASE_NOW, False, 'release-now')
+    add('reboot?', f'test -f {APT["reboot_file"]}', False, 'reboot?', (0,))
+    return steps, None
+
+
 def with_sudo(cmd, needs_sudo, interactive):
     """sudo in front of a system command: "-n" (never a hidden prompt) unless the run is interactive."""
     if not needs_sudo:
@@ -203,6 +267,7 @@ class CTask(InitCTask):
             full: bool = False,             # apt: dist-upgrade instead of upgrade (new dependencies, kernel packages)
             autoremove: bool = False,       # drop the packages nothing needs any more (apt, dnf, yum)
             reboot: bool = False,           # reboot at the end when the OS says it is due (shutdown -r now)
+            release: str = None,            # the next release of the OS instead (Ubuntu: do-release-upgrade): --release = the next LTS, --release=normal the next one
             dry_run: bool = False,          # print the commands, run nothing
             ignore_errors: bool = False,    # go on after a failed step (the result still says which failed)
             timeout: int = None,            # seconds per command
@@ -218,9 +283,11 @@ class CTask(InitCTask):
             cx task run upgrade-os --check                 # what would be upgraded (no root needed where the OS allows)
             cx task run upgrade-os --firmware --autoremove --reboot
             cx task run upgrade-os --dry_run
+            cx task run upgrade-os --release --reboot      # Ubuntu: the next LTS (24.04 -> 26.04), then a reboot
 
         Returns: os, package_manager, steps [{name, cmd, returncode}], reboot_required, and return 1
-        when a step failed (unless --ignore_errors).
+        when a step failed (unless --ignore_errors); --release also release_before / release_after, and
+        reboot_first when a reboot was due before the release could be upgraded.
         """
         con = ctx['control'].get('con', False)
         quiet = ctx['control'].get('quiet', False)
@@ -240,8 +307,20 @@ class CTask(InitCTask):
         windows_update, check, full = truthy(windows_update), truthy(check), truthy(full)
         autoremove, reboot, dry_run, ignore_errors = truthy(autoremove), truthy(reboot), truthy(dry_run), truthy(ignore_errors)
 
-        steps = plan(uname, extra, system = system, apps = apps, firmware = firmware, windows_update = windows_update,
-                     check = check, full = full, autoremove = autoremove, root = root, interactive = interactive)
+        if release not in (None, '', False) and str(release).strip().lower() not in ('false', 'no', 'off', '0'):
+            mode = 'lts' if release is True or str(release).strip().lower() in ('true', 'yes', 'on', '1', 'lts') \
+                else str(release).strip().lower()
+            if uname != 'linux':
+                return {'return': 1, 'error': f'upgrade-os --release: Ubuntu only for now (do-release-upgrade), not {uname}'}
+            if check:
+                return {'return': 1, 'error': 'upgrade-os --release: not with --check (do-release-upgrade -c is its own check)'}
+            steps, why = plan_release(extra, mode, root = root)
+            if why:
+                return {'return': 1, 'error': 'upgrade-os ' + why}
+        else:
+            release = None
+            steps = plan(uname, extra, system = system, apps = apps, firmware = firmware, windows_update = windows_update,
+                         check = check, full = full, autoremove = autoremove, root = root, interactive = interactive)
         label = f"{extra.get('id') or uname}" + (f" ({extra.get('package_manager')})" if extra.get('package_manager') else '')
         result = {'return': 0, 'os': extra.get('id') or uname, 'uname': uname, 'package_manager': extra.get('package_manager'),
                   'steps': [], 'reboot_required': None, 'check': check, 'dry_run': dry_run}
@@ -263,7 +342,7 @@ class CTask(InitCTask):
         failed = []
         stopped = False
         for name, cmd, needs_sudo, kind, codes in steps:
-            # after a failed step only what puts things back runs
+            # after a failed step only what puts things back runs (and after "no new release is offered" nothing)
             if stopped and kind != 'restore':
                 continue
             line = with_sudo(cmd, needs_sudo, interactive)
@@ -273,7 +352,7 @@ class CTask(InitCTask):
                 sys.stdout.flush()              # keep the header ahead of the command's own output in a pipe
             # a check is captured, then printed, so that what it found can be counted
             counted = check and kind != 'reboot?'
-            probe = kind in ('reboot?', 'kept?')
+            probe = kind in ('reboot?', 'kept?', 'reboot-first?', 'release?', 'release-now')
             rr = self.cm.utils.sys.run(line, capture_output = probe or counted or not con,
                                        con = con and not probe and not counted,
                                        verbose = verbose, print_cmd = False, fail_on_error = False, timeout = timeout,
@@ -297,6 +376,31 @@ class CTask(InitCTask):
                         print(f'upgrade-os: {len(names)} package(s) kept back - they need a new package (a new kernel, say), '
                               f'which only --full (apt dist-upgrade) installs: ' + ', '.join(names[:12]) +
                               (' ...' if len(names) > 12 else ''))
+                continue
+            if kind == 'release-now':
+                result['release_before' if 'release_before' not in result else 'release_after'] = (rr.get('stdout') or '').strip()
+                if con:
+                    print(f"upgrade-os: {(rr.get('stdout') or '').strip()}")
+                continue
+            if kind == 'reboot-first?':
+                if rc == 0:
+                    # do-release-upgrade refuses before this reboot: the steps stop here (the file mounts go back), the
+                    # reboot follows with --reboot, then the same command again
+                    result['reboot_first'] = True
+                    stopped = True
+                continue
+            if kind == 'release?':
+                said = ((rr.get('stdout') or '') + (rr.get('stderr') or '')).strip()
+                m = re.search(r"New release '([^']+)' available", said)
+                if not m:
+                    result['release_offered'] = None
+                    if con:
+                        print(f'upgrade-os --release: no new release is offered ({said.splitlines()[-1] if said else "nothing said"})')
+                    stopped = True
+                    continue
+                result['release_offered'] = m.group(1)
+                if con:
+                    print(f'upgrade-os --release: {m.group(1)} is offered - upgrading (about 10-20 minutes)')
                 continue
             if kind == 'reboot?':
                 # an exit code that says so, or a text in the output (macOS: an update still waiting for its restart)
@@ -325,7 +429,8 @@ class CTask(InitCTask):
                     stopped = True
 
         if con:
-            done = [s['name'] for s in result['steps'] if s['name'] not in ('reboot?', 'kept back?', 'mounts aside', 'mounts back')
+            done = [s['name'] for s in result['steps'] if s['name'] not in ('reboot?', 'kept back?', 'mounts aside', 'mounts back',
+                                                                            'release before', 'release after', 'reboot first?', 'release?')
                     and (s['returncode'] == 0 or s.get('note'))]
             text = f'upgrade-os: {label}: ' + (', '.join(done) + ' ok' if done else 'nothing ran')
             if failed:
@@ -336,6 +441,8 @@ class CTask(InitCTask):
                 text += '; pending: ' + ', '.join(found)
             if result.get('kept_back'):
                 text += f"; kept back: {len(result['kept_back'])} (--full installs them)"
+            if release and result.get('release_after'):
+                text += f"; now {result['release_after']} (was {result.get('release_before') or '?'})"
             if result['reboot_required'] is True:
                 text += '; a reboot is required'
             elif result['reboot_required'] is False:
@@ -352,6 +459,20 @@ class CTask(InitCTask):
         if failed and not ignore_errors:
             result['return'] = 1
             result['error'] = f'upgrade-os: {", ".join(failed)} failed on {label}'
+            return result
+
+        if result.get('reboot_first'):
+            text = ('upgrade-os --release: a reboot is due first (a package of this release, a new kernel, asks for it) - '
+                    'do-release-upgrade refuses before it; ' +
+                    ('rebooting now: run the same command again when the host is back' if reboot else
+                     'reboot (cx host restart <host>, or --reboot), then run the same command again'))
+            result['next'] = text
+            if con:
+                print(text)
+            if reboot:
+                self.cm.utils.sys.run(with_sudo(REBOOT[uname], True, interactive), capture_output = True, con = False,
+                                      fail_on_error = False, logger = self.logger)
+                result['rebooting'] = True
             return result
 
         if reboot and result['reboot_required'] and not check:

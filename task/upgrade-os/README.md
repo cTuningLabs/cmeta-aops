@@ -13,6 +13,7 @@ cx task run upgrade-os --firmware                # also the firmware (fwupd on L
 cx task run upgrade-os --full --autoremove       # apt: dist-upgrade, then drop what nothing needs
 cx task run upgrade-os --reboot                  # reboot at the end when the OS asks for it
 cx task run upgrade-os --dry_run                 # print the commands, run nothing
+cx task run upgrade-os --release --reboot        # Ubuntu: the next LTS (24.04 -> 26.04), then the reboot it asks for
 ```
 
 ## What runs where
@@ -44,6 +45,31 @@ unmounted before the upgrade, and mounted back after it - also after a failed on
 except apt's index refresh. The verdict line carries what the listings found (`upgrade-os: ... pending:
 12 packages`, or `pending: macOS 27.2-26B123, 3 brew packages` - the macOS updates by name), since
 `cx host upgrade --check` shows only the last lines of each host.
+
+## The next release: --release
+
+`--release` (Ubuntu only for now) upgrades to the next release with Ubuntu's own `do-release-upgrade`
+instead of upgrading the packages of this one: `--release` (or `--release=lts`) the next LTS, as an LTS
+offers it (24.04 -> 26.04 once 26.04.1 is out), `--release=normal` the next release whatever it is. The
+steps:
+
+1. the release before (`/etc/os-release`), then this release up to date (`update`, `dpkg --configure -a`,
+   `dist-upgrade`) - `do-release-upgrade` refuses otherwise;
+2. a reboot due after that (`/var/run/reboot-required`, a new kernel say) stops the run here, since
+   `do-release-upgrade` refuses before it too: with `--reboot` the host reboots - then run the same
+   command again;
+3. `ubuntu-release-upgrader-core` and its `Prompt=` set, then `do-release-upgrade -c`: no new release
+   offered = nothing upgraded, said, not a failure;
+4. `do-release-upgrade -f DistUpgradeViewNonInteractive` in a session of its own (`setsid nohup`; its log
+   in `/var/log/cmeta-upgrade-os-release.log`, its pid and exit code in `/run`), so that a dropped ssh
+   does not stop it half way; the task waits for it on the host and prints a line every 30 s - run again
+   while it runs, it follows that run instead of starting another one;
+5. the release after, and the reboot it asks for with `--reboot` (the non-interactive upgrader reboots
+   nothing itself).
+
+It takes 15-30 minutes on a server (the upgrade itself 10-20). Never with `--check`; other systems are
+refused with what is built. The result adds `release_before`, `release_offered`, `release_after`, and
+`reboot_first` when step 2 stopped the run.
 
 ## Root and sudo
 

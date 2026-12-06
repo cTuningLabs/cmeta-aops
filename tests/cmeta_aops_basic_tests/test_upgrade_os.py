@@ -222,3 +222,135 @@ def test_sudo_rule(up):
     assert up["with_sudo"]("apt-get update", True, interactive = True) == "sudo apt-get update"
     assert up["with_sudo"]("brew upgrade", False, interactive = False) == "brew upgrade"
     assert up["truthy"]("true") and up["truthy"]("1") and not up["truthy"]("no") and not up["truthy"](None)
+
+
+def release_task(up, monkeypatch, answers, ran):
+    """A task whose commands are answered from a table (the first key found in the line), nothing run."""
+    import types
+    monkeypatch.setattr(up["os"], "geteuid", lambda: 1000, raising=False)
+
+    def run(line, **kw):
+        ran.append(line)
+        for key, answer in answers.items():
+            if key in line:
+                return {"returncode": answer[0], "stdout": answer[1], "stderr": ""}
+        return {"returncode": 0, "stdout": "", "stderr": ""}
+
+    task = up["CTask"].__new__(up["CTask"])
+    task.cm = types.SimpleNamespace(utils = types.SimpleNamespace(sys = types.SimpleNamespace(run = run)))
+    task.logger = None
+    ctx = {"control": {"con": False, "quiet": True},
+           "tasks": {"global": {"host": {"os": {"uname": "linux"}, "os_extra": {"id": "ubuntu", "package_manager": "apt-get"}}}}}
+    return task, ctx
+
+
+def test_release_plan(up):
+    """--release on Ubuntu: this release up to date (dist-upgrade), a due reboot first, the upgrader and its Prompt,
+    the offer, do-release-upgrade detached and followed, the file mounts back, the release after, the reboot probe."""
+    steps, why = up["plan_release"]({"id": "ubuntu", "package_manager": "apt-get"})
+    assert why is None
+    assert names(steps) == ["release before", "update", "mounts aside", "configure", "upgrade", "reboot first?", "upgrader",
+                            "prompt", "release?", "release upgrade", "mounts back", "release after", "reboot?"]
+    assert cmd_of(steps, "upgrade").endswith(" dist-upgrade")
+    assert cmd_of(steps, "prompt") == "sed -i 's/^Prompt=.*/Prompt=lts/' /etc/update-manager/release-upgrades"
+    assert cmd_of(steps, "release?") == "do-release-upgrade -c"
+    run = cmd_of(steps, "release upgrade")
+    assert run.startswith("sh -c ") and "setsid nohup" in run and "DistUpgradeViewNonInteractive" in run
+    assert "/run/cmeta-upgrade-os-release" in run and "following it" in run
+    kinds = {s[0]: s[3] for s in steps}
+    assert kinds["mounts back"] == "restore" and kinds["reboot first?"] == "reboot-first?" and kinds["release?"] == "release?"
+    sudo = {s[0]: s[2] for s in steps}
+    assert sudo["release upgrade"] and sudo["prompt"] and not sudo["release?"] and not sudo["release before"]
+
+    steps, _ = up["plan_release"]({"id": "ubuntu", "package_manager": "apt"}, "normal", root = True)
+    assert "Prompt=normal" in cmd_of(steps, "prompt") and all(s[2] is False for s in steps)
+
+    assert up["plan_release"]({"id": "debian", "package_manager": "apt-get"})[1].startswith("--release: Ubuntu only")
+    assert up["plan_release"]({"id": "fedora", "package_manager": "dnf"})[0] == []
+    assert "lts (the next LTS" in up["plan_release"]({"id": "ubuntu", "package_manager": "apt-get"}, "devel")[1]
+
+
+def test_the_release_script_runs_in_sh(up):
+    """The detached run in plain sh: it starts do-release-upgrade (a stand-in here) in a session of its own, waits for
+    it, gives its exit code; a second run while one runs follows it instead of starting another."""
+    import os, shutil, subprocess, tempfile, pathlib
+    if os.name == "nt" or not shutil.which("sh") or not shutil.which("setsid"):
+        pytest.skip("a POSIX sh with setsid")
+    script = up["RELEASE_RUN"].replace("sleep 30", "sleep 1")
+    with tempfile.TemporaryDirectory() as d:
+        fake = pathlib.Path(d) / "do-release-upgrade"
+        fake.write_text("#!/bin/sh\necho upgrading; sleep 2; echo done; exit 7\n")
+        fake.chmod(0o755)
+        env = {"PATH": f"{d}:/usr/bin:/bin"}
+        p = subprocess.run(["sh", "-c", script.format(log = f"{d}/log", state = f"{d}/state")], capture_output = True,
+                           text = True, env = env, timeout = 60)
+        assert p.returncode == 7 and "do-release-upgrade runs" in p.stdout and "done" in p.stdout
+        assert not os.path.exists(f"{d}/state.pid")
+
+
+def test_release_reboot_first(up, monkeypatch):
+    """A reboot due after this release's own upgrade: do-release-upgrade would refuse - the steps stop there, the file
+    mounts go back, the result says so; with --reboot the host reboots."""
+    ran = []
+    task, ctx = release_task(up, monkeypatch, {"test -f /var/run/reboot-required": (0, ""),
+                                               "/etc/os-release": (0, "Ubuntu 24.04.3 LTS\n")}, ran)
+    r = task.run(ctx, release = True)
+    assert r["return"] == 0 and r["reboot_first"] is True and "run the same command again" in r["next"]
+    assert [s["name"] for s in r["steps"]] == ["release before", "update", "mounts aside", "configure", "upgrade",
+                                              "reboot first?", "mounts back"]
+    assert r["release_before"] == "Ubuntu 24.04.3 LTS" and not any("do-release-upgrade" in x for x in ran)
+    assert "rebooting" not in r
+
+    ran.clear()
+    r = task.run(ctx, release = "true", reboot = True)
+    assert r["rebooting"] is True and ran[-1] == "sudo -n shutdown -r now"
+
+
+def test_release_none_offered_and_done(up, monkeypatch):
+    """No new release offered: nothing upgraded, said, not a failure. Offered: upgraded, the release after read, the
+    reboot the upgrade asks for done with --reboot."""
+    ran = []
+    answers = {"test -f /var/run/reboot-required": (1, ""), "do-release-upgrade -c": (1, "Checking for a new Ubuntu release\nNo new release found.\n"),
+               "/etc/os-release": (0, "Ubuntu 24.04.3 LTS\n")}
+    task, ctx = release_task(up, monkeypatch, answers, ran)
+    r = task.run(ctx, release = True)
+    assert r["return"] == 0 and r["release_offered"] is None and "release_after" not in r
+    assert not any("setsid" in x for x in ran) and ran[-1].endswith(" back")
+
+    ran.clear()
+    state = {"upgraded": False}
+
+    def after(line, **kw):
+        ran.append(line)
+        if "setsid" in line:
+            state["upgraded"] = True
+            return {"returncode": 0, "stdout": "", "stderr": ""}
+        if "do-release-upgrade -c" in line:
+            return {"returncode": 0, "stdout": "New release '26.04.1 LTS' available.\nRun 'do-release-upgrade' to upgrade to it.\n", "stderr": ""}
+        if "/etc/os-release" in line:
+            return {"returncode": 0, "stdout": "Ubuntu 26.04.1 LTS\n" if state["upgraded"] else "Ubuntu 24.04.3 LTS\n", "stderr": ""}
+        if "reboot-required" in line:
+            return {"returncode": 0 if state["upgraded"] else 1, "stdout": "", "stderr": ""}
+        return {"returncode": 0, "stdout": "", "stderr": ""}
+
+    task.cm.utils.sys.run = after
+    r = task.run(ctx, release = "lts", reboot = True)
+    assert r["return"] == 0 and r["release_offered"] == "26.04.1 LTS"
+    assert r["release_before"] == "Ubuntu 24.04.3 LTS" and r["release_after"] == "Ubuntu 26.04.1 LTS"
+    assert r["reboot_required"] is True and r["rebooting"] is True and ran[-1] == "sudo -n shutdown -r now"
+    assert any(x.startswith("sudo -n sh -c ") and "setsid" in x for x in ran)
+
+
+def test_release_refused(up, monkeypatch):
+    ran = []
+    task, ctx = release_task(up, monkeypatch, {}, ran)
+    r = task.run(ctx, release = True, check = True)
+    assert r["return"] == 1 and "not with --check" in r["error"]
+    ctx["tasks"]["global"]["host"]["os_extra"] = {"id": "rhel", "package_manager": "dnf"}
+    r = task.run(ctx, release = True)
+    assert r["return"] == 1 and "Ubuntu only" in r["error"] and ran == []
+    r = task.run(ctx, release = "no")             # --release=no: the usual upgrade
+    assert r["return"] == 0 and "release_offered" not in r and any("dnf" in x for x in ran)
+    ctx["tasks"]["global"]["host"]["os"]["uname"] = "darwin"
+    r = task.run(ctx, release = True)
+    assert r["return"] == 1 and "not darwin" in r["error"]
