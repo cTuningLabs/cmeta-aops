@@ -92,7 +92,8 @@ class CProgram(InitCProgram):
         """
         After the targets are known and before the compiler is set up: the release of a vendor's toolkit this
         version of PyTorch is built with, where _desc.yaml declares it (toolkits: <target>: <tool>; xpu and
-        oneapi today - Intel names one release of oneAPI per PyTorch release).
+        oneapi today - Intel names one release of oneAPI per PyTorch release; all: what every build needs - the
+        CMake its CMakeLists.txt asks for).
 
         When the request names no version of the tool, the declared one is asked for THIS run (a pin of the run,
         as --use.<tool>.version=<it> would be): the tool finds it on the machine or installs it, and the console
@@ -114,7 +115,8 @@ class CProgram(InitCProgram):
 
         use = ctx['tasks'].setdefault('use', {})
         for target, tools in toolkits.items():
-            if target not in compute:
+            # all: what every build of this version needs, whatever its targets (CMake)
+            if target != 'all' and target not in compute:
                 continue
             for tool, rules in (tools or {}).items():
                 asked = str((use.get(tool) or {}).get('version') or '').strip()
@@ -125,12 +127,13 @@ class CProgram(InitCProgram):
                     ctx['tasks']['local'].setdefault('pytorch_toolkits', {})[tool] = {'version': r['version'], 'for': built}
                     if con:
                         print('')
-                        print(f'INFO: PyTorch {built} for {target} is built with {tool} {r["version"]} '
-                              f'({rule.get("source") or "declared in the program"})')
+                        print(f'INFO: PyTorch {built}' + ('' if target == 'all' else f' for {target}') +
+                              f' is built with {tool} {r["version"]} ({rule.get("source") or "declared in the program"})')
                         print(f'      (this run only; --use.{tool}.version=<version> names another one)')
                 elif r['outside'] and con:
                     print('')
-                    print(f'WARNING: {tool} {asked} is asked for, and PyTorch {built} for {target} is built with '
+                    print(f'WARNING: {tool} {asked} is asked for, and PyTorch {built}' +
+                          ('' if target == 'all' else f' for {target}') + f' is built with '
                           f'{rule.get("works_with") or rule["version"]}: {rule.get("reason") or rule.get("source") or "declared in the program"}')
 
         # The driver the vendor names for this version, against the ones the target read on this machine: a line

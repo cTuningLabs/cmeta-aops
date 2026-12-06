@@ -104,6 +104,12 @@ class CTool(InitCTool):
         return {'return':0, 'found_paths_with_versions':found_paths_with_versions}
 
     ############################################################
+    def _redist_components(self, home):
+        """The components of a toolkit tool/nvcc made from NVIDIA's archives (its cmeta-cuda-redist.json), else []."""
+        r = self.cm.utils.files.safe_read_yaml_or_json(os.path.join(home, 'cmeta-cuda-redist'))
+        return list(((r.get('data') or {}).get('components') or {}).keys()) if r.get('return', 1) == 0 else []
+
+    ############################################################
     def finish_dynamic_result(self,
                               ctx: dict,
                               result: dict = {},
@@ -124,6 +130,14 @@ class CTool(InitCTool):
 
             if os.path.isdir(path_dyn_lib):
                 features['paths']['found_dynamic_lib_paths'] = [path_dyn_lib]
+
+            # A Jetson's toolkit with NVIDIA's CUDA upgrade package (tool/nvcc installed cuda_compat, its record says
+            # so): the newer driver library of compat/ first, for what is built and run with it
+            home = features['paths'].get('home') or ''
+            compat = os.path.join(home, 'compat')
+            if home and os.path.isdir(compat) and 'cuda_compat' in self._redist_components(home):
+                features['paths']['compat'] = compat
+                features['paths']['found_dynamic_lib_paths'] = [compat] + features['paths'].get('found_dynamic_lib_paths', [])
 
             lib_names = _with.get('lib_names')
 

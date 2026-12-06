@@ -2,4 +2,17 @@ authors: Grigori Fursin
 copyright: 2025-2026 Grigori Fursin and cTuning Labs. See the COPYRIGHT and LICENSE files in the project root for details.
 _error: "Don't use 'setup pip-torch' directly - use 'setup pip torch' instead"
 
-
+# A Jetson (Jetson Linux on a Tegra: tool/cuda's features.tegra): PyTorch's own wheels for Linux aarch64 (PyPI,
+# download.pytorch.org) are built for servers (SBSA) and do not use a Jetson's GPU - they warn and run on the CPU.
+# NVIDIA builds torch for each JetPack: a run with CUDA on a Jetson stops and says the row of its Jetson Linux (major
+# release), unless the user names a wheel index (--with.post_flags="--index-url ..."). Seen on Jetson AGX Xavier nodes
+# (Jetson Linux R35.4.1 = JetPack 5.1.2), 2026-12-06: the JetPack 5.1.2 wheel and that of 5.1.1
+# (2.0.0+nv23.05, .../jp/v511/pytorch/) have no torch.distributed. A release not listed is added from NVIDIA's pages
+jetson:
+  '35':
+    jetpack: '5.1.2'
+    torch: 2.1.0a0+41361538.nv23.06
+    python: '3.8'
+    needs: CUDA 11.4 and cuDNN 8.6 of JetPack (its apt repository)
+    distributed: false
+    wheels: https://developer.download.nvidia.com/compute/redist/jp/v512/pytorch/

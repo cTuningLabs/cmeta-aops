@@ -63,6 +63,32 @@ class CTool(InitCTool):
         return driver_cuda, gpu_arch_min
 
     ############################################################
+    def _tegra(self, ctx, _with):
+        """
+        On a Jetson: (its Jetson Linux as tool/cuda found it, the row of this tool's tegra: data for it - the CUDA
+        versions it runs, its own and through NVIDIA's CUDA upgrade package); (None, None) elsewhere. A Jetson Linux
+        the data does not name is an error: its row is added from NVIDIA's CUDA for Tegra App Note, never guessed.
+        """
+        tegra = ctx['tasks']['global'].get('cuda', {}).get('features', {}).get('tegra')
+        if not tegra or _with.get('any_driver'):
+            return None, None
+        rd = self.cm.utils.files.safe_read_yaml_or_json(os.path.join(self.module_path, '_desc'))
+        rows = ((rd.get('data') or {}) if rd.get('return', 1) == 0 else {}).get('tegra') or {}
+        row = rows.get(str(tegra.get('major')))
+        if not row:
+            raise LookupError(f'Jetson Linux {tegra.get("release")}: tool/nvcc knows no CUDA for it - its tegra: data '
+                              f'names R{", R".join(sorted(rows))} (NVIDIA\'s CUDA for Tegra App Note, "CUDA Upgrade '
+                              f'Package for Jetson", says what another runs)')
+        return tegra, row
+
+    def _tegra_row(self, ctx, _with):
+        """The tegra: row of this Jetson, or None (not a Jetson, or one the data does not name)."""
+        try:
+            return self._tegra(ctx, _with)[1]
+        except LookupError:
+            return None
+
+    ############################################################
     def _glibc(self, ctx, _with):
         """
         The glibc of this Linux system ((2, 43)) that a toolkit must compile against (redist.glibc_too_new), or None:
@@ -84,7 +110,12 @@ class CTool(InitCTool):
         driver_cuda, gpu_arch_min = self._gpu(ctx, params.get('with') or {})
         glibc = self._glibc(ctx, params.get('with') or {})
         try:
-            release, message = redist.choose(redist.releases(), None, None, driver_cuda, gpu_arch_min, None, glibc)
+            _, row = self._tegra(ctx, params.get('with') or {})
+        except LookupError as e:
+            return {'return': 16, 'error': str(e)}
+        try:
+            release, message = redist.choose(redist.releases(), None, None, driver_cuda, gpu_arch_min, None, glibc,
+                                             compat = (row or {}).get('compat'))
             if not release:
                 return {'return': 16, 'error': message}
             nvcc = redist.nvcc_version(redist.manifest(release))
@@ -291,7 +322,8 @@ class CTool(InitCTool):
                 why = None
                 if gpu_arch_min and features['supported_arch_min'] > gpu_arch_min:
                     why = f'it builds for sm_{features["supported_arch_min"]} and newer, the GPU is sm_{gpu_arch_min}'
-                elif driver_cuda and redist.key(detected_version)[:1] > redist.key(driver_cuda)[:1]:
+                elif driver_cuda and redist.key(detected_version)[:1] > redist.key(driver_cuda)[:1] and \
+                        not redist.runs_through(detected_version, (self._tegra_row(ctx, _with) or {}).get('compat')):
                     why = f'the driver runs CUDA {driver_cuda}'
                 else:
                     why = redist.glibc_too_new(redist.key(detected_version)[0], self._glibc(ctx, _with))
@@ -525,7 +557,13 @@ class CTool(InitCTool):
 
         _with = params.get('with', {})
 
-        platform = redist.platform_of(uname, uarch)
+        try:
+            tegra, row = self._tegra(ctx, _with)
+        except LookupError as e:
+            return self.cm.error(str(e))
+        compat = (row or {}).get('compat')
+
+        platform = redist.platform_of(uname, uarch, tegra = bool(tegra))
         if not platform:
             return self.cm.error(f'NVIDIA publishes no CUDA toolkit archives for {uname}/{uarch}')
 
@@ -543,7 +581,8 @@ class CTool(InitCTool):
             return self.cm.packages.match_version(spec, version).get('matched', False)
 
         try:
-            release, message = redist.choose(redist.releases(), wanted, matches, driver_cuda, gpu_arch_min, nvcc_of, glibc)
+            release, message = redist.choose(redist.releases(), wanted, matches, driver_cuda, gpu_arch_min, nvcc_of, glibc,
+                                             compat = compat)
             if release:
                 nvcc_of(release)
         except (OSError, ValueError) as e:
@@ -557,7 +596,11 @@ class CTool(InitCTool):
             print (f'{space}WARNING: {message}')
 
         m = manifests[release]
-        archives = redist.components(m, platform, list(redist.COMPILER) + redist.lib_components(self._libs(_with)))
+        # A Jetson's toolkit newer than its Jetson Linux runs through NVIDIA's CUDA upgrade package: its driver comes too
+        upgrade = [redist.COMPAT] if tegra and redist.needs_compat(release, driver_cuda, compat) else []
+        archives = redist.components(m, platform, list(redist.COMPILER) + redist.lib_components(self._libs(_with)) + upgrade)
+        if upgrade and redist.COMPAT not in [a[0] for a in archives]:
+            return self.cm.error(f'CUDA {release} has no {redist.COMPAT} for {platform}: this Jetson cannot run it')
         if 'cuda_nvcc' not in [a[0] for a in archives]:
             return self.cm.error(f'CUDA {release} has no nvcc for {platform}')
 

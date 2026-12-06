@@ -53,6 +53,31 @@ def test_known_version(up):
     assert up.known_version({}) is None and up.known_version({"default_version": ""}) is None
 
 
+def test_one_version_to_install_for_a_range(up):
+    # a range or a pattern is what a request may ask and an install cannot take (cmake ">=3.27", 2026-12-06): the
+    # known version when it is in the range, else the newest listed one in it that no limit excludes
+    from cmeta import CMeta
+    asked = []
+
+    class Setup:
+        cm = CMeta()
+
+        def lookup_versions(self, ctx, desc, tool_read, params, list_all = False):
+            asked.append(list_all)
+            return {'versions': ['3.18.4', '3.27.9', '3.31.6', '4.3.1', '4.4.0-rc1'], 'source': 'GitHub tags'}
+
+    def read(desc):
+        return {'desc': desc, 'artifact_print_name': 'cmake'}
+
+    assert up.is_version_range('>=3.27') and up.is_version_range('>=12.4,<13') and not up.is_version_range('4.3.1')
+    assert up.version_in_range(Setup(), {}, read({'default_version': '4.3.1'}), {}, '>=3.27') == ('4.3.1', up.KNOWN_SOURCE)
+    assert not asked                                                              # the known one: nothing looked up
+    assert up.version_in_range(Setup(), {}, read({'default_version': '4.3.1'}), {}, '>=3.27,<4')[0] == '3.31.6'
+    assert up.version_in_range(Setup(), {}, read({}), {}, '>=3.27')[0] == '4.3.1'         # the pre-release skipped
+    chosen, where = up.version_in_range(Setup(), {}, read({}), {}, '>=5')
+    assert chosen is None and 'GitHub tags' in where
+
+
 def test_ttl_and_age(up):
     assert up.ttl_hours(None) == 24 and up.ttl_hours("12") == 12.0 and up.ttl_hours("x") == 24 and up.ttl_hours(0) == 0.0
     now = datetime.datetime(2026, 10, 14, 12, 0, tzinfo=datetime.timezone.utc)

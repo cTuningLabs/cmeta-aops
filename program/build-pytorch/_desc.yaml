@@ -58,6 +58,18 @@ compiler_limits:
 # oneAPI 2025.3 (c10/xpu/XPUCachingAllocator.cpp uses SYCL's ipc_memory, which that compiler does not have - seen
 # with 2025.3.3 on 2026-11-24), and PyTorch's own CI builds it with 2026.0 and 2026.1.
 toolkits:
+  # Every build, whatever its targets: the CMake that PyTorch's CMakeLists.txt asks for (cmake_minimum_required,
+  # FATAL_ERROR) - a system's older CMake fails at the configuration, after the whole clone (Debian 11's 3.18 on a
+  # Jetson, 2026-12-06). Read from the CMakeLists.txt of each release v2.4.0 ... v2.15.0 that day
+  all:
+    cmake:
+      - program_version: '>=2.8'
+        version: '>=3.27'
+        source: 'cmake_minimum_required(VERSION 3.27) in its CMakeLists.txt (v2.8.0 ... v2.15.0)'
+      - program_version: '>=2.4,<2.8'
+        version: '>=3.18'
+        source: 'cmake_minimum_required(VERSION 3.18) in its CMakeLists.txt (v2.4.0 ... v2.7.0)'
+
   xpu:
     oneapi:
       - program_version: '>=2.15,<2.16'

@@ -37,6 +37,7 @@ class CTask(InitCTask):
     lookup_versions = upgrade.lookup_versions
     newest_allowed = upgrade.newest_allowed
     resolve_version = upgrade.resolve_version
+    version_in_range = upgrade.version_in_range
     fallback_version = upgrade.fallback_version
     describe_channels = upgrade.describe_channels
     find_latest = upgrade.find_latest
@@ -1002,6 +1003,21 @@ class CTask(InitCTask):
             r = self.check_disk_space(ctx, 'install', kwargs_copy)
             if self.cm.catch_error(r): return r
 
+            # A range or a pattern (">=3.27"): one version in it is installed - the one cMeta knows when it is in
+            # the range, else the newest listed in it; the entry then records that version (2026-12-06)
+            version_range = None
+            if upgrade.is_version_range(version) and not upgrade_requested:
+                chosen, where = self.version_in_range(ctx, kwargs_copy['tool_read'], kwargs_copy, version)
+                if chosen:
+                    if con:
+                        print ('')
+                        print (f'{space}INFO: version "{version}" of "{kwargs_copy["tool_read"].get("artifact_print_name") or name}": '
+                               f'{chosen} is installed ({where})')
+                    version_range = {'from': version, 'to': chosen}
+                    version = chosen
+                    kwargs_copy['version'] = chosen
+                    kwargs_copy.update(upgrade.split_version(chosen))
+
             # Attempt to install tool
 
             r = self.install_tool(ctx, result, **kwargs_copy)
@@ -1039,7 +1055,7 @@ class CTask(InitCTask):
                 install_declined = r['error']
 
             _update_params = r.get('_update_params')
-            if version_fallback and r['return'] == 0 and not r.get('failed', False):
+            if (version_fallback or version_range) and r['return'] == 0 and not r.get('failed', False):
                 _update_params = dict(_update_params or {}, version = version)
 
             # A custom install may report the space it took at its peak (archive + unpacked tree)

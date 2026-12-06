@@ -51,9 +51,17 @@ MIN_ARCH = {11: 35, 12: 50, 13: 75}
 PLATFORMS = {('linux', 'amd64'): 'linux-x86_64', ('linux', 'arm64'): 'linux-sbsa',
              ('windows', 'amd64'): 'windows-x86_64'}
 
+# A Jetson (Jetson Linux on a Tegra, arm64) has archives of its own: linux-aarch64 (CUDA 11.8, 12.0-12.2, 12.4-12.9;
+# none for 11.4 or 13.x - read in the manifests on 2026-12-06), with cuda_compat, NVIDIA's CUDA upgrade package
+TEGRA_PLATFORM = 'linux-aarch64'
+
 # nvcc.profile on Linux takes the headers and libraries from targets/<target>/, as the installer
 # lays them out; the archives have them in include/ and lib/
-TARGETS = {'linux-x86_64': 'x86_64-linux', 'linux-sbsa': 'sbsa-linux'}
+TARGETS = {'linux-x86_64': 'x86_64-linux', 'linux-sbsa': 'sbsa-linux', 'linux-aarch64': 'aarch64-linux'}
+
+# NVIDIA's CUDA upgrade package of a Jetson: a newer driver library (libcuda ...) in <toolkit>/compat, first in the
+# library path of the programs that the toolkit builds
+COMPAT = 'cuda_compat'
 
 
 def key(version):
@@ -64,9 +72,22 @@ def major_minor(version):
     return key(version)[:2]
 
 
-def platform_of(uname, uarch):
-    """NVIDIA's name of this platform (linux-x86_64, linux-sbsa, windows-x86_64), or None."""
+def platform_of(uname, uarch, tegra = False):
+    """NVIDIA's name of this platform (linux-x86_64, linux-sbsa, windows-x86_64; linux-aarch64 for a Jetson), or None."""
+    if tegra and (uname, uarch) == ('linux', 'arm64'):
+        return TEGRA_PLATFORM
     return PLATFORMS.get((uname, uarch))
+
+
+def runs_through(release, compat):
+    """The release runs on a Jetson through NVIDIA's CUDA upgrade package: its major.minor is one of compat ('12.2', the
+    versions of the Jetson Linux, tool/nvcc's tegra: data)."""
+    return '.'.join(str(x) for x in major_minor(release)) in [str(c) for c in (compat or [])]
+
+
+def needs_compat(release, driver_cuda, compat):
+    """The programs of this release need the upgrade package's driver (cuda_compat): newer than the Jetson's own."""
+    return bool(driver_cuda) and major_minor(release) > major_minor(driver_cuda) and runs_through(release, compat)
 
 
 def fetch(url, timeout = 60):
@@ -125,12 +146,12 @@ def glibc_too_new(major, glibc = None):
     return None
 
 
-def incompatible(release, driver_cuda = None, gpu_arch_min = None, glibc = None):
+def incompatible(release, driver_cuda = None, gpu_arch_min = None, glibc = None, compat = None):
     """Why programs built with this CUDA release cannot run here, or None: a newer major version than
-    the driver runs, a GPU older than the oldest architecture of the release, or (Linux) a glibc whose
-    math declarations the release's headers contradict."""
+    the driver runs (on a Jetson: one its upgrade package does not run either - compat), a GPU older than the oldest
+    architecture of the release, or (Linux) a glibc whose math declarations the release's headers contradict."""
     major = key(release)[0]
-    if driver_cuda and major > key(driver_cuda)[0]:
+    if driver_cuda and major > key(driver_cuda)[0] and not runs_through(release, compat):
         return (f'CUDA {release} needs a driver for CUDA {major} (this driver runs CUDA {driver_cuda}): '
                 f'update the NVIDIA driver')
     if gpu_arch_min and MIN_ARCH.get(major, 0) > int(gpu_arch_min):
@@ -140,14 +161,15 @@ def incompatible(release, driver_cuda = None, gpu_arch_min = None, glibc = None)
 
 
 def choose(all_releases, wanted = None, matches = None, driver_cuda = None, gpu_arch_min = None, nvcc_of = None,
-           glibc = None):
+           glibc = None, compat = None):
     """
     The release to install. wanted is what nvcc --version should show: an exact version (12.9.86), a
     prefix (12.9, 12) or a range (>=12.4,<12.7, checked against the release, 12.4.1, and then its
     nvcc). matches(wanted, version) checks a prefix or a range; nvcc_of(release) is the nvcc version
     of a release (its manifest). The release must run on the driver (driver_cuda: the CUDA version
     nvidia-smi shows) and build for the GPU (gpu_arch_min: its compute capability x 10), and on Linux
-    compile against the system's glibc (glibc: (2, 43); see glibc_too_new).
+    compile against the system's glibc (glibc: (2, 43); see glibc_too_new). On a Jetson, compat: the newer versions
+    its Jetson Linux runs through NVIDIA's CUDA upgrade package (cuda_compat), as fully as its own.
 
     Without a request, the newest release the driver fully runs (its major.minor at most the
     driver's). A request may get a newer minor version than the driver's, which runs through CUDA's
@@ -172,8 +194,9 @@ def choose(all_releases, wanted = None, matches = None, driver_cuda = None, gpu_
                       if all_releases else 'NVIDIA lists no CUDA release')
 
     def why_not(release, strict):
-        why = incompatible(release, driver_cuda, gpu_arch_min, glibc)
-        if not why and strict and driver_cuda and major_minor(release) > major_minor(driver_cuda):
+        why = incompatible(release, driver_cuda, gpu_arch_min, glibc, compat)
+        if not why and strict and driver_cuda and major_minor(release) > major_minor(driver_cuda) and \
+                not runs_through(release, compat):
             why = f'CUDA {release} is newer than what the driver runs (CUDA {driver_cuda})'
         if not why and wanted and nvcc_of:
             v = nvcc_of(release)

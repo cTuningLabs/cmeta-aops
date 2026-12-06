@@ -24,6 +24,16 @@ uses:
   - task: setup,a2f9b61079ce4333
     name: cuda,805716c4f32d42cf
 
+# A Jetson (Jetson Linux, L4T): the CUDA versions each release of Jetson Linux runs - its own (default) and, through
+# NVIDIA's CUDA upgrade package (cuda_compat: a newer driver library in <toolkit>/compat, first in the library path),
+# the newer ones (compat). From NVIDIA's CUDA for Tegra App Note, section 7 "CUDA Upgrade Package for Jetson", tables 6
+# (JetPack 5.x) and 7 (JetPack 6.x), read 2026-12-06: 12.3 and 13+ are not for JetPack 5, 12.3, 12.7 and 13+ not for
+# JetPack 6. Seen: 12.2.2 + cuda_compat on a Jetson AGX Xavier with R35.4.1 (2026-12-06). A Jetson Linux
+# not named here stops an install with what to add.
+tegra:
+  '35': {jetpack: '5', default: '11.4', compat: ['11.8', '12.0', '12.1', '12.2']}
+  '36': {jetpack: '6', default: '12.2', compat: ['12.4', '12.5', '12.6', '12.8', '12.9']}
+
 extra_paths:
   windows:
     - "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\**"
