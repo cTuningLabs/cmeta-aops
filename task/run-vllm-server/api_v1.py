@@ -121,7 +121,7 @@ class CTask(InitCTask):
             model: str = '',                # the model as Hugging Face names it, or a folder of this machine with one (default: the config's, else Qwen/Qwen3-0.6B)
             port: int = DEFAULT_PORT,       # 8868 by default (vLLM's own 8000 stays inside the container)
             host: str = '127.0.0.1',        # the address the port is published on (0.0.0.0 for other machines: there is no key)
-            image: str = '',                # vLLM's container image, its release (default: the config's, else vllm/vllm-openai:v0.31.0)
+            image: str = '',                # vLLM's container image, its release (default: the config's, else BUILT_IN's - vllm/vllm-openai:v0.34.0)
             gpu: str = '',                  # the GPU's kind: nvidia (default) or amd - vLLM's image for it and how it is passed in (gpus: in _desc.yaml)
             max_model_len: int = 0,         # the context window in tokens (default: the config's, else 8192)
             gpu_memory_utilization: float = 0.0,   # the share of the GPU's memory vLLM takes (default: the config's, else by vLLM's release: none from 0.34 - vLLM sizes its cache -, 0.85 before)

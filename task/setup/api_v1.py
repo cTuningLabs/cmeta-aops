@@ -1017,6 +1017,11 @@ class CTask(InitCTask):
                     version = chosen
                     kwargs_copy['version'] = chosen
                     kwargs_copy.update(upgrade.split_version(chosen))
+                    # the tool's install_uses read the request's own words ({{params.version}}: the venv task of
+                    # tool/python) - they install the version chosen too, not the range (2026-12-07: ">=3.12" chose
+                    # 3.14.10 within the tool's latest_limits, the venv task got the range and uv made 3.15.2:
+                    # "version 3.14.10 not found" at the first run in a new home, the second run took that venv)
+                    upgrade.use_version_in_words(ctx, version_range['from'], chosen)
 
             # Attempt to install tool
 
@@ -1029,6 +1034,7 @@ class CTask(InitCTask):
                 other = self.fallback_version(ctx, kwargs_copy, r.get('error'))
                 if other:
                     version_fallback = {'from': version, 'to': other, 'why': r.get('error') or 'the install failed'}
+                    upgrade.use_version_in_words(ctx, version, other)
                     version = other
                     kwargs_copy['version'] = other
                     kwargs_copy.update(upgrade.split_version(other))

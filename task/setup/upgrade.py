@@ -1422,6 +1422,17 @@ def resolve_version(self, ctx, params, tool_read):
     return {'return': 0, 'resolved': {'word': word, 'version': chosen, 'source': source, 'known': known}}
 
 
+def use_version_in_words(ctx, asked, chosen):
+    """The version an install takes, in place of the one the request asked (a range, a word), in the request's own
+    words (ctx['tasks']['params']) - what a tool's install_uses read as {{params.version}}. Only when the words still
+    say what was asked: a version set otherwise stays. Returns True when they were changed."""
+    words = (ctx.get('tasks') or {}).get('params')
+    if isinstance(words, dict) and chosen and asked and str(words.get('version')) == str(asked):
+        words['version'] = chosen
+        return True
+    return False
+
+
 def is_version_range(version):
     """True for a request that names no single version: a range (">=3.27", ">=12.4,<13") or a pattern ("3.2*")."""
     return bool(version) and any(k in str(version) for k in ('>', '<', '*', '?'))      # as split_version
