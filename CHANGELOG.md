@@ -3,6 +3,18 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.87.0.1)
+- **tool/pip: the ROCm line of PyTorch's wheels is read from PyTorch's index, never left out.** A request for torch
+  (torchvision ...) on `rocm` that names no line compared the machine's ROCm with a fixed list (7.2 ... 6.3). A
+  machine whose number was older than every line - a distribution's `rocm-smi` 6.1.2 on an Instinct node with a
+  newer driver - added no index, and pip installed PyPI's torch for CUDA without a word; the run then went on the
+  CPU. And a torch the list's lines did not carry (2.15.0: rocm10.0 and rocm7.14 only) could not be had. Now the
+  page of the package on PyTorch's index (it lists the wheels of every line) gives the lines that have the package -
+  the version asked - for this Python (its tags, free-threaded too) on this machine; of them the newest not newer
+  than the machine's ROCm is taken, as before, else the newest (PyTorch's ROCm wheels carry their own ROCm runtime and
+  need the kernel's driver alone) - and the choice is said. No line with such a wheel, or an index that cannot be
+  read: an error that says the lines there are and how to go on (`--use.pip-torch.with.ver=<line>`,
+  `--with.rocm_source=amd`). A line that is named, an index of one's own, the installed torch's line: as before.
+  `--with.rocm_lines=10.0,7.2` limits the lines a run may take. Tests: `test_pip_torch_wheel_line.py`.
 - **host: a command whose output is captured gets no input.** On Windows, two `ssh.exe` at once that read one
   console do not end when their remote commands have ended. A server that runs in a console window (the cserver)
   handed that console to every command the host category started with captured output - `cx host run --capture`,
