@@ -52,6 +52,23 @@ def test_how_docker_passes_each_kind_of_gpu_in():
     assert all('--ipc=host' in kinds[k]['run_flags'] for k in kinds)
 
 
+def test_an_image_that_starts_no_program_gets_vllms_serve_command():
+    serve_words = helpers()['serve_words']
+    with open(os.path.join(TASK, '_desc.yaml'), encoding = 'utf-8') as f:
+        serve = yaml.safe_load(f)['serve_command']
+    assert serve == ['vllm', 'serve']
+
+    # docker's {{json .Config.Entrypoint}}: none (AMD's rocm/vllm), an empty list, vLLM's own images
+    assert serve_words('null', serve) == ['vllm', 'serve']
+    assert serve_words('[]', serve) == ['vllm', 'serve']
+    assert serve_words('["vllm","serve"]', serve) == []
+    assert serve_words('["/usr/local/bin/entry.sh"]', serve) == []
+
+    # docker could not tell (no docker answer, a text that is not JSON): the start goes as before
+    assert serve_words(None, serve) == []
+    assert serve_words('Error: No such image', serve) == []
+
+
 def test_a_folder_of_hugging_face_models_over_the_tasks_own_cache():
     cache_volumes = helpers()['cache_volumes']
     assert cache_volumes('/c') == ['/c:/root/.cache']

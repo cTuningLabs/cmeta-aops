@@ -33,6 +33,10 @@ gpus:
     run_flags: ['--device', '/dev/kfd', '--device', '/dev/dri', '--group-add', 'video', '--ipc=host',
                 '--security-opt', 'seccomp=unconfined']
 
+# vLLM's serve command, put in front of the server's words when the image starts no program of its own (docker's
+# Config.Entrypoint is empty: AMD's rocm/vllm images); an image with an entrypoint (vLLM's own) gets the words alone
+serve_command: [vllm, serve]
+
 configs:
   task-run-vllm-server:
     desc: What a vLLM server of this machine starts with when its command line does not say (task run-vllm-server); a server that runs takes a change at its next start.

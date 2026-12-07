@@ -49,6 +49,20 @@ def image_release(image):
     return (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0)) if m else None
 
 
+def serve_words(entrypoint, serve_command):
+    """What goes in front of the server's words in an image: nothing when the image starts a program of its own
+    (vLLM's images start "vllm serve"); vLLM's serve command (serve_command of _desc.yaml) when it starts none -
+    AMD's rocm/vllm images have no entrypoint, so the words alone were taken for a program to start. entrypoint is
+    docker's answer ({{json .Config.Entrypoint}}: null, [] or a list); None when it is not known - nothing then."""
+    if entrypoint is None:
+        return []
+    try:
+        found = json.loads(entrypoint) if isinstance(entrypoint, str) else entrypoint
+    except ValueError:
+        return []
+    return [] if found else [str(w) for w in serve_command or []]
+
+
 def image_for_gpu(image, given, gpu_spec, nvidia_repository):
     """
     The image of a start on a GPU of this kind (gpus: in _desc.yaml): an image the command line names stays; else the
@@ -270,7 +284,13 @@ class CTask(InitCTask):
             args += ['--max-num-seqs', str(max_num_seqs)]
         args += [str(u) for u in unparsed] if unparsed else []
 
-        secrets = {'HF_TOKEN': os.environ['HF_TOKEN']} if os.environ.get('HF_TOKEN') else {}
+        # an image that starts no program of its own (AMD's rocm/vllm) gets vLLM's serve command in front of the words
+        entry = serve_words(self._entrypoint(image, con), self._serve_command())
+        if entry and con:
+            print('vLLM: the image %s starts no program of its own - "%s" in front of the words' % (image, ' '.join(entry)))
+        args = entry + args
+
+        secrets ={'HF_TOKEN': os.environ['HF_TOKEN']} if os.environ.get('HF_TOKEN') else {}
         params = {'category': TASK_CATEGORY, 'command': 'run', 'arg1': CONTAINER_RUN, 'ctx': ctx, 'engine': 'docker',
                   'image': image, 'name': name, 'detach': not foreground, 'rm': bool(foreground),
                   'ports': ['%s:%d:%d' % (host, port, INNER_PORT)], 'volumes': cache_volumes(cache, hf_cache) + ([model_volume] if model_volume else []),
@@ -338,6 +358,25 @@ class CTask(InitCTask):
         except (OSError, subprocess.TimeoutExpired) as e:
             return -1, str(e)
 
+    def _entrypoint(self, image, con = False):
+        """The image's entrypoint as docker says it (JSON: null, [] or a list), the image pulled first when it is not
+        here; None when docker cannot tell (the start then goes as before)."""
+        word = ['image', 'inspect', '--format', '{{json .Config.Entrypoint}}', image]
+        rc, out = self._docker(*word, timeout = 60)
+        if rc != 0:
+            if con:
+                print('vLLM: pulling %s to read how it starts' % image)
+            rc, out = self._docker('pull', image, timeout = 3600)
+            if rc != 0:
+                return None
+            rc, out = self._docker(*word, timeout = 60)
+        lines = out.strip().splitlines()
+        return lines[-1].strip() if rc == 0 and lines else None
+
+    def _serve_command(self):
+        """vLLM's serve command (serve_command in _desc.yaml)."""
+        return list(self._desc().get('serve_command') or ['vllm', 'serve'])
+
     def _status(self, name, host, port):
         """The container (running, exited, ... or '' when there is none), /health and the models it serves."""
         rc, out = self._docker('inspect', '--format', '{{json .State}}', name, timeout = 20)
@@ -365,15 +404,19 @@ class CTask(InitCTask):
         rc, out = self._docker('logs', '--tail', str(max(1, min(int(lines), 5000))), name, timeout = 30)
         return out if rc == 0 else ''
 
-    def _gpus(self):
-        """The kinds of GPU (gpus: in _desc.yaml): from the description the engine read, else from the file beside this
-        module (a task object made without the engine, as the tests make it)."""
+    def _desc(self):
+        """The task's _desc.yaml: the description the engine read, else the file beside this module (a task object
+        made without the engine, as the tests make it)."""
         desc = getattr(self, 'cdesc', None)
         if not isinstance(desc, dict):
             import yaml
             with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '_desc.yaml'), encoding = 'utf-8') as f:
                 desc = yaml.safe_load(f) or {}
-        return desc.get('gpus') or {}
+        return desc
+
+    def _gpus(self):
+        """The kinds of GPU (gpus: in _desc.yaml)."""
+        return self._desc().get('gpus') or {}
 
     def _defaults(self):
         """The defaults of a start: config::task-run-vllm-server over BUILT_IN (a key empty or absent: built in)."""

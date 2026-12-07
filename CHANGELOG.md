@@ -3,6 +3,12 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.87.0.1)
+- **run-vllm-server: an image that starts no program of its own gets vLLM's serve command in front.** vLLM's images
+  start `vllm serve` and the task hands them the server's words alone; AMD's vLLM images (`rocm/vllm`) have no
+  entrypoint, so docker took `--model` for the program to start and the server never came up. The task now asks
+  docker how the image starts (`Config.Entrypoint`, the image pulled first when it is not here): none - the
+  `serve_command` of its `_desc.yaml` (`[vllm, serve]`) goes in front, and the start says so; an entrypoint of any
+  kind, or no answer - as before. Tests: `test_run_vllm_server_gpus.py`.
 - **tool/pip: the ROCm line of PyTorch's wheels is read from PyTorch's index, never left out.** A request for torch
   (torchvision ...) on `rocm` that names no line compared the machine's ROCm with a fixed list (7.2 ... 6.3). A
   machine whose number was older than every line - a distribution's `rocm-smi` 6.1.2 on an Instinct node with a
