@@ -496,8 +496,24 @@ class _FollowRclone:
 # held by five SQLite side files of Codex). After a run, the folders it emptied of every file it carries are moved
 # aside, with what they still hold, into the run's folder of the sync-backup artifact (_sync_leftovers); a folder with
 # a file changed in the last LEFTOVERS_QUIET seconds is looked at again by the next run (kept beside the listings,
-# LEFTOVERS_STATE).
+# LEFTOVERS_STATE). A folder that the blacklist's OWN lines (the host's, a named sync's - not the junk of
+# DEFAULT_BLACKLIST) leave out WHOLE - whatever a file in it is called, at any depth - is an area that side keeps on
+# purpose: it is never moved, nor the folder that holds it (2026-12-08: an organisation's folders, blacklisted for one
+# host and removed there by hand, looked emptied to the next runs and were moved aside ON THE MACHINE THAT KEEPS THEM,
+# into the sync-backup artifact).
 LEFTOVERS_QUIET = 600
+
+
+def _blacklist_areas(patterns):
+    """The lines of a blacklist that leave out what a side keeps on purpose - its own lines - without the junk every sync
+    leaves out (DEFAULT_BLACKLIST, written "x/" or "x/**"): what _sync_leftovers reads as 'areas'."""
+    junk = set(DEFAULT_BLACKLIST)
+    out = []
+    for x in patterns or []:
+        x = str(x).strip()
+        if x and not x.startswith('#') and x not in junk and not (x.endswith('/**') and x[:-2] in junk):
+            out.append(x)
+    return out
 LEFTOVERS_STATE = '.leftovers.json'
 LEFTOVERS_MARK = 'CMETA-SYNC-LEFTOVERS '
 
@@ -533,7 +549,10 @@ def _sync_leftovers(p):
 
     A folder still there that holds only files the blacklist leaves out goes whole under dest (one rename; to another
     drive a copy, then the folder removed) - into the same folder there, file by file, when the run's backup holds it
-    already (what the run deleted from it); with no file at all it is removed. It stays when it holds a file the
+    already (what the run deleted from it); with no file at all it is removed. 'areas' (rclone globs, the blacklist's
+    own lines - _blacklist_areas): a folder they leave out whole (any name in it, at any depth: "- area/**") is that
+    side's own, kept on purpose, and so is a folder that holds one: 'kept' / 'left out' (2026-12-08; without 'areas',
+    as before). It stays when it holds a file the
     blacklist does not leave out (outside a partial selection, or new since the run): 'kept' / 'carried'; when it holds
     a cMeta artifact or repository the sync leaves out (a named sync's own state and backups): 'kept' / 'artifact';
     when one of its files changed in the last 'quiet' seconds (a program may be at work there): 'kept' / 'recent' and
@@ -618,6 +637,22 @@ def _sync_leftovers(p):
     since -= float(p.get('quiet', 600))
     out = {'moved': [], 'kept': [], 'pending': []}
     done = []
+    areas = []
+    for x in p.get('areas') or []:
+        x = str(x).strip()
+        if x and not x.startswith('#'):
+            try:
+                areas.append(glob_re(x + '**' if x.endswith('/') else x))
+            except (ValueError, re.error):
+                pass
+    probe = 'cmeta-sync-leftovers-probe'        # a name no line means: matched at two depths only where a whole folder is left out
+
+    def left_out_whole(rel):
+        # a file of any name in the folder, and in a folder in it, is left out by the blacklist's own lines: an area this
+        # side keeps on purpose
+        inside = rel + '/' + probe
+        return bool(areas) and any(r.search(inside) for r in areas) and any(r.search(inside + '/' + probe) for r in areas)
+
     for d in sorted(set(p.get('dirs') or []), key=lambda x: (x.count('/'), x)):
         parts = [x for x in str(d).split('/') if x]
         if not parts or '..' in parts or any(d == x or d.startswith(x + '/') for x in done):
@@ -625,9 +660,19 @@ def _sync_leftovers(p):
         full = os.path.join(root, *parts)
         if os.path.islink(full) or not os.path.isdir(full):
             continue
+        # a folder the blacklist leaves out whole - a file of any name in it, and in a folder in it, is left out - is an
+        # area this side keeps on purpose, never something a run left behind
+        if left_out_whole('/'.join(parts)):
+            out['kept'].append({'dir': d, 'why': 'left out', 'file': ''})
+            done.append(d)
+            continue
         files, size, carried, recent, unread = [], 0, None, None, []
         for base, subdirs, names in os.walk(full, onerror=unread.append):
             rel = os.path.relpath(base, root).replace(os.sep, '/')
+            if base != full and left_out_whole(rel):
+                # it holds an area the blacklist leaves out whole: moving the folder would move the area with it
+                carried = ('left out', rel + '/')
+                break
             for n in names + [x for x in subdirs if os.path.islink(os.path.join(base, x))]:
                 path, name = os.path.join(base, n), rel + '/' + n
                 try:
@@ -9209,7 +9254,8 @@ class Category(InitCategory):
             except OSError:
                 emptied = set()
         dirs = {s: sorted(emptied | set(pending.get(str(s)) or [])) for s in (1, 2)}
-        common = {'patterns': list(patterns or []), 'ignore_case': bool(ignore_case), 'quiet': LEFTOVERS_QUIET}
+        common = {'patterns': list(patterns or []), 'areas': _blacklist_areas(patterns), 'ignore_case': bool(ignore_case),
+                  'quiet': LEFTOVERS_QUIET}
         notes, went, left = [], {}, {}
         for s in (1, 2):
             if not dirs[s]:

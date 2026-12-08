@@ -165,6 +165,45 @@ def test_a_folder_holding_an_artifact_the_sync_leaves_out_stays(m, tmp_path):
     assert [x['dir'] for x in r['moved']] == ['w/y'] and (root / 'w' / 'tmp-x' / 'a' / '_cmeta.yaml').is_file()
 
 
+def test_a_folder_the_blacklist_leaves_out_whole_stays(m, tmp_path):
+    # 2026-12-08: folders blacklisted for one host (an organisation's folders this machine keeps alone) and removed on
+    # that host by hand looked emptied to the run, and were moved aside HERE. A folder whose every file the blacklist
+    # leaves out, whatever its name and depth, is this side's own; the leftovers of the junk patterns still go.
+    root = tmp_path / 'repo'
+    make(root, 'org/Acme/Work/2026/plan.md')
+    make(root, 'org/Acme/!AI/memory/MEMORY.md')
+    make(root, 'org/Acme/_cmeta.json')
+    make(root, 'org/Other/Notes - Acme/n.md')
+    make(root, 'w/2026/x.sqlite-wal')
+    patterns = list(m.DEFAULT_BLACKLIST) + ['org/Acme/Work/**', 'org/Acme/!AI/**', 'org/Other/**acme**']
+
+    r = side(m, root, ['org', 'org/Acme', 'org/Acme/Work', 'org/Acme/Work/2026', 'org/Acme/!AI',
+                       'org/Acme/!AI/memory', 'org/Other', 'org/Other/Notes - Acme', 'w', 'w/2026'],
+             patterns=patterns, ignore_case=True, areas=m._blacklist_areas(patterns))
+
+    assert m._blacklist_areas(patterns) == ['org/Acme/Work/**', 'org/Acme/!AI/**', 'org/Other/**acme**']
+    assert m._blacklist_areas(['tmp*/**', '.git/', '__pycache__/**', '/x/**']) == ['/x/**']    # junk in either spelling
+    assert [x['dir'] for x in r['moved']] == ['w']                  # the junk-held folder goes, as before
+    kept = {x['dir']: x['why'] for x in r['kept']}
+    assert kept['org/Acme/Work'] == kept['org/Acme/!AI'] == kept['org/Other/Notes - Acme'] == 'left out'
+    assert 'org/Acme/Work/2026' not in kept and 'org/Acme/!AI/memory' not in kept          # inside a kept area: not looked at
+    assert kept['org/Other'] == 'left out'                          # it holds such an area: moving it would move the area
+    assert kept['org/Acme'] == 'carried'                            # org/Acme/_cmeta.json is carried
+    assert kept['org'] in ('carried', 'left out')                   # whichever of the two the walk meets first
+    for f in ('org/Acme/Work/2026/plan.md', 'org/Acme/!AI/memory/MEMORY.md', 'org/Other/Notes - Acme/n.md'):
+        assert (root / f).is_file(), f
+    assert not (tmp_path / 'backup' / 'org').exists()
+
+    # a rule that leaves out only the files right in a folder does not leave the folder out whole
+    make(root, 'v/sub/y.md')
+    r = side(m, root, ['v'], patterns=['/v/*'], areas=['/v/*'], dry=True)
+    assert r['kept'] == [{'dir': 'v', 'why': 'carried', 'file': 'v/sub/y.md'}]
+
+    # without 'areas' (a caller of before), as before: the area goes
+    r = side(m, root, ['org/Acme/Work'], patterns=patterns, ignore_case=True, dry=True)
+    assert [x['dir'] for x in r['moved']] == ['org/Acme/Work']
+
+
 def test_dry_says_and_moves_nothing(m, tmp_path):
     root = tmp_path / 'repo'
     make(root, 'a/x.sqlite-wal')

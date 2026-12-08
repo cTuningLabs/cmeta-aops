@@ -3,6 +3,14 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.87.0.1)
+- **cx host sync: a folder the host's blacklist keeps on one side is never moved aside.** After a two-way run, the
+  folders it emptied of every file it carries are moved aside, with the files the sync leaves out that hold them
+  (SQLite side files, __pycache__/ ...). When a host's blacklist gained an area (`- some/area/**`) and the area was
+  then removed on the host by hand, the next run took it for a folder it had emptied and moved it aside on THIS
+  machine too, where it was kept on purpose - a whole organisation's folders, more than a gigabyte, went into the
+  run's sync-backup artifact. Now the blacklist's own lines (the host's or a named sync's, not the junk of the default
+  blacklist) name areas each side keeps: a folder they leave out whole - any file in it, at any depth - stays, and so
+  does a folder that holds one; the junk-held folders go as before. Tests: `test_host_sync_leftovers.py`.
 - **run-vllm-server: an image that starts no program of its own gets vLLM's serve command in front.** vLLM's images
   start `vllm serve` and the task hands them the server's words alone; AMD's vLLM images (`rocm/vllm`) have no
   entrypoint, so docker took `--model` for the program to start and the server never came up. The task now asks
