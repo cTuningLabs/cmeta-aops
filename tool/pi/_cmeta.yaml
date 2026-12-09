@@ -1,0 +1,19 @@
+artifact: b9da93b6b4094df3
+category: tool,c393ba5c6fa14f66
+tags:
+  - pi
+  - pi-coding-agent
+  - ai
+  - agent
+  - cli
+  - harness
+authors: Grigori Fursin
+creation_timestamp: '2026-11-24T12:07:48.165546+00:00'
+desc: "Pi (pi.dev), a minimal terminal coding agent: its npm package installed with cMeta's Node.js into the cache entry, on Linux, macOS and Windows (Git Bash for its bash tool there); run-pi launches it."
+generator:
+  method: agent
+  agent: Claude Code 2.1.330
+  by: Grigori Fursin
+note: 'Pi (https://pi.dev, https://github.com/earendil-works/pi, MIT): the npm package @earendil-works/pi-coding-agent
+  (Node.js 22.19 or newer; @mariozechner/pi-coding-agent up to 0.73.1), headless with "pi -p" or "--mode json",
+  every provider through its catalog or a models.json; added 2026-11-24 at the user''s request.'

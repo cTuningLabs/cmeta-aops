@@ -2,9 +2,11 @@
 Licensed under the Apache License, Version 2.0.
 See the COPYRIGHT and LICENSE files in the project root for details.
 
-The harness "pi" of run-ai (2026-11-24): Pi (https://pi.dev), run by the task run-pi with the tool pi, which a plugged
-repository provides. What cmeta-aops holds of it is tested here, offline: run-ai's tables (the gateway, --yes, the
-read-only tools, the long prompt, the main screen - and no entry among the harnesses whose task is in this repository), the session adapter of conversations.py (how a
+The harness "pi" of run-ai (2026-11-24): Pi (https://pi.dev), run by the task run-pi with the tool pi - both in this
+repository since 2026-12-09 (a plugged repository provided them before; their own tests: task/run-pi/tests). What
+run-ai and the gateway category hold of the harness is tested here, offline: run-ai's tables (its entry among the
+harnesses whose task is in this repository, the gateway, --yes, the read-only tools, the long prompt, the main
+screen), the session adapter of conversations.py (how a
 session is named, resumed, found in Pi's own folder and exported - a session file written here in Pi's layout, no Pi
 runs), and what the gateway category gives the harness (both wires, the request headers its task builds providers
 from; no network).
@@ -58,17 +60,21 @@ def pi_session(agent_dir, project, sid = SID, store = None):
 def test_the_tables_of_run_ai_know_pi(task_namespace):
     ns = task_namespace("run-ai")
 
-    # the task and the tool of pi are not part of this repository, so it has no entry in the table of harnesses (every
-    # harness there has both here): run-ai finds them by its rule for any other harness, wherever they are plugged
-    assert "pi" not in ns["HARNESSES"]
+    # the task and the tool of pi are part of this repository (since 2026-12-09), so it has its entry in the table of
+    # harnesses, as every harness that has both here: what run-ai falls back to when no task declares the harness
+    assert ns["HARNESSES"]["pi"] == {"task": "run-pi,e09024944b584215", "tool": "pi,b9da93b6b4094df3"}
     cls = ns["CTask"]
     task = cls.__new__(cls)
     task._harness_cache = ns["harness_declarations"]([])                     # no task declares it here
-    assert task._harness_refs("pi") == ("run-pi", "pi")
-
-    # declared by its task (the tag ai-harness, its "harness" block), wherever it is plugged: that task and its tool
-    task._harness_cache = ns["harness_declarations"]([("run-pi,e09024944b584215", {"name": "pi", "tool": "pi,b9da93b6b4094df3"})])
     assert task._harness_refs("pi") == ("run-pi,e09024944b584215", "pi,b9da93b6b4094df3")
+
+    # a harness the table does not know: run-ai's rule for any other one, wherever its task and tool are plugged
+    assert task._harness_refs("another") == ("run-another", "another")
+
+    # declared by a task (the tag ai-harness, its "harness" block), wherever it is plugged: that task and its tool,
+    # whatever the table says
+    task._harness_cache = ns["harness_declarations"]([("run-pi-of-mine,0123456789abcdef", {"name": "pi", "tool": "pi-of-mine,fedcba9876543210"})])
+    assert task._harness_refs("pi") == ("run-pi-of-mine,0123456789abcdef", "pi-of-mine,fedcba9876543210")
 
     for table in ("GATEWAY_HARNESSES", "YES_HARNESSES", "LONG_PROMPT_HARNESSES", "MAIN_SCREEN_HARNESSES"):
         assert "pi" in ns[table], table

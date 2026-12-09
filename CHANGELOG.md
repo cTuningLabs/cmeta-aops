@@ -3,6 +3,23 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.87.0.1)
+- **Pi is a harness of run-ai out of the box: task/run-pi and tool/pi are here, and with them tool/posix-base and
+  tool/lib-archive - four more artifacts from a private extension (cmeta-aops-ext2), with their UIDs.** `run-pi` runs
+  Pi (https://pi.dev, MIT: a minimal terminal coding agent) on a prompt, headless (`pi -p`, the prompt on stdin) or
+  interactive, on Pi's own logins or through a cMeta AI gateway, whose providers it registers for that run alone, and
+  records the output, the session and the token statistics; `pi` installs Pi's npm package into the tool's cache entry
+  with cMeta's Node.js - nothing in the system - and, on Windows, sets up Git for Windows with it (Pi runs its bash
+  tool through Git Bash). `cxt run-ai --harness=pi` needed a plugged repository for both until now. run-ai's table of
+  harnesses, the fallback of a task that declares nothing, has Pi's entry (`run-pi,e09024944b584215`,
+  `pi,b9da93b6b4094df3`), as for every harness whose task and tool are here; `cx task harnesses` lists Pi from the
+  declaration of its task, as before. `posix-base` - the base programs of a POSIX system a cMeta script relies on
+  (bash, sudo, the coreutils, procps, sed, grep, awk ...): checked, never installed, the path of each and what is
+  missing reported, so that a script sent to a host never stops half way at "command not found"; `lib-archive` -
+  libarchive.so.13, found in the system or installed from the distribution's package (AWS's Neuron compiler links
+  against it). Nothing of the four changed but their metadata: no copyright line (this repository's COPYRIGHT
+  applies) and a generator record without the identifiers of the run that made the artifact - `task/check-secret`,
+  which came the same day, gets the same record. Tests: `task/run-pi/tests` (42), `test_run_ai_pi.py`,
+  `test_run_ai_context.py`; the basic suite (4,306).
 - **Four artifacts from the private extension cmeta-aops-ext, with their UIDs: tool/temporal, tool/grafana-alloy,
   tool/sushy-tools and task/check-secret.** `temporal` - Temporal's CLI (MIT) from its GitHub release, checked against
   the release's checksums, which also runs a whole development server on one machine; `grafana-alloy` - Grafana Alloy

@@ -1,0 +1,14 @@
+artifact: f12206c959bd4d86
+category: tool,c393ba5c6fa14f66
+tags:
+  - tool
+  - lib
+  - libarchive
+  - linux
+authors: Grigori Fursin
+creation_timestamp: '2026-12-01T11:14:26.910640+00:00'
+generator:
+  method: agent
+  agent: Claude Code 2.1.332
+  by: Grigori Fursin
+desc: "libarchive.so.13, the multi-format archive library: detected, or installed from the distribution's package (sudo)"

@@ -1,0 +1,67 @@
+authors: Grigori Fursin
+
+# The models and thinking levels of Pi, for the run-ai task:
+#
+#   cxt run-ai --harness=pi --list_models
+#   cxt run-ai --harness=pi --model=anthropic/claude-sonnet-5-5,high "..."
+#
+# Pi is provider-agnostic: a model is "provider/id" (or a pattern Pi matches against the models it can reach), and the
+# reasoning effort is its thinking level (--thinking). "pi --list-models" prints exactly what the logins and keys of
+# this machine reach, which is the list to trust: without a login it prints nothing. Through a cMeta AI gateway
+# (cxt run-ai --harness=pi -gw=<alias> --list_models) the list is the gateway's own catalog, and a model is named as
+# the gateway names it. Same file conventions as tool/claude/_desc_models.yaml (updated, disabled, legacy, unverified,
+# until).
+
+updated: '2026-11-24'
+checked_with: 'pi 1.6.0 (pi --help; its bundled model catalog; no provider login on the machine it was read on, so no name was run)'
+list_cmd: 'pi --list-models'
+sources:
+  - https://pi.dev/docs/latest/models
+  - 'pi --help (--model, --provider, --thinking), 1.6.0'
+  - 'docs/models.md and docs/providers.md of the package'
+
+flags:
+  model: ['--model', '{{model}}']
+  effort: ['--thinking', '{{effort}}']
+
+# Pi clamps a level to what the model takes (a model without reasoning runs without it)
+efforts:
+  - name: 'off'
+    desc: no reasoning
+  - name: minimal
+    desc: minimal reasoning
+  - name: low
+    desc: low
+  - name: medium
+    desc: medium (Pi's default)
+  - name: high
+    desc: high
+  - name: xhigh
+    desc: extra high
+  - name: max
+    desc: the maximum the model takes
+
+models:
+  # ---- Anthropic, after "/login" in Pi (a Claude subscription) or with ANTHROPIC_API_KEY; ids of the bundled catalog
+  - name: anthropic/claude-opus-5-5
+    unverified: true
+    desc: 'Opus 5.5 through Pi'
+    auth: '/login -> Anthropic, or ANTHROPIC_API_KEY'
+  - name: anthropic/claude-sonnet-5-5
+    unverified: true
+    desc: 'Sonnet 5.5 through Pi'
+    auth: '/login -> Anthropic, or ANTHROPIC_API_KEY'
+  - name: anthropic/claude-haiku-5-5
+    unverified: true
+    desc: 'Haiku 5.5 through Pi'
+    auth: '/login -> Anthropic, or ANTHROPIC_API_KEY'
+
+  # ---- OpenAI, after "/login" in Pi (a ChatGPT subscription) or with OPENAI_API_KEY; ids of the bundled catalog
+  - name: openai/gpt-6.2-sol
+    unverified: true
+    desc: 'GPT-6.2 Sol through Pi'
+    auth: '/login -> OpenAI, or OPENAI_API_KEY'
+  - name: openai/gpt-6-luna
+    unverified: true
+    desc: 'GPT-6 Luna through Pi'
+    auth: '/login -> OpenAI, or OPENAI_API_KEY'

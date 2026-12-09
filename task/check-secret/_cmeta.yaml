@@ -8,11 +8,4 @@ creation_timestamp: '2026-12-04T09:45:54.370227+00:00'
 generator:
   method: agent
   agent: Claude Code 2.1.332
-  via: cmeta 0.46.0
-  cmeta_task: run-ai
-  harness: claude
-  ai_run:
-    project: cc4b49b688493a7f::5eef5fe581bf430c
-    conversation: 20261202-230811
-    run: 20261203-212653
   by: Grigori Fursin

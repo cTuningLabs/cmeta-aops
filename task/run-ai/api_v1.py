@@ -146,13 +146,12 @@ MODELS_FILE = '_desc_models.yaml'
 # The harnesses are artifacts of the graph: a task that runs one carries the tag ai-harness and declares it in the
 # block "harness" of its _desc.yaml (its name and other names, a title, the tool that holds its model list, where it
 # sorts, the words of run-ai its run() takes, its read-only flags) - run-ai lists and resolves them from there, so a
-# harness of any plugged repository (pi, a user's own) is found without a word here (README.md, "Harnesses as
+# harness of any plugged repository (a user's own) is found without a word here (README.md, "Harnesses as
 # artifacts"). The tables of this file are the fallback of a task that declares nothing: an older copy of a
 # repository, or any --harness=<x>, which tries the task run-<x> and the tool <x>.
 
-# The fallback: the harnesses, the tasks that run them and the tools that hold their model lists (alias,UID: rename-safe).
-# Any other --harness=<x> tries the task run-<x> and the tool <x>: so runs pi (Pi, pi.dev), whose task and tool are not
-# part of this repository - the tables below and the session adapter of conversations.py know it by its name.
+# The fallback: the harnesses of this repository, the tasks that run them and the tools that hold their model lists
+# (alias,UID: rename-safe). Any other --harness=<x> tries the task run-<x> and the tool <x> of a plugged repository.
 HARNESSES = {
     'claude':      {'task': 'run-claude,38be73ffceaa4f67',   'tool': 'claude,383841b240c74e88'},
     'codex':       {'task': 'run-codex,ad2fd6be195a4e36',    'tool': 'codex,cdbf5f6e6882460f'},
@@ -163,6 +162,7 @@ HARNESSES = {
     'gemini':      {'task': 'run-gemini,af663bab27bb4725',   'tool': 'gemini,40a20e8dca604ece'},    # Gemini CLI: Code Assist Standard/Enterprise licences and API keys
     'hermes':      {'task': 'run-hermes,324010c67e7a41c2',   'tool': 'hermes,94ea5f9134034cfd'},    # Hermes Agent (Nous Research): many providers, its own skills and memory
     'vibe':        {'task': 'run-vibe,b83de5abf84c4455',     'tool': 'vibe,ba9c17947415491b'},      # Mistral Vibe: a Mistral account or a MISTRAL_API_KEY
+    'pi':          {'task': 'run-pi,e09024944b584215',       'tool': 'pi,b9da93b6b4094df3'},        # Pi (pi.dev): a minimal coding agent, many providers (its own logins, or a gateway)
 }
 
 AI_DIR = '!AI'
@@ -2231,7 +2231,7 @@ class CTask(InitCTask):
     # ------------------------------------------------------------------ run
     def run(self,
             ctx: dict,                      # cMeta context
-            harness: str = '',              # claude (default) | codex | opencode | openclaw | antigravity (agy) | gemini | hermes | vibe | <x> (then the task run-<x>: pi, whose task and tool a plugged repository provides)
+            harness: str = '',              # claude (default) | codex | opencode | openclaw | antigravity (agy) | gemini | hermes | vibe | pi | <x> (then the task run-<x> of a plugged repository)
             agent: str = '',                # the old name of --harness (still accepted)
             cx: bool = False,               # --harness=codex in short
             gateway: str = '',              # an ai.gateway alias (a company's gateway, a llama.cpp server, ...) or "login"; empty: what the project ran with last (run_ai_config), what its _desc.yaml declares (ai_gateway), this machine's config, else login

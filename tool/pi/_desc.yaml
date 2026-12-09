@@ -1,0 +1,101 @@
+authors: Grigori Fursin
+
+# Pi (https://pi.dev, https://github.com/earendil-works/pi, MIT): a minimal terminal coding agent - four tools by
+# default (read, bash, edit, write), every provider through one catalog or a models.json of one's own, sessions as
+# JSONL files, skills (the Agent Skills standard), AGENTS.md / CLAUDE.md as context files. A Node.js program: the npm
+# package @earendil-works/pi-coding-agent (its command "pi"), headless with "pi -p <prompt>" or "--mode json".
+#
+# Installed (api_v1.py) into the cache entry with cMeta's Node.js (tool/node-js), never into a global npm prefix:
+#
+#   npm install --prefix content --no-save --ignore-scripts <package>@<version>
+#
+# then a launcher content/bin/pi (pi.cmd on Windows) that runs the command the package itself names (the "bin" of its
+# package.json) with that Node. Nothing in the system, no PATH change, no administrator rights. A pi the user installed
+# (npm -g, Pi's own installer) is found first, as any tool is.
+#
+#   cx tool setup pi                       # detect, else install the pinned version
+#   cx tool setup pi --version=1.5.2 --new # another release
+#   cx tool setup pi --versions            # the released versions
+#   cx tool run pi -- --version
+#   cx task run run-pi "..."               # a prompt, or a session (cxt run-ai --harness=pi)
+#
+# What Pi needs, each a dependency here and not a note:
+#   every system   Node.js - the version the package asks for in its package.json (engines.node: 22.19 or newer for
+#                  1.x); cMeta's node-js tool finds or installs one, and an older one found is replaced by its default
+#   Windows        Git for Windows: Pi runs its bash tool and its "!" commands through Git Bash
+#                  (%ProgramFiles%\Git\bin\bash.exe, else a bash.exe on the PATH) - cMeta's git tool is set up with
+#                  the installation, and the launcher puts the bin folder of that Git first on the PATH, so that a
+#                  Git outside %ProgramFiles% is found and the WSL launcher (System32\bash.exe) never is. PowerShell,
+#                  for Pi's optional "powershell" tool, is part of Windows.
+#   Linux, macOS   bash, part of the system.
+#
+# The launcher turns off, unless the caller set the variable: Pi's check for a newer version (PI_SKIP_VERSION_CHECK=1 -
+# cMeta pins the version: cx tool setup pi --version=<newer> --new) and its install / update telemetry (PI_TELEMETRY=0).
+# Pi's own folder (~/.pi/agent: its logins, settings, models.json, sessions; PI_CODING_AGENT_DIR moves it) is the
+# user's, like ~/.claude: cMeta never moves it. "pi --version" writes nothing there.
+#
+# Checked 2026-11-24 with 1.6.0 on Windows 11, Ubuntu and macOS.
+
+names:
+  - pi
+  - pi.cmd
+
+default_version: '1.6.1'
+
+# The npm package that publishes a version: the project moved from its author's scope to its organisation's with 0.74.0
+packages:
+  - name: '@earendil-works/pi-coding-agent'
+    from: '0.74.0'
+  - name: '@mariozechner/pi-coding-agent'
+    until: '0.73.1'
+
+# "pi --version" prints the bare version: "1.6.0"
+match_version:
+  - regex: '^v?(\d+\.\d+\.\d+)\s*$'
+    group: 1
+
+cmd_get_version: '{{tool_path}} --version'
+
+# The versions npm publishes (npm view prints one quoted version per line); node and npm on the PATH for it
+cmd_get_versions: 'npm view @earendil-works/pi-coding-agent versions --json'
+cmd_get_versions_uses:
+  - task: setup,a2f9b61079ce4333
+    name: node-js,238f15e1d6184359
+    add_tool_path_to_env: True
+cmd_get_versions_regex: '"(\d+\.\d+\.\d+)"'
+cmd_get_versions_regex_group: 1
+
+# Node.js is set up by api_v1.py itself (the version the package asks for); Git for Windows here
+skip_common_install_uses: True
+
+install_uses:
+  windows:
+    - task: setup,a2f9b61079ce4333
+      name: git,959d8c0fbc004bd0
+
+install_help_text: |
+  Could not set up Pi here. It needs Node.js 22.19 or newer (cx tool setup node-js), the npm registry and, on Windows,
+  Git for Windows (cx tool setup git).
+  Upstream's own ways: npm install -g --ignore-scripts @earendil-works/pi-coding-agent
+                       curl -fsSL https://pi.dev/install.sh | sh        (Linux, macOS)
+                       powershell -c "irm https://pi.dev/install.ps1 | iex"   (Windows)
+
+# Where a pi the user installed lives: Pi's own installer puts its command into <its folder>/bin (~/.pi/agent/bin), or
+# into ~/.local/bin when that is on the PATH (install.sh, install.ps1 of pi.dev, 2026-11-24); "npm install -g" into
+# npm's prefix (%APPDATA%\npm on Windows, Homebrew's on a Mac with its Node)
+extra_paths:
+  linux:
+    - '{{user_home}}/.pi/agent/bin'
+    - '{{user_home}}/.local/bin'
+  darwin:
+    - '{{user_home}}/.pi/agent/bin'
+    - '{{user_home}}/.local/bin'
+    - '/opt/homebrew/bin'
+  windows:
+    - '{{global.host.os_env.USERPROFILE}}\.pi\agent\bin'
+    - '{{global.host.os_env.APPDATA}}\npm'
+
+# cxt run-ai --harness=pi --login: Pi is started in this terminal - type /login in it (a subscription in the browser, or
+# an API key), then quit. No words here: "pi auth login <provider>" (1.5.1 and newer) wants the provider's name, which
+# is the user's to choose; it has no status command without one ("pi auth check --provider <name>")
+login: []

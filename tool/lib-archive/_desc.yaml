@@ -1,0 +1,37 @@
+authors: Grigori Fursin
+
+# libarchive.so.13, the multi-format archive and compression library (https://libarchive.org, BSD). AWS's Neuron compiler
+# (neuronx-cc: its backend neuronxcc/starfish/bin/walrus_driver) links against it; on a clean Ubuntu 26.04 every
+# compilation then fails (2026-12-01, trn1.2xlarge):
+#   walrus_driver: error while loading shared libraries: libarchive.so.13: cannot open shared object file
+# (AWS's Neuron image has it). The target neuron sets it up.
+#
+#   cx tool setup lib-archive        # detect, else install the distribution's package (sudo)
+
+storage_key: lib-archive
+
+# Ubuntu 24.04+ / Debian 13 name it libarchive13t64, which provides libarchive13 (apt takes the one provider: checked on
+# Ubuntu 26.04, 2026-12-01); Ubuntu 22.04 / Debian 12 have libarchive13 itself
+package_name: 'libarchive13'
+package_name_os_id:
+  fedora: 'libarchive'
+  rhel: 'libarchive'
+  rocky: 'libarchive'
+  almalinux: 'libarchive'
+  centos: 'libarchive'
+  amzn: 'libarchive'
+  azurelinux: 'libarchive'
+  alpine: 'libarchive'
+  arch: 'libarchive'
+  opensuse-leap: 'libarchive13'
+  opensuse-tumbleweed: 'libarchive13'
+
+install_cmd:
+  linux: '{{global.host.os_extra.install_cmd_sudo}}'
+
+requires_sudo:
+  linux: True
+
+install_help_text: |
+  libarchive is a system library: install your distribution's package (libarchive13 / libarchive13t64 on
+  Debian/Ubuntu, libarchive on Fedora/RHEL/Amazon Linux/Alpine/Arch) and run "cx tool setup lib-archive" again.

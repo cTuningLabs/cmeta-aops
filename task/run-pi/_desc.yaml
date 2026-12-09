@@ -1,0 +1,95 @@
+authors: Grigori Fursin
+
+# The harness this task runs, as run-ai and every list of harnesses find it (the tag ai-harness in _cmeta.yaml):
+# its name for --harness, a title, the tool of its model list, its place in a list, the words of run-ai its run()
+# takes - task/run-ai/README.md, "Harnesses as artifacts"
+harness:
+  name: pi
+  title: 'Pi (pi.dev): a minimal coding agent, many providers'
+  tool: pi,b9da93b6b4094df3
+  sort: 90
+  takes: ['yes', long_prompt_file, gateway, main_screen, output_file]
+  read_only: ['--tools', 'read,grep,find,ls']
+  # wires: the APIs it speaks to an AI gateway; login_pass_through: a gateway may pass its own login on; resume:
+  # the flags that continue a native session ({session}: its id); chooses_session_id: cMeta names a new one
+  wires: [anthropic, openai]
+  resume: ['--session', '{session}']
+  chooses_session_id: true
+
+# Run Pi ("pi", https://pi.dev - a minimal terminal coding agent) non-interactively on an assembled prompt and exit, or
+# open an interactive session. Same flags as the sister tasks "run-claude", "run-codex", "run-opencode", "run-gemini",
+# "run-hermes" and "run-vibe", and the harness "pi" of run-ai (cxt run-ai --harness=pi):
+#
+#   cx task run run-pi --prompt="{prompt text}"
+#   cx task run run-pi "{prompt text}"                      # the first positional is the prompt
+#   cx task run run-pi --prompt_file={file} --output_file={file}
+#   cx task run run-pi --prompt_file={file} --stats
+#   cx task run run-pi                                      # no prompt: an interactive pi session
+#   cx task run run-pi --prompt_file=review.txt --interactive     # the prompt preset in the session, then by hand
+#   cx task run run-pi "..." -gw=llama-cpp-local            # through a cMeta AI gateway (cx ai.gateway ls)
+#   cx task run run-pi "..." -- --model anthropic/claude-sonnet-5-5 --thinking high
+#   cx task run run-pi "..." --windows_shell=both           # Windows: PowerShell beside Git Bash for the model (below)
+#
+# Headless, the prompt goes to pi on stdin ("pi -p", which reads a piped prompt): no command line carries it. --stats
+# asks pi for its JSON event stream ("--mode json"), turned back into text, so that the tokens, the cost and the
+# session are printed and recorded. An interactive session takes its first prompt as an argument; one too long for a
+# command line (30000 characters), or one that starts with "-" or "@", is written to a file - --long_prompt_file, else
+# {prompt_file without extension}-prompt.md, else a temporary file removed afterwards - and the session is asked to
+# read it first. Anything after "--" goes to pi.
+#
+# --yes changes nothing: pi asks nothing before a tool call (it has no approval prompts). A headless pi ignores the
+# project's own .pi settings and .agents/skills unless they are trusted: "-- --approve" trusts them for the run.
+# --reproducible loads none of this machine's extensions, skills and prompt templates.
+#
+# Login or a gateway (README.md), with the rules of the other harnesses:
+#   -ln, or no gateway configured   pi's own logins and keys ("cxt run-ai --harness=pi --login": /login inside pi);
+#                                   the provider variables of this terminal (ANTHROPIC_*, OPENAI_*, ...) are left out
+#                                   of such a run, as for OpenCode - a key is a gateway
+#   -gw / --gateway=<alias>         the providers of the gateway are registered for this run only, through the
+#                                   extension files/cmeta-gateway.ts (pi -e): nothing is written into ~/.pi, and a key
+#                                   travels in a variable pi reads, never on a command line or in a file
+#
+# What pi needs is a dependency of its tool (tool/pi): Node.js everywhere, Git for Windows on Windows (pi runs its bash
+# tool through Git Bash). On Windows this task also puts the bin folder of cMeta's Git first on pi's PATH, for a pi
+# the user installed outside cMeta.
+
+# The model's shell on Windows: Git Bash by default (pi's own default, and the same commands as on Linux and macOS).
+# --windows_shell=powershell gives the model PowerShell instead, =both PowerShell beside bash - for one run, or for
+# this machine with the key below (cx config set task-run-pi --meta.windows_shell=both; the pages /configs and
+# /settings show it). Passed to pi as its own --tools (-bash,+powershell / +powershell); nothing is added outside
+# Windows, nor to a run that names its tools itself after "--" or is read-only (run-ai --write=none). A pi without a
+# powershell tool is an error. pi's "!" commands use bash in every case, so Git for Windows stays its dependency.
+
+# This task launches pi and changes files - never memoize it on disk
+cache: False
+
+configs:
+  task-run-pi:
+    desc: 'Pi (run-pi, and the harness pi of run-ai) on this machine'
+    keys:
+      windows_shell:
+        desc: 'Windows only: the shell pi gives the model for its commands. bash - Git Bash, pi''s own default and the
+          same commands as on Linux and macOS; powershell - PowerShell instead of bash; both - PowerShell beside bash
+          (the model picks). Not read on Linux and macOS. A run that names its tools itself (after "--", or a
+          read-only run of run-ai) keeps them; --windows_shell=<word> for one run. pi''s "!" commands use bash in
+          every case.'
+        type: text
+        default: bash
+        example: both
+
+# The first positional argument after the task name is the prompt
+params_map:
+  arg2: prompt
+
+uses:
+  # Bootstrap host (OS detection, env, vars) - normally already resolved from global
+  - task: runner,1e48cc0c5f6041a5
+
+  # Detect / install the "pi" tool and expose {{global.pi.path}}: its npm package in the cache entry, with cMeta's Node.js
+  - task: setup,a2f9b61079ce4333
+    name: pi,b9da93b6b4094df3
+
+  # Windows: Git for Windows, whose Git Bash pi runs its bash tool with ({{global.git.path}})
+  - task: setup,a2f9b61079ce4333
+    name: git,959d8c0fbc004bd0
+    skip_if_not_win: True
