@@ -1,0 +1,38 @@
+authors: Grigori Fursin
+
+# sushy-tools - OpenStack's emulators of a server's management controller over Redfish (https://opendev.org/openstack/
+# sushy-tools, Apache-2.0): sushy-emulator answers Redfish's REST interface (/redfish/v1: systems, power on and off,
+# boot devices, virtual media) for machines that are virtual machines (libvirt), cloud instances (OpenStack) or only
+# declared in its configuration (its fake driver) - so a bare-metal provisioner (MAAS, Ironic, a controller of NVIDIA's)
+# or a script can be tried without real servers. A data centre lab's "fake BMCs".
+#
+#   cx tool setup sushy-tools                            # the pinned package in an environment of its own
+#   cx tool run sushy-tools -- --config <emulator.conf> --port 8000
+#
+# Installed as the PyPI package sushy-tools in its own Python environment, in the tool's cache entry (the shared
+# helper common_pyvenv of cmeta-aops; uv makes the environment): nothing in the system's Python. The driver for
+# libvirt needs the system's libvirt and the package libvirt-python, which this tool does not add (Linux only).
+#
+# Where it runs: Linux and macOS. On Windows it installs, but sushy-emulator 2.2.0 stops at its start - it sets a
+# handler for SIGCHLD, which Windows has not (seen 2026-12-04): there, WSL. tests/smoke_fake_machines.py starts it with
+# its fake driver on a free port, lists the machines, powers one on through Redfish and reads it back.
+
+names:
+  - sushy-emulator{{global.host.vars.file_ext_exe}}
+
+default_version: '2.2.0'
+
+# the version is read from the package's metadata beside the command (api_v1.py): the emulator has no --version
+match_version:
+  - regex: 'sushy-tools (\d+\.\d+\.\d+)'
+    group: 1
+
+cmd_get_versions: '{{global.git.qpath}} ls-remote --tags https://opendev.org/openstack/sushy-tools'
+cmd_get_versions_uses:
+  - task: setup,a2f9b61079ce4333
+    name: git,959d8c0fbc004bd0
+cmd_get_versions_regex: '\brefs/tags/(\d+\.\d+\.\d+)(?![\w.-])'
+
+install_help_text: |
+  Could not install sushy-tools on this system: see the error above. It is the PyPI package sushy-tools
+  (https://pypi.org/project/sushy-tools/) in an environment of its own; run "cx tool setup sushy-tools" again.

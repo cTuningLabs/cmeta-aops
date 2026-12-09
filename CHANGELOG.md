@@ -3,6 +3,16 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.87.0.1)
+- **Four artifacts from the private extension cmeta-aops-ext, with their UIDs: tool/temporal, tool/grafana-alloy,
+  tool/sushy-tools and task/check-secret.** `temporal` - Temporal's CLI (MIT) from its GitHub release, checked against
+  the release's checksums, which also runs a whole development server on one machine; `grafana-alloy` - Grafana Alloy
+  (Apache-2.0), the OpenTelemetry collector a node runs, any release from GitHub, checked against its SHA256SUMS;
+  `sushy-tools` - OpenStack's Redfish emulator (Apache-2.0) in a Python environment of its own: fake management
+  controllers of servers for provisioning tests (Linux, macOS); `check-secret` - whether the key of a cMeta secret works
+  and what it may do, asked of its service in cMeta's own process (Hugging Face: the account, the permissions, each gated
+  model; NGC: the key and the registry nvcr.io), the value never printed or on a command line. Nothing of them changed
+  but their metadata: no copyright line (this repository's COPYRIGHT applies), and the temporal tool no longer names a
+  task that was never written. Tests: `task/check-secret/tests` (5); the guard and metadata tests (1,351).
 - **cx host sync: a folder the host's blacklist keeps on one side is never moved aside.** After a two-way run, the
   folders it emptied of every file it carries are moved aside, with the files the sync leaves out that hold them
   (SQLite side files, __pycache__/ ...). When a host's blacklist gained an area (`- some/area/**`) and the area was
