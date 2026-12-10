@@ -1,0 +1,12 @@
+artifact: 79b0e7864c9141c7
+category: mcp,25dbbcba8d1c4ac5
+tags:
+  - server
+  - bootstrap
+authors: Grigori Fursin
+creation_timestamp: '2026-11-24T21:32:01.472554+00:00'
+generator:
+  method: agent
+  agent: Claude Code 2.1.330
+  via: cmeta 0.45.3
+  by: Grigori Fursin

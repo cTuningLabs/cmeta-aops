@@ -1,0 +1,72 @@
+# The harnesses a server is registered in (cx mcp connect): the cMeta tool that finds each one on a
+# machine - its version comes from that tool's own detection, nothing is installed - and, THE NEWEST FIRST, the ways
+# a server is registered in it and the places of its skills. For the installed version the first entry whose `since`
+# is not above it is taken (no `since`: every version).
+#
+# A harness that changes how a server is registered gets a NEW way above the others, with `since: <the first
+# version that needs it>` and its three functions in WAYS of api/v1.py (what is there, add, remove). The ways below
+# it stay as they are, for the machines that still run an older harness: nothing here is replaced.
+# `verified` lists what was really done with a way: the harness's version, the system, the day.
+harnesses:
+
+  claude:
+    title: Claude Code
+    tool: claude,383841b240c74e88
+    settings: CLAUDE_CONFIG_DIR, else the folder .claude of the person's home (the file .claude.json)
+    ways:
+      - name: claude-mcp-cli
+        how: its own commands - claude mcp add-json -s user <name> <json>, claude mcp remove -s user <name>; what is
+          there is read from mcpServers of its settings file
+        verified:
+          - {harness: '2.1.330', os: windows, date: '2026-11-24'}
+    skills:
+      - name: claude-user-skills
+        where: <settings folder>/skills/<name>/SKILL.md
+        verified:
+          - {harness: '2.1.330', os: windows, date: '2026-11-24'}
+
+  codex:
+    title: Codex
+    tool: codex,cdbf5f6e6882460f
+    settings: CODEX_HOME, else the folder .codex of the person's home (the file config.toml)
+    ways:
+      - name: codex-mcp-cli
+        how: its own commands - codex mcp add <name> -- <command...> (or --url <address>), codex mcp get <name> --json,
+          codex mcp remove <name>
+        verified:
+          - {harness: '0.171.0', os: windows, date: '2026-11-24'}
+    skills:
+      - name: codex-home-skills
+        where: <settings folder>/skills/<name>/SKILL.md
+        verified:
+          - {harness: '0.171.0', os: windows, date: '2026-11-24'}
+
+  opencode:
+    title: OpenCode
+    tool: opencode,7777071804e84fb5
+    settings: OPENCODE_CONFIG (a file), else opencode.jsonc or opencode.json of OPENCODE_CONFIG_DIR, else of the
+      folder .config/opencode of the person's home
+    ways:
+      - name: opencode-settings-file
+        how: the entry mcp.<name> of its settings file, set and taken out in place (its comments stay); no command of
+          its own adds a server without questions
+        verified:
+          - {harness: '1.19.5', os: windows, date: '2026-11-24'}
+    skills:
+      - name: opencode-config-skills
+        where: <settings folder>/skills/<name>/SKILL.md
+        verified:
+          - {harness: '1.19.5', os: windows, date: '2026-11-24'}
+
+  openclaw:
+    title: OpenClaw
+    tool: openclaw,1776c76162b14545
+    settings: OPENCLAW_CONFIG_PATH (a file), else openclaw.json of OPENCLAW_STATE_DIR, else of the folder .openclaw of
+      the person's home
+    ways:
+      - name: openclaw-mcp-cli
+        how: its own commands - openclaw mcp add <name> --command=<program> --arg=<word> ... (or --url=<address>), which
+          asks the server before it saves; openclaw mcp show <name> --json; openclaw mcp unset <name>
+        verified:
+          - {harness: '2026.6.10', os: windows, date: '2026-11-24'}
+    # no place for a skill is described yet: connect registers the server and writes no skill there

@@ -3,6 +3,22 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.87.0.1)
+- **cMeta for AI harnesses and programs: the category `mcp` and its first server, `mcp::cmeta`, are here - from the
+  private extension cmeta-aops-ext, with their UIDs.** One set of read actions over the artifacts of a cMeta home
+  (`whoami`, `repositories`, `categories`, `search`, `artifacts`, `get`, `files`, `file`, `graph`, `records`) behind
+  three doors: MCP over stdio (`cx mcp serve`: what a harness starts as its own child program - no port, nothing
+  listens), MCP over HTTP (the command `message`, for a site that answers at its own `/mcp` address) and plain calls
+  (`cx mcp tools`, `cx mcp call <action>`). Read-only. The actions read through the engine's browse category, inside
+  the scope of their caller (cMeta 0.44) and under the ceiling of the door: the highest label that door serves,
+  whoever asks. Both protocol eras are answered, the revision 2026-07-28 and the ones with an `initialize` handshake.
+  An artifact of the category describes a server: `mcp::cmeta` is this cMeta itself - its guide, its tools, the
+  highest label a plain session reads (`general`) and a small skill; `cx mcp connect` / `status` / `disconnect`
+  register it in the harnesses found on a machine (Claude Code, Codex, OpenCode, OpenClaw: each by its own way,
+  declared per version in the category's `_desc.yaml`), prove it by starting it, and install nothing. A prototype:
+  write actions, tools declared by other categories and the check of the harness ways on Linux and macOS are not
+  there yet (the category's README). Nothing changed but the metadata (no copyright line; a generator record
+  without the identifiers of the run), a few words of its texts, and one test, which now asks cMeta for the
+  repository that holds the category instead of naming it. Tests: `category/mcp/tests` (53).
 - **Pi is a harness of run-ai out of the box: task/run-pi and tool/pi are here, and with them tool/posix-base and
   tool/lib-archive - four more artifacts from a private extension (cmeta-aops-ext2), with their UIDs.** `run-pi` runs
   Pi (https://pi.dev, MIT: a minimal terminal coding agent) on a prompt, headless (`pi -p`, the prompt on stdin) or

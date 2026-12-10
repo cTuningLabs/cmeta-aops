@@ -1,0 +1,28 @@
+artifact: 25dbbcba8d1c4ac5
+category: category,dd9ea50e7f76467f
+tags:
+- mcp
+- ai
+- api
+authors: Grigori Fursin
+creation_timestamp: '2026-11-18T20:22:57.931748+00:00'
+generator:
+  method: agent
+  agent: Claude Code 2.1.327
+  via: cmeta 0.43.0
+  by: Grigori Fursin
+last_api_version: 1
+base_category_default_api_versions:
+  '1': 1
+name: MCP and API actions - cMeta for AI harnesses and programs
+desc: 'One set of read actions over the artifacts (whoami, repositories, categories, search, artifacts, get, files,
+  file, graph, records) behind three doors - MCP over stdio (cx mcp serve: what a harness starts), MCP over HTTP
+  (the command message, for a site''s /mcp address) and plain calls (cx mcp call). An artifact of the category describes
+  a server: mcp::cmeta is this cMeta itself (its guide, its tools, what a plain session reads); cx mcp connect /
+  status / disconnect register it in the harnesses of a machine. Every action runs inside the scope of its caller
+  under the ceiling of the door.'
+uses_categories:
+  browse: cserver.browse,14b2334988864507
+cref_view:
+  text:
+  - README.md
