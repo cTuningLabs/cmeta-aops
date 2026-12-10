@@ -3,6 +3,19 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.87.0.1)
+- **Development logs: the category `devlog` is here - from a private repository, with its UID.** The long text of a
+  commit or the description of a pull request is kept as an entry of a log - an artifact of this category, in a
+  cMeta repository of its owner's choice - and git gets a short message: one line about the change and a reference
+  to the entry. `cx devlog commit <log> --title=... --text_file=...` makes the entry and gives the message for
+  `git commit -s -F`; `cx devlog pr` does the same for the description of a pull request; `show` and `entries` read;
+  `check` says, before a push, which of the commits not yet pushed are in the short form, and changes nothing;
+  `bind` writes each commit's hash, or a pull request's number, into its entry. No git hook is installed anywhere:
+  a commit made without the command is an ordinary commit. The form of the short message is a setting - the log's
+  own `message:` block, else the config artifact `devlog` of the machine, else what is built in; the keys are
+  described in the category's `_desc.yaml`. Entries are only added, each in a folder of its own name, so two
+  machines never write the same file and a sync that carries files carries a log. Standard library and PyYAML only.
+  Nothing changed but the metadata (no copyright line; a generator record without the identifiers of the run).
+  Tests: `category/devlog/tests` (16).
 - **cMeta for AI harnesses and programs: the category `mcp` and its first server, `mcp::cmeta`, are here - from the
   private extension cmeta-aops-ext, with their UIDs.** One set of read actions over the artifacts of a cMeta home
   (`whoami`, `repositories`, `categories`, `search`, `artifacts`, `get`, `files`, `file`, `graph`, `records`) behind
