@@ -3,6 +3,13 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.88.0.1)
+- **`{{sys.executable}}` - the Python cMeta runs on - in a task's `uses`, and taken as it is.** A task may now say
+  `tool_path: '{{sys.executable}}'` beside `name: python`: the task engine passes the word on as the command line
+  does (it stopped with 'Missing key "sys.executable"'), and in a `set_env` it is that Python's path. The python
+  tool takes that very Python, in a venv or not; a venv is made ON it only when the request asks for one
+  (`with.venv`) - before, the default venv rejected a Python that is no venv and made one on another (a uv-managed)
+  Python. A plain request is unchanged. `category/task/api/v2.py`, `tool/python/api_v1.py` and its README,
+  `tests/cmeta_aops_basic_tests/test_python_this_python.py`.
 - **`cx host archive` writes into `<drive>/cmeta-backup/<host>/`** (the owner: one way of writing names). A drive
   that has only the folder of before, `cmeta_backup`, keeps it: its archives are listed, restored and added to where
   they are; renamed by hand, nothing else changes (an archive and its `.json` do not name the folder). A drive with

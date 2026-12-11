@@ -169,6 +169,12 @@ class CTool(InitCTool):
         # Check if venv and set to True by default if none
         _with = params.setdefault('with', {})
 
+        # {{sys.executable}} (2026-12-11): the Python cMeta runs on, taken as it is - in a venv or not, as a task's
+        # `uses` or the command line says it. A venv is made ON it only when the request asks for one (with.venv);
+        # before, the default venv rejected it and made one on another Python (a uv-managed one)
+        if params.get('tool_path') == '{{sys.executable}}' and 'venv' not in _with:
+            _with['venv'] = False
+
         if 'venv' not in _with:
             _with['venv'] = True
 
@@ -263,8 +269,11 @@ class CTool(InitCTool):
         # With a venv path of the request as well (a program's venv in its build folder), the venv there is
         # made on it too - until 2026-10-07 such a request kept the venv path and dropped the interpreter.
         tool_path = params.get('tool_path')
+        if tool_path == '{{sys.executable}}' and _with.get('venv'):
+            import sys
+            tool_path = sys.executable
         if tool_path and _with.get('venv') and not params.get('python_base') \
-                and tool_path != '{{sys.executable}}' and os.path.isfile(tool_path) and not is_venv_python(tool_path):
+                and os.path.isfile(tool_path) and not is_venv_python(tool_path):
             if params.get('version'):
                 return self.cm.error(f'python: a requested interpreter ({tool_path}) and a version ({params["version"]}) '
                                      'cannot both be given - the interpreter decides the version', 1)
