@@ -42,6 +42,10 @@ ALLOWED = (
     ('tool/firefox/api_v1.py', 'if time.time() - newest < 24 * 3600:'),
     ('tool/google-chrome/api_v1.py', 'if time.time() - newest < 24 * 3600:'),
     ('tool/thunderbird/api_v1.py', 'if time.time() - newest < 24 * 3600:'),
+    # the gate of the connections through a jump host: how old another process's lock folder is, the wall clock against
+    # the modification time the file system wrote for it (a lock left by a process that ended is taken after STALE_LOCK;
+    # the wait itself is on the monotonic clock)
+    ('category/host/files/gate.py', 'if time.time() - os.path.getmtime(lock) > STALE_LOCK:'),
 )
 
 

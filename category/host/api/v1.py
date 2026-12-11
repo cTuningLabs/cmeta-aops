@@ -5789,6 +5789,11 @@ class Category(InitCategory):
         check=False,        # with --system/--firmware: only list what would be upgraded (upgrade-os --check)
         full=False,         # with --system: apt's dist-upgrade (upgrade-os --full) - what a plain upgrade keeps back too
         project=None,      # named environment; omitted: the host's global environment
+        release=None,       # with --system: the next release of the OS instead (upgrade-os --release[=lts|normal]; Ubuntu)
+        old_kernels=False,  # with --system: upgrade-os --old_kernels (apt: the previous release's kernels purged first)
+        remove_dkms=False,  # with --system: upgrade-os --remove_dkms (apt: the packages of DKMS modules removed first)
+        complete=False,     # with --system: run upgrade-os again after each reboot it asks for, until it asks for none
+        rounds=5,           # with --complete: at most this many runs of upgrade-os (a reboot between two)
     ):
         """
         Update the cMeta engine on a host, as its _desc.yaml declares under "cmeta:":
@@ -5813,10 +5818,37 @@ class Category(InitCategory):
             cx host upgrade lab-laptop-ubuntu --system --firmware --check     # what the OS would upgrade
             cx host upgrade lab-laptop-ubuntu --engine- --system --restart --yes
             cx host upgrade lab-laptop-ubuntu --engine- --system --full --restart --yes   # a new kernel too
+            cx host upgrade lab-node --engine- --system --release --remove_dkms --complete --yes   # the next LTS, to the end
+
+        --complete (with --system, for automations; never by default): one run of upgrade-os often ends with "reboot
+        first" or "a reboot is required" - a new kernel of this release before a release upgrade, the release itself
+        after it. --complete reboots the host then (as cx host restart) and runs upgrade-os again, until a run asks for
+        no reboot. It never loops: a failed run stops it (that run's own diagnosis says what to do; nothing is tried
+        again), a reboot after which upgrade-os asks for the same reboot on the same kernel and release stops it (the
+        reboot changed nothing), and --rounds (5) bounds the runs. Packages an upgrade keeps back are said, never a
+        reason for another run. Each run says where it left the host in its last line ("upgrade-os state: {...}"),
+        which an upgrade-os from before --complete does not print: then the host's cmeta-aops is updated first.
         """
 
         if project and (restart or system or firmware):
             return self.cm.error('--project cannot be combined with --restart, --system or --firmware: these affect the whole host')
+
+        # the OS words go to upgrade-os on the host, and only with --system; asked without it they are refused, never dropped
+        complete, old_kernels, remove_dkms = self._yes(complete), self._yes(old_kernels), self._yes(remove_dkms)
+        release = None if release in (None, '', False) or str(release).strip().lower() in ('false', 'no', 'off', '0') else release
+        asked = [w for w, v in (('--release', release), ('--old_kernels', old_kernels), ('--remove_dkms', remove_dkms),
+                                ('--complete', complete)) if v]
+        if asked and not system:
+            return self.cm.error(', '.join(asked) + ': only with --system (they are words of upgrade-os on the host)')
+        if complete and check:
+            return self.cm.error('--complete: not with --check (it upgrades and reboots)')
+        try:
+            rounds = int(rounds)
+        except (TypeError, ValueError):
+            return self.cm.error(f'--rounds={rounds}: a number of runs (1 or more)')
+        if rounds < 1:
+            return self.cm.error(f'--rounds={rounds}: a number of runs (1 or more)')
+        os_words = {'release': release, 'old_kernels': old_kernels, 'remove_dkms': remove_dkms}
 
         con = ctx['control'].get('con', False)
         quiet = ctx['control'].get('quiet', False)
@@ -5908,7 +5940,8 @@ class Category(InitCategory):
                     else:
                         steps.append('no sync declared')
                 if system or firmware:
-                    steps.append('would run: ' + self._upgrade_os_cmd(system, firmware, check, full))
+                    steps.append('would run: ' + self._upgrade_os_cmd(system, firmware, check, full, **os_words) +
+                                 (f' - again after each reboot it asks for, at most {rounds} runs' if complete else ''))
                 if engine:
                     steps.append(f'would run: {cmd}' + ('' if pinned else f' (its own command: --version={version} does not reach it)'))
                 if restart:
@@ -5941,8 +5974,25 @@ class Category(InitCategory):
 
             # 1b. the OS packages and the firmware: task upgrade-os on the host, through its shell
             rc = 0
-            if system or firmware:
-                os_cmd = self._upgrade_os_cmd(system, firmware, check, full)
+            if (system or firmware) and complete:
+                # --complete: upgrade-os, a reboot when it asks for one, again - until it asks for none (_upgrade_os_complete)
+                if here:
+                    msg = '--complete reboots the host between runs: not this machine'
+                    if explicit: return self.cm.error(f'{alias}: {msg}')
+                    results[alias] = f'skipped - {msg}'
+                    if con: print(f'{alias:32} {results[alias]}')
+                    continue
+                os_cmd = self._upgrade_os_cmd(system, firmware, check, full, **os_words)
+                ok, note = self._upgrade_os_complete(ctx, h, os_cmd, rounds, yes or quiet, timeout, con, verbose)
+                steps.append('OS: ' + note)
+                if not ok:
+                    results[alias] = '; '.join(steps)
+                    if explicit:
+                        return {'return': 1, 'error': f'{alias}: {results[alias]}', 'results': results}
+                    if con: print(f'{alias:32} {results[alias]}')
+                    continue
+            elif system or firmware:
+                os_cmd = self._upgrade_os_cmd(system, firmware, check, full, **os_words)
                 sudo_state = str((h.get('state') or {}).get('sudo') or '')
                 if sudo_state == 'password' and not here and not check:
                     steps.append('OS: skipped - sudo needs a password there (run "cx task run upgrade-os" in a terminal on it, or add a NOPASSWD rule)')
@@ -8445,9 +8495,10 @@ class Category(InitCategory):
     ############################################################
 
     @staticmethod
-    def _upgrade_os_cmd(system, firmware, check, full=False):
+    def _upgrade_os_cmd(system, firmware, check, full=False, release=None, old_kernels=False, remove_dkms=False):
         """The upgrade-os command for a host: quiet (sudo -n, no questions), the OS packages unless only the
-        firmware was asked for, --check to list only, --full for apt's dist-upgrade."""
+        firmware was asked for, --check to list only, --full for apt's dist-upgrade; with the OS packages also
+        --release (bare: the next LTS; or =lts / =normal), --old_kernels and --remove_dkms."""
         cmd = 'cx task run upgrade-os -q'
         if not system:
             cmd += ' --system- --apps-'
@@ -8457,7 +8508,103 @@ class Category(InitCategory):
             cmd += ' --check'
         if full and system:
             cmd += ' --full'
+        if system and release:
+            word = str(release).strip().lower()
+            cmd += ' --release' if release is True or word in ('true', 'yes', 'on', '1') else ' --release=' + shlex.quote(word)
+        if system and old_kernels:
+            cmd += ' --old_kernels'
+        if system and remove_dkms:
+            cmd += ' --remove_dkms'
         return cmd
+
+    @staticmethod
+    def _yes(value):
+        """A switch from the command line: --x (True), --x=yes / no, on / off, true / false, 1 / 0."""
+        return value is True or str(value).strip().lower() in ('true', 'yes', 'on', '1')
+
+    @staticmethod
+    def _upgrade_os_state(out):
+        """The last "upgrade-os state: {...}" line of a run's output, as a dictionary; None when there is none (an
+        upgrade-os from before --complete, or a run cut short)."""
+        import json
+        for line in reversed((out or '').splitlines()):
+            line = line.strip()
+            if line.startswith('upgrade-os state: '):
+                try:
+                    state = json.loads(line[len('upgrade-os state: '):])
+                except ValueError:
+                    return None
+                return state if isinstance(state, dict) else None
+        return None
+
+    @staticmethod
+    def _upgrade_os_next(state, before):
+        """
+        What --complete does after a run of upgrade-os, from its state line: ('done', why), ('reboot', why) or
+        ('stop', why). before: the state of the run before (None for the first) - a run that asks for the same reboot
+        on the same kernel and release after a reboot made no progress. Kept-back packages never ask for another run.
+        """
+        if state is None:
+            return 'stop', ('upgrade-os said no state - update cmeta-aops on the host first (its upgrade-os is from '
+                            'before --complete), or read the run above')
+        if state.get('return') or state.get('failed'):
+            return 'stop', 'upgrade-os failed: ' + ', '.join(state.get('failed') or ['?']) + ' - its own lines above say why and what next'
+        if not (state.get('reboot_first') or state.get('reboot_required')):
+            release = state.get('release_after') or state.get('release_before')
+            return 'done', ('no reboot asked' + (f' - {release}' if release else '') +
+                            (f"; {state['kept_back']} package(s) kept back" if state.get('kept_back') else ''))
+        if before is not None:
+            same = all(state.get(k) == before.get(k) for k in ('kernel', 'reboot_first', 'reboot_required')) and \
+                (state.get('release_after') or state.get('release_before')) == (before.get('release_after') or before.get('release_before'))
+            if same:
+                return 'stop', (f"no progress: after the reboot upgrade-os asks for the same reboot again (kernel "
+                                f"{state.get('kernel') or '?'}, {state.get('release_after') or state.get('release_before') or 'the same release'})")
+        why = 'a reboot first (before the release upgrade)' if state.get('reboot_first') else 'a reboot is required'
+        return 'reboot', why
+
+    def _upgrade_os_complete(self, ctx, h, os_cmd, rounds, yes, timeout, con, verbose):
+        """
+        --complete: upgrade-os on the host, then, while it asks for a reboot, the reboot (restart_) and the same command
+        again - at most rounds runs; never again after a failed run or a reboot that changed nothing (_upgrade_os_next).
+        -> (ok, note for the summary).
+        """
+        alias = h['alias']
+        before, seen = None, []
+        for n in range(1, rounds + 1):
+            r = self._cmd_run(ctx, h, os_cmd)
+            if r.get('return', 0) > 0:
+                return False, f"run {n}: {r.get('error')}"
+            if con:
+                print('')
+                print(f'=== {alias}: {os_cmd}   (run {n} of at most {rounds})')
+            rr = self._run_local(r['cmd'], capture=True, con=con, verbose=verbose, timeout=3600 * 3)
+            out = (rr.get('stdout') or '') + (rr.get('stderr') or '')
+            if con:
+                tail = [x for x in out.strip().splitlines() if x.strip()]
+                for line in tail[-12:]:
+                    print('    ' + line)
+            state = self._upgrade_os_state(out)
+            if state is not None and rr.get('returncode', 0) != 0 and not state.get('failed'):
+                state = dict(state, failed=[f"exit code {rr.get('returncode')}"])
+            what, why = self._upgrade_os_next(state if state is not None or rr.get('returncode', 0) == 0
+                                              else {'failed': [f"exit code {rr.get('returncode')}"]}, before)
+            seen.append(f'run {n}: {why}')
+            if con:
+                print(f'cMeta info: {alias}: upgrade-os run {n}: {what} - {why}')
+            if what == 'done':
+                return True, f"complete after {n} run(s): {why}"
+            if what == 'stop':
+                return False, f'stopped at run {n} of {rounds}: {why}'
+            if n == rounds:
+                return False, f'not complete after {rounds} run(s) - the last asked for {why} (--rounds={rounds + 1} for one more)'
+            if con:
+                print('')
+                print(f'=== {alias}: restart ({why})')
+            r = self.restart_(ctx, arg1=alias, yes=yes, timeout=timeout)
+            if r['return'] > 0:
+                return False, f"run {n}: the reboot failed - {r.get('error') or r.get('result') or 'no answer'}"
+            before = state
+        return False, 'not complete'
 
     def _installed_versions(self):
         """The cMeta engine and the cMeta AOPS repository installed on this machine, read from their files (the engine's

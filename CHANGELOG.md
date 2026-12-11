@@ -3,6 +3,21 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.87.0.1)
+- **upgrade-os reads the DKMS modules before an apt upgrade, says why after a failed one, and removes their packages
+  first when asked (`--remove_dkms`); `cx host upgrade --complete` runs it until no reboot is asked.** A module that
+  DKMS cannot build for a new kernel stops that kernel's package and the whole upgrade (a release upgrade did not
+  happen so). The probe `dkms?` (no root, never a failure) names the modules, their packages and kernels; `dkms why?`,
+  only after a failed step, names the modules missing for a kernel whose headers are there, the last build log and its
+  errors, and what next (`dkms_missing`, `dkms_make_log`, `next`). `--remove_dkms` (apt, never by default) removes the
+  packages owning a module's sources before `old kernels` / `configure`; a module added by hand is left. `--release`:
+  `release_done`, a release upgrade that leaves the release as it was fails, and the reboot probe runs after "no new
+  release is offered" too. A run in a terminal ends with `upgrade-os state: {...}` (JSON). `cx host upgrade` passes
+  `--release`, `--old_kernels`, `--remove_dkms` on (with `--system`), and `--complete` (never by default) reboots the
+  host and runs upgrade-os again while a run asks for a reboot - stopped by a failed run (never tried again), a reboot
+  that changed nothing, or `--rounds` (5). `task/upgrade-os` README, `tests/cmeta_aops_basic_tests/test_upgrade_os.py`.
+- **The clock guard lists the jump-host gate's lock age.** `category/host/files/gate.py` compares the wall clock with
+  the time the file system wrote for another process's lock folder - allowed by the rule (a time written somewhere),
+  missing from the guard's list since 2026-12-06 (`test_durations_use_the_monotonic_clock.py` failed on it).
 - **Named syncs: an endpoint on a host may name the cx that serves its cMeta home (`cx:`).** After a run that
   changed a home's repositories the sync reindexes them on that side; on a host it took the home's own
   `.venv/bin/cx`, else the machine's `cx`. A home served by a Python of its own elsewhere - a site with its own
