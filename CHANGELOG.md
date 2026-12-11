@@ -2,7 +2,7 @@
 
 All notable changes to cMeta AOps are documented here, newest first.
 
-## DEV VERSION (0.87.0.1)
+## 0.88.0
 - **upgrade-os reads the DKMS modules before an apt upgrade, says why after a failed one, and removes their packages
   first when asked (`--remove_dkms`); `cx host upgrade --complete` runs it until no reboot is asked.** A module that
   DKMS cannot build for a new kernel stops that kernel's package and the whole upgrade (a release upgrade did not
@@ -18,6 +18,26 @@ All notable changes to cMeta AOps are documented here, newest first.
 - **The clock guard lists the jump-host gate's lock age.** `category/host/files/gate.py` compares the wall clock with
   the time the file system wrote for another process's lock folder - allowed by the rule (a time written somewhere),
   missing from the guard's list since 2026-12-06 (`test_durations_use_the_monotonic_clock.py` failed on it).
+- **upgrade-os `--old_kernels`: the kernel packages apt can no longer download are purged before a driver's module is
+  built.** After a release upgrade the previous release's kernel and headers stayed while their compiler went, so
+  DKMS failed on the old kernel and left the driver's package half configured. What is old is read (a versioned
+  `linux-*` package that `apt-cache policy` finds only in dpkg's status), the running kernel's packages are never
+  touched, nothing is removed when the running kernel is no package of the system; the step comes before
+  `configure` (and, with `--release`, before the release step). Apt only; refused with `--check` and `--system=no`.
+  `tests/cmeta_aops_basic_tests/test_upgrade_os.py` (+3).
+- **task/library-caches (new): the cache folders of a run's GPU libraries away from the home.** flashinfer, Triton,
+  TorchInductor, vLLM and CUDA's JIT compiler each have a variable for their cache folder, and a run on a shared
+  network home left them there. `cx task run library-caches [--place=auto|cmeta|tmp|home]` sets them for the steps
+  after it (`auto`: a cache entry of the task, or the temporary folder when cMeta's home is on a network file system -
+  read from /proc/mounts, `mount` or the drive type); `show` lists each folder and its size; `clean` empties only the
+  folders the task set (asked first, or `--yes`). The libraries, their variables and the network file systems are
+  data in its `_desc.yaml`. `tests/cmeta_aops_basic_tests/test_library_caches.py` (11).
+- **The README is short; two moved guides and SECURITY.md.** About 70 lines instead of 290: what the repository is,
+  the first commands ("Try it" keeps its name), and a table of where everything is. Nothing is lost:
+  `docs/cmeta-aops/first-commands.md` and `docs/cmeta-aops/status-and-goals.md` take the moved parts word for word;
+  the docs index takes the core concepts and the rule of new files (no copyright line); `SECURITY.md` says how to
+  report a vulnerability or a leaked secret (by e-mail, never a public issue); `llms.txt` and `CONTRIBUTING.md`
+  name them and the optional development log. Documentation only.
 - **Named syncs: a pair may say what it carries (`sensitivity:`), and a sensitive one is said, asked and kept one
   way.** The word takes cMeta's labels (public, general, confidential, highly-confidential, personal; another word is
   refused). Above general the pair is sensitive - a copy of what a site keeps for its people to a machine where a
@@ -117,6 +137,40 @@ All notable changes to cMeta AOps are documented here, newest first.
   read: an error that says the lines there are and how to go on (`--use.pip-torch.with.ver=<line>`,
   `--with.rocm_source=amd`). A line that is named, an index of one's own, the installed torch's line: as before.
   `--with.rocm_lines=10.0,7.2` limits the lines a run may take. Tests: `test_pip_torch_wheel_line.py`.
+- **setup: a range's version chosen goes into the request's words.** A range (`">=3.12"`) gets one version, chosen
+  by cMeta, but a tool's own install steps still read the range from the request's words: tool/python handed it to
+  the venv task, uv chose another Python, and the first run in a new home stopped with "version ... not found".
+  `upgrade.use_version_in_words` now puts the version chosen (or fallen back to) into the words before the install,
+  only when they still say what was asked. `tests/cmeta_aops_basic_tests/test_setup_range_in_words.py` (2).
+- **host: a public address may say which answers are right (`server: public_expected_status`).** A site behind a
+  sign-in proxy answers 401 to a request without a sign-in; `cx host status` read it as `http 401`. With the key -
+  one status or a list - those answers and only those read `works` (a 200 too reads `http 200` if it is not listed);
+  the row keeps `http_status`. A server without the key is checked as before; `expected_status` stays the check on
+  the host itself. `tests/cmeta_aops_basic_tests/test_host_public_urls.py`.
+- **upgrade-os `--release`: the next release of Ubuntu with do-release-upgrade, detached and followed.**
+  `--release` (or `=lts`) the next LTS, `--release=normal` the next release; the release is first brought up to date
+  (a reboot due stops the run there, or reboots with `--reboot`), then `do-release-upgrade -f
+  DistUpgradeViewNonInteractive` runs in a session of its own (setsid + nohup, its log in /var/log, its pid and exit
+  code in /run) so that a dropped ssh does not stop it; the task follows it, and a second run follows the same run.
+  No new release offered: said, not a failure. Ubuntu only; not with `--check`. `test_upgrade_os.py` (+5), the
+  README's "The next release".
+- **host: a gate for the connections through a jump host; why a login failed; `cx host wait`; screens without
+  cMeta.** `access: gate:` in a jump host's record (gap, per_minute, max_wait) paces cMeta's new connections through
+  it (`files/gate.py` before the jump's ssh in the ProxyCommand, one lock for every cx process of the machine) - an
+  access machine had shut out a burst of logins for ten minutes. A status of many hosts behind one jump asks the
+  jump's status once; a failed login keeps ssh's own last line (`why`). `cx host wait <host> --until="<condition>"`
+  loops on the host itself (one login, retried when lost; exit 3 at the timeout). `cx host screens` on a host without
+  cMeta lists the system Screen's sessions, or says neither is there (exit 2). `tests/test_gate.py`,
+  `tests/test_host_wait.py`, `tests/test_screens_without_cx.py`, `test_jump_host.py` (+3).
+- **CUDA on a Jetson; setup installs one version for a range; build-pytorch asks for its CMake.** tool/cuda reads a
+  driver without nvidia-smi from its CUDA library and the Jetson Linux release and SoC from the system (`tegra`);
+  tool/nvcc takes NVIDIA's linux-aarch64 archives for a Jetson and knows, as data, which CUDA versions each Jetson
+  Linux runs (with cuda_compat), refusing the others with the reason; tool/lib-cuda prefers cuda_compat's libraries;
+  targets name their device files (`devices:`) and detect-targets says which refuse the user and what to do;
+  tool/pip-torch stops a CUDA run on a Jetson before installing server wheels and names NVIDIA's wheels and the other
+  ways. task/setup installs ONE version for a range (the tool's default when in it, else the newest listed, the
+  choice said). program/build-pytorch takes the CMake each PyTorch release asks for (data). `test_jetson_cuda.py`
+  (new), `test_build_components.py`, `test_tool_versions.py`.
 - **host: a command whose output is captured gets no input.** On Windows, two `ssh.exe` at once that read one
   console do not end when their remote commands have ended. A server that runs in a console window (the cserver)
   handed that console to every command the host category started with captured output - `cx host run --capture`,
@@ -125,6 +179,12 @@ All notable changes to cMeta AOps are documented here, newest first.
   never tried. Such a command now gets the null device as its input, as the status checks already had. A command
   that names its input in its own text (a script for the host's shell, an archive) keeps it; a command at a
   terminal is unchanged. Tests: `test_host_captured_command_has_no_input.py`.
+- **host: `access: jump:` - a host reached through another ssh host.** A bastion that lets no shell in (a
+  testbed's access machine answers every login with "use ssh -J") is named by the host's record; every command that
+  builds its ssh from the host (run, ssh, probe, push, sync) goes through a `ProxyCommand` made from the jump host's
+  own record (its key resolved here, its user, port and options) - `ssh -J` gives the jump no key. Its status: the
+  jump's first, then a login through it. Refused with the reason: a jump not found, not ssh, with a jump of its own,
+  or a path that needs quotes. `tests/test_jump_host.py` (4).
 - **tool/cuda: the versions of a driver whose nvidia-smi has no `--version`.** NVIDIA driver 535 does not know the
   option, so the detection read nothing and a run on `cuda` stopped with "no NVIDIA GPU". The detection now falls
   back to nvidia-smi's plain table, and the driver's and CUDA's versions are read from its header line
