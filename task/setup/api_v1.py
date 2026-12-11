@@ -37,6 +37,7 @@ class CTask(InitCTask):
     lookup_versions = upgrade.lookup_versions
     newest_allowed = upgrade.newest_allowed
     resolve_version = upgrade.resolve_version
+    version_in_range = upgrade.version_in_range
     fallback_version = upgrade.fallback_version
     describe_channels = upgrade.describe_channels
     find_latest = upgrade.find_latest
@@ -1002,6 +1003,26 @@ class CTask(InitCTask):
             r = self.check_disk_space(ctx, 'install', kwargs_copy)
             if self.cm.catch_error(r): return r
 
+            # A range or a pattern (">=3.27"): one version in it is installed - the one cMeta knows when it is in
+            # the range, else the newest listed in it; the entry then records that version (2026-12-06)
+            version_range = None
+            if upgrade.is_version_range(version) and not upgrade_requested:
+                chosen, where = self.version_in_range(ctx, kwargs_copy['tool_read'], kwargs_copy, version)
+                if chosen:
+                    if con:
+                        print ('')
+                        print (f'{space}INFO: version "{version}" of "{kwargs_copy["tool_read"].get("artifact_print_name") or name}": '
+                               f'{chosen} is installed ({where})')
+                    version_range = {'from': version, 'to': chosen}
+                    version = chosen
+                    kwargs_copy['version'] = chosen
+                    kwargs_copy.update(upgrade.split_version(chosen))
+                    # the tool's install_uses read the request's own words ({{params.version}}: the venv task of
+                    # tool/python) - they install the version chosen too, not the range (2026-12-07: ">=3.12" chose
+                    # 3.14.10 within the tool's latest_limits, the venv task got the range and uv made 3.15.2:
+                    # "version 3.14.10 not found" at the first run in a new home, the second run took that venv)
+                    upgrade.use_version_in_words(ctx, version_range['from'], chosen)
+
             # Attempt to install tool
 
             r = self.install_tool(ctx, result, **kwargs_copy)
@@ -1013,10 +1034,21 @@ class CTask(InitCTask):
                 other = self.fallback_version(ctx, kwargs_copy, r.get('error'))
                 if other:
                     version_fallback = {'from': version, 'to': other, 'why': r.get('error') or 'the install failed'}
+                    upgrade.use_version_in_words(ctx, version, other)
                     version = other
                     kwargs_copy['version'] = other
                     kwargs_copy.update(upgrade.split_version(other))
-                    r = self.install_tool(ctx, result, **kwargs_copy)
+
+                    # that version installed before, in an entry of its own: its installation detected again, not a
+                    # new download and one more copy on every run (FastFlowLM, 2026-11-29: "latest" was a release the
+                    # tool could not install, and 1.0.7 went into a new entry at each run)
+                    reused = upgrade.cached_installation(self, ctx, kwargs_copy, other)
+                    if reused:
+                        if con:
+                            print (f'{space}INFO: version {other} is installed in the cache already - {reused}')
+                        r = {'return': 0, 'found_path': reused}
+                    else:
+                        r = self.install_tool(ctx, result, **kwargs_copy)
 
             if not ignore_install_errors and self.cm.catch_error(r): return r
 
@@ -1029,7 +1061,7 @@ class CTask(InitCTask):
                 install_declined = r['error']
 
             _update_params = r.get('_update_params')
-            if version_fallback and r['return'] == 0 and not r.get('failed', False):
+            if (version_fallback or version_range) and r['return'] == 0 and not r.get('failed', False):
                 _update_params = dict(_update_params or {}, version = version)
 
             # A custom install may report the space it took at its peak (archive + unpacked tree)
@@ -1263,6 +1295,7 @@ class CTask(InitCTask):
             return r
 
         tool_api_code = r['tool_api_code']
+        tool_api_code2 = r.get('tool_api_code2')
         desc = r.get('desc') or {}
 
         # The features of a reused result are completed from the tool's current _desc.yaml: a key the
@@ -1288,7 +1321,17 @@ class CTask(InitCTask):
             )
             if self.cm.catch_error(r): return r
 
-            if 'result' in r: 
+            if 'result' in r:
+                result = r['result']
+                _result['result'] = result
+
+        # The hook of a package's own tool under a generic one (tool/pip-vllm under tool/pip), after the generic one's,
+        # as init2 and check_params2: what it exports for the steps that follow, also when the entry is reused
+        if tool_api_code2 and hasattr(tool_api_code2, 'finish_dynamic_result') and callable(getattr(tool_api_code2, 'finish_dynamic_result')):
+            r = tool_api_code2.finish_dynamic_result(ctx, result, params)
+            if self.cm.catch_error(r): return r
+
+            if 'result' in r:
                 result = r['result']
                 _result['result'] = result
 

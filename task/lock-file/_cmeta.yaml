@@ -1,0 +1,19 @@
+artifact: 03f2a668e7a44155
+category: task,c36be4b9314a45e0
+authors: Grigori Fursin
+creation_timestamp: '2026-12-03T13:44:22.343936+00:00'
+generator:
+  method: agent
+  agent: Claude Code 2.1.332
+  via: cmeta 0.46.0
+  by: Grigori Fursin
+note: 'A file or a folder locked for the holders of a key (a person''s, or a team''s: every holder opens it), with
+  no passphrase to lock and one to unlock; for backups first.'
+tags:
+- lock
+- protection
+- backup
+- keys
+uses_categories:
+  category: category,dd9ea50e7f76467f
+  task: task,c36be4b9314a45e0

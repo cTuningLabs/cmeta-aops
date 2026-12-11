@@ -433,6 +433,22 @@ def test_build_pytorch_declares_the_oneapi_release_of_each_pytorch_and_asks_it_b
     assert "use.setdefault(tool, {})['version'] = r['version']" in src
 
 
+@pytest.mark.parametrize('built, asked, version', [
+    ('2.11.0', '', '>=3.27'),                   # PyTorch 2.8 ... asks CMake 3.27 (its CMakeLists.txt)
+    ('2.15.0', '', '>=3.27'),
+    ('2.8.0', '', '>=3.27'),
+    ('2.7.1', '', '>=3.18'),
+    ('2.11.0', '4.1.2', None),                  # a version the request names is taken as asked
+    ('', '', None),                             # a branch: what the machine has
+])
+def test_every_build_asks_the_cmake_its_cmakelists_asks_for(build, pytorch, built, asked, version):
+    # a system's older CMake (Debian 11's 3.18 on a Jetson) failed only at the configuration, after the whole clone
+    r = build.toolkit_request(pytorch['toolkits']['all']['cmake'], built, asked, _version_matches)
+    assert r['version'] == version
+    src = (REPO_ROOT / 'program' / 'build-pytorch' / 'api_v1.py').read_text(encoding = 'utf-8')
+    assert "if target != 'all' and target not in compute:" in src
+
+
 @pytest.mark.parametrize('built, versions, older', [
     ('2.15.0', ['32.0.101.8804'], ['32.0.101.8804']),                       # older than the one Intel names
     ('2.15.0', ['32.0.101.9033'], []),                                      # the named one itself

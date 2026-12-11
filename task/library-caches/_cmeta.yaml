@@ -1,0 +1,22 @@
+artifact: 49deaf0918e1483a
+category: task,c36be4b9314a45e0
+authors: Grigori Fursin
+creation_timestamp: '2026-12-11T07:18:13.984572+00:00'
+desc: The cache folders of the GPU libraries of a run (flashinfer, Triton, TorchInductor, vLLM, CUDA) in a cMeta cache
+  entry or the temporary folder instead of the home - set for the steps after it, shown, emptied.
+generator:
+  method: agent
+  agent: Claude Code 2.1.341
+  via: cmeta 0.46.0
+  by: Grigori Fursin
+tags:
+- library-caches
+- cache
+- env
+- gpu
+- flashinfer
+- triton
+- vllm
+- cuda
+uses_categories:
+  cache: cache,1ebdcc1cc30c4022

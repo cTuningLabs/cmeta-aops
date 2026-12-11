@@ -1,0 +1,40 @@
+authors: Grigori Fursin
+
+# The base programs of a Linux (or other POSIX) system that a cMeta script relies on before any tool of its own: bash,
+# sudo, the GNU coreutils (mkdir, install, tee, base64, mktemp, nproc, sort, timeout ...), procps (ps, pgrep, pkill),
+# sed, grep, awk, hostname, id - and, when the system has them, systemctl, script (util-linux). They come with every
+# Debian / Ubuntu / Fedora system (its essential packages) and are not installed by this tool: it checks them and says
+# where each one is.
+#
+# Found: bash (its version is the tool's). The features (api_v1.py): paths.<program> for every program present, and
+# missing: the required ones that are not there. A task that runs scripts on a host - make-slurm-cluster on every node
+# - asks this tool first, so that a script never stops half way at a "command not found".
+#
+#   cx tool setup posix-base -j            # paths of bash, sudo, pgrep ... and what is missing
+
+names:
+  - bash
+
+extra_paths:
+  linux:
+    - /usr/bin
+    - /bin
+
+match_version:
+  - regex: 'version (\d+\.\d+\.\d+)'
+    group: 1
+
+cmd_get_version: '{{tool_path}} --version'
+
+# The programs checked: required (the scripts stop without them) and optional (used when there)
+programs_required: [bash, sudo, sh, env, mkdir, install, tee, cat, rm, touch, chown, base64, mktemp, sort, sleep, timeout,
+                    tr, nproc, id, ps, pgrep, pkill, sed, grep, awk, hostname]
+programs_optional: [systemctl, script, setsid, curl]
+
+not_needed_on:
+  windows: 'the base of a POSIX system: Windows scripts of cMeta are PowerShell or cmd'
+
+install_help_text: |
+  A base program of the system is missing (see "missing" in the features of "cx tool setup posix-base -j"): install
+  the system's essential packages (Debian / Ubuntu: coreutils procps sed grep gawk sudo hostname; Fedora: coreutils
+  procps-ng sed grep gawk sudo hostname).

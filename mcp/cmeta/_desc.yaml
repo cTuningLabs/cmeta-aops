@@ -1,0 +1,25 @@
+title: cMeta on this machine
+what: This cMeta as an MCP server. A harness starts it as its own child program and talks to it through the
+  child's standard input and output - no port, nothing listens. Read only.
+
+# child: started by the harness (cx mcp serve cmeta). A "remote" artifact describes somebody else's server by its
+# address; a "record" is what was registered on a machine.
+kind: child
+server_name: cmeta
+
+# The text a harness is given about this server, and the tools it offers. The code keeps the functions: a name
+# here can only choose among them (cx mcp tools), never add one.
+guide: guide.md
+tools: [whoami, repositories, categories, search, artifacts, get, files, file, graph, records]
+
+# What a plain session reads: nothing labelled above this (the machine's local repository and secrets included).
+# A repository without a label is public on a machine that sets no default, so name the repositories
+# (repos: [a, b], or cx mcp connect --repos=a,b) to keep a session to them. What a session reads goes to its AI
+# provider.
+ceiling: general
+repos: []
+read_only: true
+
+# Written into each harness's skills beside the server (cx mcp connect), taken out with it.
+skill: skill
+skill_name: cmeta

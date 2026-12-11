@@ -13,6 +13,11 @@ copyright: 2025-2026 Grigori Fursin and cTuning Labs. See the COPYRIGHT and LICE
 #   cx task run upgrade-os --full --autoremove       # apt: dist-upgrade, then drop what nothing needs
 #   cx task run upgrade-os --reboot                  # reboot at the end when the OS asks for it
 #   cx task run upgrade-os --dry_run                 # the commands, nothing runs
+#   cx task run upgrade-os --release --reboot        # Ubuntu: the next LTS (do-release-upgrade), then its reboot
+#   cx task run upgrade-os --release --old_kernels   # again after that reboot: the previous release's kernels purged
+#                                                    # (apt can no longer download them), never the running kernel's
+#   cx task run upgrade-os --release --remove_dkms   # apt: the packages of DKMS modules (a driver's *-dkms) removed
+#                                                    # first, so that no module build stops a new kernel's package
 #
 # Root: the system steps run with "sudo -n" (never a hidden prompt) unless the run is interactive (a terminal,
 # not -q), where sudo may ask once; without passwordless sudo a non-interactive run says so and stops. On a
@@ -21,6 +26,10 @@ copyright: 2025-2026 Grigori Fursin and cTuning Labs. See the COPYRIGHT and LICE
 # This task is never memoized (cache: False): every run is a real run.
 
 cache: False
+
+# --release takes lts or normal, and also comes bare (the next LTS): the task category lets it
+cli_params:
+  release: {type: str, bare: 'the next LTS (as --release=lts)'}
 
 uses:
   - task: runner,1e48cc0c5f6041a5

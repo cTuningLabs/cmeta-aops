@@ -55,3 +55,8 @@ probe:
 # a template without that overlay stops the run and says so. In another kind of instance, and for a target that
 # declares nothing here, the instance is a CPU one
 instance_overlay: [docker, podman]
+
+# The device files this target is used through (globs per OS): detect-targets says which of them refuse this user
+# and why - their group, often video or render with mode 0660, which the user must join (a new login after)
+devices:
+  linux: ['/dev/kfd', '/dev/dri/renderD*']

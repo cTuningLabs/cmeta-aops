@@ -159,6 +159,27 @@ def test_the_homes_and_repositories_to_reindex(sync, tmp_path):
     assert sync.reindex_targets(plan, {'local'})[0]['home'] == '/srv/home-x'
     assert sync.reindex_targets(plan, set()) == []
     assert sync.reindex_targets(dict(plan, reindex=False), {'local'}) == []
+    # a remote home that names its cx (2026-12-11): the target carries it; one that names none carries no such key
+    assert 'cx' not in sync.reindex_targets(plan, {'local'})[0]
+    plan['destination'] = dict(plan['destination'], cx='~/SITE-venv/bin/cx')
+    assert sync.reindex_targets(plan, {'local'})[0]['cx'] == '~/SITE-venv/bin/cx'
+
+
+def test_an_endpoint_on_a_host_may_name_the_cx_of_its_home(sync, tmp_path):
+    # (2026-12-11) a home served by a Python of its own beside it is reindexed by that cx alone: the endpoint says it
+    stub = types.SimpleNamespace(access=lambda *a, **k: {'host_uid': 'u1', 'target': 't', 'cmd': 'ssh', 'repos': ''})
+    vm = 'host,e4e49c251c814f6d::my-vm,f074914e5be0408b'
+    e = sync.CTask.endpoint(stub, {}, {'host': vm, 'path': '~/SITE/repos/r1', 'cx': '~/SITE-venv/bin/cx'}, None)
+    assert e['cx'] == '~/SITE-venv/bin/cx' and e['path'] == ':sftp:SITE/repos/r1' and e['remote']
+    assert sync.CTask.endpoint(stub, {}, {'host': vm, 'path': '~/SITE/repos/r1', 'cx': '/opt/site/bin/cx'}, None)['cx'] == '/opt/site/bin/cx'
+    # an endpoint that names none is what it was: no such key
+    assert 'cx' not in sync.CTask.endpoint(stub, {}, {'host': vm, 'path': '~/SITE/repos/r1'}, None)
+    for wrong in ('bin/cx', '~/a/../cx', '~/$HOME/cx', '~/a b/cx'):
+        with pytest.raises(ValueError, match='cx is a path on the host'):
+            sync.CTask.endpoint(stub, {}, {'host': vm, 'path': '~/SITE/repos/r1', 'cx': wrong}, None)
+    # here the sync reindexes with its own engine: a local endpoint takes no cx
+    with pytest.raises(ValueError, match='cx is for an endpoint on a host'):
+        sync.CTask.endpoint(stub, {}, {'host': 'local', 'path': str(tmp_path), 'cx': '~/x/bin/cx'}, None)
 
 
 # a real run of 2026-11-17 with --conflict-resolve newer (the names made generic): one file whose newer copy is the

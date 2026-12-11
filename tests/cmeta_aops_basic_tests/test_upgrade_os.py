@@ -25,18 +25,19 @@ def cmd_of(steps, name):
 
 def test_ubuntu_apt(up):
     steps = up["plan"]("linux", {"id": "ubuntu", "package_manager": "apt-get"})
-    assert names(steps) == ["update", "mounts aside", "configure", "upgrade", "kept back?", "mounts back", "reboot?"]
+    assert names(steps) == ["update", "mounts aside", "dkms?", "configure", "upgrade", "kept back?", "mounts back", "dkms why?", "reboot?"]
     assert cmd_of(steps, "update") == "apt-get update"
     assert cmd_of(steps, "upgrade").endswith(" upgrade") and "DEBIAN_FRONTEND=noninteractive" in cmd_of(steps, "upgrade")
     assert cmd_of(steps, "configure").endswith("dpkg --configure -a --force-confdef --force-confold")
     assert cmd_of(steps, "reboot?") == "test -f /var/run/reboot-required"
-    update, aside, configure, upgrade, kept, back, probe = steps
+    update, aside, dkms, configure, upgrade, kept, back, why, probe = steps
+    assert dkms[3] == "dkms?" and dkms[2] is False and why[3] == "diagnose" and why[2] is False      # probes, no sudo
     assert update[2] is True and upgrade[2] is True and probe[2] is False and probe[3] == "reboot?" and probe[4] == (0,)
     assert kept[1] == "apt list --upgradable" and kept[2] is False and kept[3] == "kept?"      # a probe, no sudo
     assert aside[2] is True and back[2] is True and back[3] == "restore"
 
     steps = up["plan"]("linux", {"package_manager": "apt-get"}, full = True, autoremove = True)
-    assert names(steps) == ["update", "mounts aside", "configure", "upgrade", "autoremove", "mounts back", "reboot?"]
+    assert names(steps) == ["update", "mounts aside", "dkms?", "configure", "upgrade", "autoremove", "mounts back", "dkms why?", "reboot?"]
     assert cmd_of(steps, "upgrade").endswith(" dist-upgrade") and cmd_of(steps, "autoremove").endswith(" autoremove")
 
     # --check: apt refreshes its index (root), then lists; no upgrade, no reboot probe
@@ -64,8 +65,8 @@ def test_other_linux_package_managers(up):
 
 def test_firmware_and_brew_on_linux(up):
     steps = up["plan"]("linux", {"package_manager": "apt-get", "brew_present": True}, firmware = True)
-    assert names(steps) == ["update", "mounts aside", "configure", "upgrade", "kept back?", "mounts back", "reboot?",
-                            "brew upgrade", "firmware refresh", "firmware update"]
+    assert names(steps) == ["update", "mounts aside", "dkms?", "configure", "upgrade", "kept back?", "mounts back", "dkms why?",
+                            "reboot?", "brew upgrade", "firmware refresh", "firmware update"]
     assert cmd_of(steps, "firmware update") == "fwupdmgr update -y" and cmd_of(steps, "brew upgrade") == "brew update && brew upgrade"
     assert next(s for s in steps if s[0] == "firmware update")[2] is True            # fwupd needs root over ssh
     steps = up["plan"]("linux", {"package_manager": "apt-get"}, firmware = True, check = True, system = False, apps = False)
@@ -130,9 +131,9 @@ def test_a_failed_upgrade_still_puts_the_file_mounts_back(up, monkeypatch):
     r = task.run(ctx, full = True)
 
     assert r["return"] == 1 and "upgrade failed" in r["error"]
-    assert [s["name"] for s in r["steps"]] == ["update", "mounts aside", "configure", "upgrade", "mounts back"]
-    assert "file-mounts.sh" in ran[1] and ran[1].endswith(" aside") and "file-mounts.sh" in ran[-1] and ran[-1].endswith(" back")
-    assert all(line.startswith("sudo -n ") for line in ran)
+    assert [s["name"] for s in r["steps"]] == ["update", "mounts aside", "dkms?", "configure", "upgrade", "mounts back", "dkms why?"]
+    assert "file-mounts.sh" in ran[1] and ran[1].endswith(" aside") and "file-mounts.sh" in ran[-2] and ran[-2].endswith(" back")
+    assert all(line.startswith("sudo -n ") for line in ran if "dkms status" not in line)      # the DKMS probes need no root
 
 
 def test_what_a_plain_upgrade_kept_back(up, monkeypatch):
@@ -222,3 +223,502 @@ def test_sudo_rule(up):
     assert up["with_sudo"]("apt-get update", True, interactive = True) == "sudo apt-get update"
     assert up["with_sudo"]("brew upgrade", False, interactive = False) == "brew upgrade"
     assert up["truthy"]("true") and up["truthy"]("1") and not up["truthy"]("no") and not up["truthy"](None)
+
+
+def release_task(up, monkeypatch, answers, ran):
+    """A task whose commands are answered from a table (the first key found in the line), nothing run."""
+    import types
+    monkeypatch.setattr(up["os"], "geteuid", lambda: 1000, raising=False)
+
+    def run(line, **kw):
+        ran.append(line)
+        for key, answer in answers.items():
+            if key in line:
+                return {"returncode": answer[0], "stdout": answer[1], "stderr": ""}
+        return {"returncode": 0, "stdout": "", "stderr": ""}
+
+    task = up["CTask"].__new__(up["CTask"])
+    task.cm = types.SimpleNamespace(utils = types.SimpleNamespace(sys = types.SimpleNamespace(run = run)))
+    task.logger = None
+    ctx = {"control": {"con": False, "quiet": True},
+           "tasks": {"global": {"host": {"os": {"uname": "linux"}, "os_extra": {"id": "ubuntu", "package_manager": "apt-get"}}}}}
+    return task, ctx
+
+
+def test_release_plan(up):
+    """--release on Ubuntu: this release up to date (dist-upgrade), a due reboot first, the upgrader and its Prompt,
+    the offer, do-release-upgrade detached and followed, the file mounts back, the release after, the reboot probe."""
+    steps, why = up["plan_release"]({"id": "ubuntu", "package_manager": "apt-get"})
+    assert why is None
+    assert names(steps) == ["release before", "update", "mounts aside", "dkms?", "configure", "upgrade", "reboot first?", "upgrader",
+                            "prompt", "release?", "release upgrade", "mounts back", "dkms why?", "release after", "reboot?"]
+    assert cmd_of(steps, "upgrade").endswith(" dist-upgrade")
+    assert cmd_of(steps, "prompt") == "sed -i 's/^Prompt=.*/Prompt=lts/' /etc/update-manager/release-upgrades"
+    assert cmd_of(steps, "release?") == "do-release-upgrade -c"
+    run = cmd_of(steps, "release upgrade")
+    assert run.startswith("sh -c ") and "setsid nohup" in run and "DistUpgradeViewNonInteractive" in run
+    assert "/run/cmeta-upgrade-os-release" in run and "following it" in run
+    kinds = {s[0]: s[3] for s in steps}
+    assert kinds["mounts back"] == "restore" and kinds["reboot first?"] == "reboot-first?" and kinds["release?"] == "release?"
+    sudo = {s[0]: s[2] for s in steps}
+    assert sudo["release upgrade"] and sudo["prompt"] and not sudo["release?"] and not sudo["release before"]
+
+    steps, _ = up["plan_release"]({"id": "ubuntu", "package_manager": "apt"}, "normal", root = True)
+    assert "Prompt=normal" in cmd_of(steps, "prompt") and all(s[2] is False for s in steps)
+
+    assert up["plan_release"]({"id": "debian", "package_manager": "apt-get"})[1].startswith("--release: Ubuntu only")
+    assert up["plan_release"]({"id": "fedora", "package_manager": "dnf"})[0] == []
+    assert "lts (the next LTS" in up["plan_release"]({"id": "ubuntu", "package_manager": "apt-get"}, "devel")[1]
+
+
+def test_the_release_script_runs_in_sh(up):
+    """The detached run in plain sh: it starts do-release-upgrade (a stand-in here) in a session of its own, waits for
+    it, gives its exit code; a second run while one runs follows it instead of starting another."""
+    import os, shutil, subprocess, tempfile, pathlib
+    if os.name == "nt" or not shutil.which("sh") or not shutil.which("setsid"):
+        pytest.skip("a POSIX sh with setsid")
+    script = up["RELEASE_RUN"].replace("sleep 30", "sleep 1")
+    with tempfile.TemporaryDirectory() as d:
+        fake = pathlib.Path(d) / "do-release-upgrade"
+        fake.write_text("#!/bin/sh\necho upgrading; sleep 2; echo done; exit 7\n")
+        fake.chmod(0o755)
+        env = {"PATH": f"{d}:/usr/bin:/bin"}
+        p = subprocess.run(["sh", "-c", script.format(log = f"{d}/log", state = f"{d}/state")], capture_output = True,
+                           text = True, env = env, timeout = 60)
+        assert p.returncode == 7 and "do-release-upgrade runs" in p.stdout and "done" in p.stdout
+        assert not os.path.exists(f"{d}/state.pid")
+
+
+def test_release_reboot_first(up, monkeypatch):
+    """A reboot due after this release's own upgrade: do-release-upgrade would refuse - the steps stop there, the file
+    mounts go back, the result says so; with --reboot the host reboots."""
+    ran = []
+    task, ctx = release_task(up, monkeypatch, {"test -f /var/run/reboot-required": (0, ""),
+                                               "/etc/os-release": (0, "Ubuntu 24.04.3 LTS\n")}, ran)
+    r = task.run(ctx, release = True)
+    assert r["return"] == 0 and r["reboot_first"] is True and "run the same command again" in r["next"]
+    assert [s["name"] for s in r["steps"]] == ["release before", "update", "mounts aside", "dkms?", "configure", "upgrade",
+                                              "reboot first?", "mounts back"]
+    assert r["release_done"] is False
+    assert r["release_before"] == "Ubuntu 24.04.3 LTS" and not any("do-release-upgrade" in x for x in ran)
+    assert "rebooting" not in r
+
+    ran.clear()
+    r = task.run(ctx, release = "true", reboot = True)
+    assert r["rebooting"] is True and ran[-1] == "sudo -n shutdown -r now"
+
+
+def test_release_none_offered_and_done(up, monkeypatch):
+    """No new release offered: nothing upgraded, said, not a failure. Offered: upgraded, the release after read, the
+    reboot the upgrade asks for done with --reboot."""
+    ran = []
+    answers = {"test -f /var/run/reboot-required": (1, ""), "do-release-upgrade -c": (1, "Checking for a new Ubuntu release\nNo new release found.\n"),
+               "/etc/os-release": (0, "Ubuntu 24.04.3 LTS\n")}
+    task, ctx = release_task(up, monkeypatch, answers, ran)
+    r = task.run(ctx, release = True)
+    assert r["return"] == 0 and r["release_offered"] is None and "release_after" not in r
+    assert not any("setsid" in x for x in ran) and ran[-2].endswith(" back")
+    # the reboot probe still runs: this run's own update may have installed a new kernel
+    assert ran[-1] == "test -f /var/run/reboot-required" and r["reboot_required"] is False
+    answers["test -f /var/run/reboot-required"] = (0, "")
+    r = task.run(ctx, release = True)
+    assert r["return"] == 0 and r["reboot_first"] is True      # due before the release check: reboot first, as before
+    assert ran.count("test -f /var/run/reboot-required") == 3    # the reboot probe is not asked again after "reboot first"
+
+    ran.clear()
+    state = {"upgraded": False}
+
+    def after(line, **kw):
+        ran.append(line)
+        if "setsid" in line:
+            state["upgraded"] = True
+            return {"returncode": 0, "stdout": "", "stderr": ""}
+        if "do-release-upgrade -c" in line:
+            return {"returncode": 0, "stdout": "New release '26.04.1 LTS' available.\nRun 'do-release-upgrade' to upgrade to it.\n", "stderr": ""}
+        if "/etc/os-release" in line:
+            return {"returncode": 0, "stdout": "Ubuntu 26.04.1 LTS\n" if state["upgraded"] else "Ubuntu 24.04.3 LTS\n", "stderr": ""}
+        if "reboot-required" in line:
+            return {"returncode": 0 if state["upgraded"] else 1, "stdout": "", "stderr": ""}
+        return {"returncode": 0, "stdout": "", "stderr": ""}
+
+    task.cm.utils.sys.run = after
+    r = task.run(ctx, release = "lts", reboot = True)
+    assert r["return"] == 0 and r["release_offered"] == "26.04.1 LTS"
+    assert r["release_before"] == "Ubuntu 24.04.3 LTS" and r["release_after"] == "Ubuntu 26.04.1 LTS"
+    assert r["reboot_required"] is True and r["rebooting"] is True and ran[-1] == "sudo -n shutdown -r now"
+    assert any(x.startswith("sudo -n sh -c ") and "setsid" in x for x in ran)
+    assert r["release_done"] is True and not any("dkms status" in x for x in ran[ran.index(next(x for x in ran if "setsid" in x)):])
+
+
+def test_release_refused(up, monkeypatch):
+    ran = []
+    task, ctx = release_task(up, monkeypatch, {}, ran)
+    r = task.run(ctx, release = True, check = True)
+    assert r["return"] == 1 and "not with --check" in r["error"]
+    ctx["tasks"]["global"]["host"]["os_extra"] = {"id": "rhel", "package_manager": "dnf"}
+    r = task.run(ctx, release = True)
+    assert r["return"] == 1 and "Ubuntu only" in r["error"] and ran == []
+    r = task.run(ctx, release = "no")             # --release=no: the usual upgrade
+    assert r["return"] == 0 and "release_offered" not in r and any("dnf" in x for x in ran)
+    ctx["tasks"]["global"]["host"]["os"]["uname"] = "darwin"
+    r = task.run(ctx, release = True)
+    assert r["return"] == 1 and "not darwin" in r["error"]
+
+
+
+def test_old_kernels_only_when_asked(up):
+    """--old_kernels (apt): the step "old kernels" after the file mounts are aside and before "configure", in the plain
+    plan and in the plan of --release (ahead of "release?"); never by default, never for another package manager."""
+    import shlex
+    plain = names(up["plan"]("linux", {"id": "ubuntu", "package_manager": "apt-get"}))
+    assert "old kernels" not in plain
+    assert "old kernels" not in names(up["plan_release"]({"id": "ubuntu", "package_manager": "apt-get"})[0])
+
+    steps = up["plan"]("linux", {"id": "ubuntu", "package_manager": "apt-get"}, old_kernels = True)
+    assert names(steps) == ["update", "mounts aside", "dkms?", "old kernels", "configure", "upgrade", "kept back?", "mounts back",
+                            "dkms why?", "reboot?"]
+    step = next(s for s in steps if s[0] == "old kernels")
+    assert step[1] == "sh -c " + shlex.quote(up["OLD_KERNELS"]) and step[2] is True and step[3] == "system"
+    assert names(up["plan"]("linux", {"package_manager": "apt"}, old_kernels = True, root = True))[3] == "old kernels"
+    assert "old kernels" not in names(up["plan"]("linux", {"package_manager": "dnf"}, old_kernels = True))
+    assert names(up["plan"]("linux", {"package_manager": "apt-get"}, check = True, old_kernels = True)) == ["update", "check"]
+
+    steps, why = up["plan_release"]({"id": "ubuntu", "package_manager": "apt-get"}, old_kernels = True)
+    assert why is None
+    assert names(steps)[:7] == ["release before", "update", "mounts aside", "dkms?", "old kernels", "configure", "upgrade"]
+    assert names(steps).index("old kernels") < names(steps).index("release?")
+
+
+def test_old_kernels_refused_where_it_cannot_be_done(up, monkeypatch):
+    ran = []
+    task, ctx = release_task(up, monkeypatch, {}, ran)
+    r = task.run(ctx, old_kernels = True, check = True)
+    assert r["return"] == 1 and "not with --check" in r["error"]
+    r = task.run(ctx, old_kernels = True, system = "no")
+    assert r["return"] == 1 and "--system=no" in r["error"]
+    ctx["tasks"]["global"]["host"]["os_extra"] = {"id": "fedora", "package_manager": "dnf"}
+    r = task.run(ctx, old_kernels = "yes")
+    assert r["return"] == 1 and "apt only" in r["error"] and "fedora (dnf)" in r["error"] and ran == []
+
+    # asked on Ubuntu: the step runs between the file mounts and "configure"
+    ctx["tasks"]["global"]["host"]["os_extra"] = {"id": "ubuntu", "package_manager": "apt-get"}
+    r = task.run(ctx, old_kernels = "true")
+    assert r["return"] == 0
+    assert [s["name"] for s in r["steps"]][:5] == ["update", "mounts aside", "dkms?", "old kernels", "configure"]
+    assert r["steps"][3]["cmd"].startswith("sudo -n sh -c ")
+
+
+# Stand-ins for the commands the script asks (made-up kernels): what dpkg has installed, what apt can still download
+OLD_KERNELS_FAKES = {
+    "uname": "#!/bin/sh\necho 7.7.0-20-generic\n",
+    "dpkg-query": """#!/bin/sh
+for a in "$@"; do last="$a"; done
+if [ "$last" = 'linux-*' ]; then
+  printf '%s\\n' 'ii  linux-image-7.7.0-20-generic' 'ii  linux-headers-7.7.0-20' 'ii  linux-headers-7.7.0-20-generic' \\
+    'ii  linux-image-6.6.0-10-generic' 'ii  linux-headers-6.6.0-10' 'ii  linux-headers-6.6.0-10-generic' \\
+    'ii  linux-modules-6.6.0-10-generic' 'ii  linux-image-6.6.0-9-generic' 'rc  linux-image-6.5.0-1-generic' \\
+    'ii  linux-image-generic' 'ii  linux-firmware'
+elif [ -z "$NOT_PACKAGED" ]; then
+  echo 'ii '
+fi
+""",
+    "apt-cache": """#!/bin/sh
+echo "$2:"; echo "  Installed: 1.0"; echo "  Version table:"; echo " *** 1.0 100"
+case "$2" in *-6.6.0-10*) [ -n "$ALL_THERE" ] && echo "        500 http://archive.example.org/ubuntu next/main amd64 Packages";;
+                *) echo "        500 http://archive.example.org/ubuntu next/main amd64 Packages";; esac
+echo "        100 /var/lib/dpkg/status"
+""",
+    "apt-get": "#!/bin/sh\necho \"$DEBIAN_FRONTEND $*\" >> \"$PURGED\"\n",
+}
+
+
+def test_the_old_kernels_script_runs_in_sh(up):
+    """The script in plain sh with stand-ins: it purges only what apt can no longer download and never the running
+    kernel's packages; nothing when the running kernel is no package, or when every kernel can still be downloaded."""
+    import os, shutil, subprocess, tempfile, pathlib
+    if os.name == "nt" or not shutil.which("sh") or not shutil.which("awk") or not shutil.which("grep"):
+        pytest.skip("a POSIX sh with awk and grep")
+    with tempfile.TemporaryDirectory() as d:
+        for name, text in OLD_KERNELS_FAKES.items():
+            fake = pathlib.Path(d) / name
+            fake.write_text(text)
+            fake.chmod(0o755)
+        purged = pathlib.Path(d) / "purged"
+
+        def go(**extra):
+            env = {"PATH": f"{d}:/usr/bin:/bin", "PURGED": str(purged), **extra}
+            return subprocess.run(["sh", "-c", up["OLD_KERNELS"]], capture_output = True, text = True, env = env, timeout = 60)
+
+        p = go()
+        assert p.returncode == 0, p.stderr
+        assert purged.read_text().split() == ["noninteractive", "purge", "-y", "linux-image-6.6.0-10-generic", "linux-headers-6.6.0-10",
+                                              "linux-headers-6.6.0-10-generic", "linux-modules-6.6.0-10-generic"]
+        assert "never the running kernel's (7.7.0-20-generic)" in p.stdout
+
+        purged.unlink()
+        p = go(NOT_PACKAGED = "1")
+        assert p.returncode == 0 and "no kernel removed" in p.stdout and not purged.exists()
+        p = go(ALL_THERE = "1")
+        assert p.returncode == 0 and "no kernel to remove" in p.stdout and not purged.exists()
+
+
+# What DKMS_PROBE prints (made-up module, packages and kernels): one module installed for the running kernel only, a
+# second kernel's headers there, another module only added; both forms of "dkms status"
+DKMS_SEEN = """@@STATUS exampledrv/1.2.3-4, 7.7.0-20-generic, x86_64: installed
+@@STATUS otherdrv, 0.9, 7.7.0-20-generic, x86_64: installed (WARNING! Diff between built and installed module!)
+@@STATUS otherdrv, 0.9, 7.7.0-21-generic, x86_64: built
+@@STATUS handmade/2.0: added
+@@SRC exampledrv-1.2.3-4 exampledrv-dkms
+@@SRC otherdrv-0.9 otherdrv-dkms
+@@SRC handmade-2.0 
+@@SRC linux-headers-7.7.0-21 linux-headers-7.7.0-21
+@@HEADERS 7.7.0-20-generic
+@@HEADERS 7.7.0-21-generic
+@@RUNNING 7.7.0-20-generic
+@@MAKELOG /var/lib/dkms/exampledrv/1.2.3-4/build/make.log
+@@ERROR example.c:10:2: error: implicit declaration of function 'old_call'
+"""
+
+
+def test_what_dkms_has(up):
+    """The probe's lines read: per module its version, package, the kernels it is installed / built for, and the kernels
+    with headers it is missing on; the last build's log and errors. Nothing from a folder DKMS does not list."""
+    found = up["dkms_modules"](DKMS_SEEN)
+    mods = {m["module"]: m for m in found["modules"]}
+    assert set(mods) == {"exampledrv", "otherdrv", "handmade"}
+    assert mods["exampledrv"]["version"] == "1.2.3-4" and mods["exampledrv"]["package"] == "exampledrv-dkms"
+    assert mods["exampledrv"]["installed"] == ["7.7.0-20-generic"] and mods["exampledrv"]["missing"] == ["7.7.0-21-generic"]
+    assert mods["otherdrv"]["installed"] == ["7.7.0-20-generic"] and mods["otherdrv"]["built"] == ["7.7.0-21-generic"]
+    assert mods["handmade"]["package"] == "" and mods["handmade"]["installed"] == []
+    assert found["headers"] == ["7.7.0-20-generic", "7.7.0-21-generic"] and found["running"] == "7.7.0-20-generic"
+    assert found["make_log"].endswith("/exampledrv/1.2.3-4/build/make.log") and "implicit declaration" in found["errors"][0]
+    assert up["dkms_modules"]("") == {"modules": [], "headers": [], "running": "", "make_log": "", "errors": []}
+
+    before = up["dkms_said"](found)
+    assert len(before) == 1 and "--remove_dkms" in before[0] and "exampledrv 1.2.3-4 (package exampledrv-dkms)" in before[0]
+    after = up["dkms_said"](found, failed = True)
+    assert any("exampledrv 1.2.3-4 (package exampledrv-dkms) is not installed for the kernel(s) 7.7.0-21-generic" in x for x in after)
+    assert any(x.startswith("upgrade-os: the last DKMS build log: /var/lib/dkms/exampledrv/") for x in after)
+    assert after[-1].startswith("upgrade-os: next: run again with --remove_dkms (exampledrv-dkms otherdrv-dkms removed first)")
+    assert up["dkms_said"]({"modules": []}) == [] and up["dkms_said"](None, failed = True) == []
+
+
+def test_remove_dkms_only_when_asked(up):
+    """--remove_dkms (apt): the step "remove dkms" after the probe, before "old kernels" and "configure", in both plans;
+    never by default, never for another package manager or a check."""
+    import shlex
+    assert "remove dkms" not in names(up["plan"]("linux", {"package_manager": "apt-get"}))
+    steps = up["plan"]("linux", {"package_manager": "apt-get"}, remove_dkms = True, old_kernels = True)
+    assert names(steps)[:6] == ["update", "mounts aside", "dkms?", "remove dkms", "old kernels", "configure"]
+    step = next(s for s in steps if s[0] == "remove dkms")
+    assert step[1] == "sh -c " + shlex.quote(up["REMOVE_DKMS"]) and step[2] is True and step[3] == "dkms-remove"
+    assert "remove dkms" not in names(up["plan"]("linux", {"package_manager": "dnf"}, remove_dkms = True))
+    assert names(up["plan"]("linux", {"package_manager": "apt-get"}, check = True, remove_dkms = True)) == ["update", "check"]
+    steps, why = up["plan_release"]({"id": "ubuntu", "package_manager": "apt-get"}, remove_dkms = True)
+    assert why is None and names(steps)[3:6] == ["dkms?", "remove dkms", "configure"]
+
+
+def test_remove_dkms_refused_where_it_cannot_be_done(up, monkeypatch):
+    ran = []
+    task, ctx = release_task(up, monkeypatch, {}, ran)
+    r = task.run(ctx, remove_dkms = True, check = True)
+    assert r["return"] == 1 and "--remove_dkms: not with --check" in r["error"]
+    r = task.run(ctx, remove_dkms = True, system = "no")
+    assert r["return"] == 1 and "--system=no" in r["error"]
+    ctx["tasks"]["global"]["host"]["os_extra"] = {"id": "fedora", "package_manager": "dnf"}
+    r = task.run(ctx, remove_dkms = "yes")
+    assert r["return"] == 1 and "apt only" in r["error"] and ran == []
+
+
+def test_a_dkms_build_that_stops_the_upgrade(up, monkeypatch):
+    """2026-12-11: a module that does not build for the new kernel fails that kernel's package and the upgrade. The
+    probe says the modules before; after the failure the diagnosis names the module, the kernel and the way on, in the
+    result and its error; with --remove_dkms the packages go first and the upgrade passes."""
+    ran = []
+    answers = {"dkms status": (0, DKMS_SEEN), "Dpkg::Options": (100, ""), "/etc/os-release": (0, "Ubuntu 24.04.3 LTS\n"),
+               "test -f /var/run/reboot-required": (1, "")}
+    task, ctx = release_task(up, monkeypatch, answers, ran)
+    r = task.run(ctx, release = True)
+    assert r["return"] == 1 and [m["module"] for m in r["dkms"]] == ["exampledrv", "otherdrv", "handmade"]
+    assert [s["name"] for s in r["steps"]][-2:] == ["mounts back", "dkms why?"]
+    assert {m["module"] for m in r["dkms_missing"]} == {"exampledrv", "otherdrv", "handmade"}
+    assert "DKMS: exampledrv not installed for 7.7.0-21-generic" in r["error"] and "(--remove_dkms)" in r["error"]
+    assert r["next"].startswith("run again with --remove_dkms") and r["release_done"] is False
+    assert not any("do-release-upgrade" in x for x in ran)
+
+    # the packages removed first: what went is read from the step's own line; the upgrade then passes
+    ran.clear()
+    answers["Dpkg::Options"] = (0, "")
+    answers["apt-get remove"] = (0, "upgrade-os: the packages of DKMS modules go before the upgrade\n@@REMOVED exampledrv-dkms otherdrv-dkms\n")
+    answers["do-release-upgrade -c"] = (1, "No new release found.\n")
+    r = task.run(ctx, release = True, remove_dkms = True)
+    assert r["return"] == 0 and r["dkms_removed"] == ["exampledrv-dkms", "otherdrv-dkms"] and "dkms_missing" not in r
+    removal = next(x for x in ran if "apt-get remove" in x)
+    assert removal.startswith("sudo -n sh -c ") and ran.index(removal) < next(i for i, x in enumerate(ran) if "dpkg --configure" in x)
+
+    # the removal failing stops the run like any system step
+    answers["apt-get remove"] = (100, "")
+    r = task.run(ctx, release = True, remove_dkms = True)
+    assert r["return"] == 1 and "remove dkms failed" in r["error"]
+
+
+def test_a_release_upgrade_that_changed_nothing_fails(up, monkeypatch):
+    """do-release-upgrade can end with 0 and leave the release as it was: that is a failure, said with its log."""
+    ran = []
+    answers = {"test -f /var/run/reboot-required": (1, ""), "/etc/os-release": (0, "Ubuntu 24.04.3 LTS\n"),
+               "do-release-upgrade -c": (0, "New release '26.04.1 LTS' available.\n")}
+    task, ctx = release_task(up, monkeypatch, answers, ran)
+    r = task.run(ctx, release = True)
+    assert r["return"] == 1 and "release upgrade failed" in r["error"] and r["release_done"] is False
+    assert "still Ubuntu 24.04.3 LTS" in r["next"] and up["RELEASE_LOG"] in r["next"]
+
+
+def test_the_dkms_scripts_run_in_sh(up):
+    """The probe and the removal in plain sh with stand-ins (made-up module): the probe prints its tags and never fails;
+    the removal removes only what a package owns, says it, records it, and says when there is nothing."""
+    import os, shutil, subprocess, tempfile, pathlib
+    if os.name == "nt" or not shutil.which("sh") or not shutil.which("sed") or not shutil.which("grep"):
+        pytest.skip("a POSIX sh with sed and grep")
+    with tempfile.TemporaryDirectory() as d:
+        fakes = {"dkms": "#!/bin/sh\necho 'exampledrv/1.2.3, 7.7.0-20-generic, x86_64: installed'\n",
+                 "uname": "#!/bin/sh\necho 7.7.0-20-generic\n",
+                 "dpkg": "#!/bin/sh\ncase \"$2\" in *exampledrv*) echo \"exampledrv-dkms: $2\";; *) exit 1;; esac\n",
+                 "apt-get": "#!/bin/sh\necho \"$*\" >> \"$REMOVED_LOG\"\n"}
+        for name, text in fakes.items():
+            fake = pathlib.Path(d) / name
+            fake.write_text(text)
+            fake.chmod(0o755)
+        env = {"PATH": f"{d}:/usr/bin:/bin", "REMOVED_LOG": f"{d}/apt.log"}
+        p = subprocess.run(["sh", "-c", up["DKMS_PROBE"]], capture_output = True, text = True, env = env, timeout = 60)
+        assert p.returncode == 0 and "@@STATUS exampledrv/1.2.3" in p.stdout and "@@RUNNING 7.7.0-20-generic" in p.stdout
+
+        # the removal reads /usr/src and writes its record on the host: here both moved into the test folder
+        src = pathlib.Path(d) / "src"
+        (src / "exampledrv-1.2.3").mkdir(parents = True)
+        (src / "exampledrv-1.2.3" / "dkms.conf").write_text("PACKAGE_NAME=exampledrv\n")
+        (src / "handmade-2.0").mkdir()
+        (src / "handmade-2.0" / "dkms.conf").write_text("PACKAGE_NAME=handmade\n")
+        record = pathlib.Path(d) / "state" / "dkms-removed"
+        script = up["REMOVE_DKMS"].replace("/usr/src/", f"{src}/").replace(up["REMOVED_DKMS"], str(record)) \
+                                  .replace(os.path.dirname(up["REMOVED_DKMS"]), str(record.parent))
+        p = subprocess.run(["sh", "-c", script], capture_output = True, text = True, env = env, timeout = 60)
+        assert p.returncode == 0, p.stderr
+        assert "@@REMOVED exampledrv-dkms" in p.stdout and "handmade-2.0 is no package - left" in p.stdout
+        assert pathlib.Path(env["REMOVED_LOG"]).read_text().split() == ["remove", "-y", "exampledrv-dkms"]
+        assert record.read_text().strip().endswith(" exampledrv-dkms")
+
+        shutil.rmtree(src / "exampledrv-1.2.3")
+        p = subprocess.run(["sh", "-c", script], capture_output = True, text = True, env = env, timeout = 60)
+        assert p.returncode == 0 and "no package of a DKMS module to remove" in p.stdout
+
+
+def test_the_state_line(up, monkeypatch):
+    """A run in a terminal ends with one JSON line that says where it left the host - what cx host upgrade --complete
+    reads on the other machine."""
+    import json
+    line = up["state_line"]({"release_before": "Ubuntu 24.04.3 LTS", "reboot_first": True, "kept_back": ["a", "b"],
+                             "dkms_missing": [{"module": "exampledrv"}], "steps": []}, [])
+    assert line.startswith(up["STATE_PREFIX"])
+    state = json.loads(line[len(up["STATE_PREFIX"]):])
+    assert state["return"] == 0 and state["reboot_first"] is True and state["kept_back"] == 2 and state["dkms_missing"] == ["exampledrv"]
+    assert state["kernel"] and "steps" not in state
+    assert json.loads(up["state_line"]({}, ["upgrade"])[len(up["STATE_PREFIX"]):])["failed"] == ["upgrade"]
+
+    printed = []
+    monkeypatch.setattr("builtins.print", lambda *a, **k: printed.append(" ".join(str(x) for x in a)))
+    ran = []
+    task, ctx = release_task(up, monkeypatch, {"test -f /var/run/reboot-required": (0, ""), "/etc/os-release": (0, "Ubuntu 24.04.3 LTS\n")}, ran)
+    ctx["control"]["con"] = True
+    task.run(ctx, release = True)
+    assert printed[-1].startswith(up["STATE_PREFIX"]) and '"reboot_first": true' in printed[-1]
+
+
+def host_class():
+    import importlib.util
+    import pathlib
+    root = pathlib.Path(__file__).resolve().parents[2]
+    spec = importlib.util.spec_from_file_location("host_upgrade_complete_test", root / "category" / "host" / "api" / "v1.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return next(v for v in vars(module).values() if isinstance(v, type) and hasattr(v, "_upgrade_os_complete"))
+
+
+def test_host_upgrade_passes_the_os_words_on():
+    cmd = host_class()._upgrade_os_cmd
+    assert cmd(True, False, False, False, release = True) == "cx task run upgrade-os -q --release"
+    assert cmd(True, False, False, False, release = "normal", old_kernels = True, remove_dkms = True) == \
+        "cx task run upgrade-os -q --release=normal --old_kernels --remove_dkms"
+    assert cmd(False, True, False, False, release = True, remove_dkms = True) == "cx task run upgrade-os -q --system- --apps- --firmware"
+    assert cmd(True, False, False) == "cx task run upgrade-os -q"          # as before
+
+
+def test_what_complete_does_after_a_run():
+    """--complete decides from each run's state line: done when no reboot is asked (kept-back packages never ask for
+    another run), a reboot when one is asked, a stop after a failed run, a run without a state line, or a reboot that
+    changed nothing."""
+    nxt = host_class()._upgrade_os_next
+    first = {"return": 0, "failed": [], "kernel": "7.7.0-20-generic", "release_before": "Ubuntu 24.04.3 LTS", "reboot_first": True}
+    assert nxt(first, None)[0] == "reboot"
+    assert nxt(dict(first, reboot_first = False, kept_back = 3), None) == ("done", "no reboot asked - Ubuntu 24.04.3 LTS; 3 package(s) kept back")
+    assert nxt(None, None)[0] == "stop" and "update cmeta-aops on the host" in nxt(None, None)[1]
+    assert nxt(dict(first, failed = ["upgrade"], **{"return": 1}), None)[0] == "stop"
+    same = nxt(dict(first), first)
+    assert same[0] == "stop" and same[1].startswith("no progress")
+    # the reboot booted the new kernel: progress, even when a reboot is asked again
+    assert nxt(dict(first, kernel = "7.7.0-21-generic"), first)[0] == "reboot"
+    # the release changed: progress
+    assert nxt(dict(first, reboot_first = False, reboot_required = True, release_after = "Ubuntu 26.04.1 LTS"), first)[0] == "reboot"
+
+
+def test_complete_runs_until_done_and_never_loops(monkeypatch):
+    """A fake host answers the runs of upgrade-os in turn: the release takes three runs with two reboots; a reboot that
+    changes nothing stops it; so does a failed run; --rounds bounds it; nothing runs after a stop."""
+    import json
+    cls = host_class()
+    host = cls.__new__(cls)
+
+    def line(**state):
+        base = {"return": 0, "failed": [], "kernel": "7.7.0-20-generic", "release_before": "Ubuntu 24.04.3 LTS"}
+        base.update(state)
+        return "upgrade-os: ubuntu (apt-get): ...\nupgrade-os state: " + json.dumps(base) + "\n"
+
+    def drive(answers, rounds = 5):
+        calls = {"runs": 0, "restarts": 0}
+        host._cmd_run = lambda ctx, h, cmd: {"return": 0, "cmd": cmd}
+
+        def run_local(cmd, **kw):
+            rc, out = answers[calls["runs"]]
+            calls["runs"] += 1
+            return {"returncode": rc, "stdout": out, "stderr": ""}
+        host._run_local = run_local
+
+        def restart(ctx, arg1 = None, yes = False, timeout = 600):
+            calls["restarts"] += 1
+            return {"return": 0, "result": "restarted"}
+        host.restart_ = restart
+        ok, note = host._upgrade_os_complete({}, {"alias": "test-node"}, "cx task run upgrade-os -q --release", rounds, True, 600, False, False)
+        return ok, note, calls
+
+    release = [(0, line(reboot_first = True)),
+               (0, line(kernel = "7.7.0-21-generic", release_after = "Ubuntu 26.04.1 LTS", release_done = True, reboot_required = True)),
+               (0, line(kernel = "8.0.0-5-generic", release_before = "Ubuntu 26.04.1 LTS"))]
+    ok, note, calls = drive(release)
+    assert ok and note.startswith("complete after 3 run(s)") and calls == {"runs": 3, "restarts": 2}
+
+    # the reboot changed nothing: stopped after the second run, no third reboot
+    ok, note, calls = drive([(0, line(reboot_first = True)), (0, line(reboot_first = True)), (0, line())])
+    assert not ok and "no progress" in note and calls == {"runs": 2, "restarts": 1}
+
+    # a failed run is never tried again
+    ok, note, calls = drive([(1, line(failed = ["upgrade"], **{"return": 1}))])
+    assert not ok and "upgrade-os failed: upgrade" in note and calls == {"runs": 1, "restarts": 0}
+    ok, note, calls = drive([(255, "ssh: connection closed\n")])
+    assert not ok and "exit code 255" in note and calls == {"runs": 1, "restarts": 0}
+
+    # an upgrade-os from before --complete prints no state: stopped, said
+    ok, note, calls = drive([(0, "upgrade-os: ubuntu (apt-get): update, upgrade ok; a reboot is required\n")])
+    assert not ok and "update cmeta-aops on the host" in note and calls["restarts"] == 0
+
+    # --rounds: at most that many runs
+    ok, note, calls = drive(release, rounds = 2)
+    assert not ok and note.startswith("not complete after 2 run(s)") and calls == {"runs": 2, "restarts": 1}

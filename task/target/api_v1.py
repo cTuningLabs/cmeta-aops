@@ -5,10 +5,61 @@ Licensed under the Apache License, Version 2.0.
 See the COPYRIGHT and LICENSE files in the project root for details.
 """
 
+import glob
 import os
 import platform
+import time
 
 from task_c36be4b9314a45e0.api.ctask import InitCTask
+
+
+def put_failures_aside(folder, failed, stamp = None):
+    """
+    The records of failures that a tool keeps in its cache, and replays at the next run instead of trying again,
+    renamed to <file>.failed-<time> (the log stays for reading) - so the next run tries again and says what fails now.
+    failed: the tool's rule, from the target's tool_caches: {file: <the record>, in: <the folders that hold one, a
+    pattern under the cache folder>, unless: <a file beside it that says the work succeeded>}. Returns the records moved.
+    """
+    if not failed or not failed.get('file'):
+        return []
+    stamp = stamp or time.strftime('%Y%m%d-%H%M%S')
+    moved = []
+    for path in sorted(glob.glob(os.path.join(folder, failed.get('in') or '*', failed['file']))):
+        if failed.get('unless') and os.path.exists(os.path.join(os.path.dirname(path), failed['unless'])):
+            continue
+        try:
+            os.replace(path, f'{path}.failed-{stamp}')
+            moved.append(path)
+        except OSError:
+            pass
+    return moved
+
+
+def tool_caches(declared, entry, environ = None, stamp = None):
+    """
+    The caches that a target's tools keep (tool_caches: in the target's _desc.yaml), put in the cMeta home: each in a
+    folder of the target's cache entry, named to the tool by its environment variable, its recorded failures put
+    aside. A variable the user has set is left alone (the user's place wins); a target without a cache entry leaves
+    the tools their own places. Returns (the environment for the runs, {variable: folder}, the failure records moved).
+    """
+    environ = os.environ if environ is None else environ
+    env, places, moved = {}, {}, []
+    for item in declared or []:
+        name = str((item or {}).get('env') or '').strip()
+        if not name:
+            continue
+        if environ.get(name):
+            places[name] = environ[name]
+            continue
+        if not entry:
+            continue
+        folder = os.path.join(entry, str(item.get('folder') or name.lower()))
+        os.makedirs(folder, exist_ok = True)
+        moved += put_failures_aside(folder, item.get('failed'), stamp)
+        env[name] = folder
+        places[name] = folder
+    return env, places, moved
+
 
 class CTask(InitCTask):
     """
@@ -240,6 +291,24 @@ class CTask(InitCTask):
         result['cmake_vars'] = cmake_vars
 
         env.update(env_vars)
+
+        # The caches the tools of a target keep outside cMeta (a compiler's cache in /var/tmp or ~/.cache): a target
+        # names them (tool_caches: in its _desc.yaml) and they go to the target's cache entry - in the cMeta home,
+        # listed and removed with it, its recorded failures put aside before each run (a tool that replays a failure
+        # would repeat it after its cause is gone)
+        for c in compute:
+            declared = features[c].get('desc', {}).get('tool_caches')
+            if not declared:
+                continue
+            entry = (ctx['tasks']['global'].get(self.target_artifact_alias_prefix + c) or {}).get('_cmeta_entry_path')
+            cache_env, places, moved = tool_caches(declared, entry)
+            env.update(cache_env)
+            if places:
+                features[c]['tool_caches'] = places
+            if con:
+                for path in moved:
+                    print(f'{space}cMeta info: {path}: a failure an earlier run left in the cache of {c} - put aside, '
+                          f'the work is tried again')
 
         if add_env:
             _aggregate = result.setdefault('_aggregate', {})

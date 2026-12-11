@@ -147,6 +147,84 @@ def release_of(chain, version_output):
     return None, None
 
 
+def package_release(chain, query):
+    """
+    The ROCm release a distribution's package manager records for a program it installed, for an installation whose
+    own files name none (Ubuntu 26.04: rocm-smi 7.1.1-0ubuntu1, no .info, amd-smi "ROCm version: N/A" - known by
+    rocm-smi's own 4.0.0+unknown until 2026-11-29). Distributions number their ROCm packages by AMD's release.
+    query(argv) answers what a command prints, None when it fails or is not there: dpkg first, then rpm, for each
+    path of the program's link chain in order. None when no package owns the program.
+    """
+    for p in chain:
+        version = None
+        owner = query(['dpkg-query', '-S', p])
+        if owner:
+            lines = [l for l in owner.splitlines() if l.strip() and not l.startswith('diversion ')]
+            package = lines[0].split(': ', 1)[0].split(',')[0].strip() if lines else ''
+            if package:
+                version = query(['dpkg-query', '-W', '-f=${Version}', package])
+        else:
+            version = query(['rpm', '-qf', '--qf', '%{VERSION}\n', p])
+        m = re.match(r'\s*(?:[0-9]+:)?([0-9]+\.[0-9]+(?:\.[0-9]+)*)', version or '')
+        if m:
+            return m.group(1)
+    return None
+
+
+def opencl_runtime(home):
+    """
+    AMD's OpenCL runtime of a ROCm installation - the ICD library the Khronos loader opens (libamdocl64.so) - and the
+    library folders it loads from, in the layouts AMD ships: its Python distribution in a venv (what install() makes:
+    <venv>/lib/python3.x/site-packages/_rocm_sdk_devel/lib/opencl, beside _rocm_sdk_core/lib) or found by its rocm-sdk
+    (<root>/lib/opencl), and its packages (/opt/rocm-x/lib). (None, []) when the installation has none (a distribution's
+    partial ROCm: Ubuntu 26.04's packages bring no OpenCL runtime) or names several.
+    """
+    if not home:
+        return None, []
+    found = sorted(set(glob.glob(os.path.join(home, 'lib', 'python3*', 'site-packages', '_rocm_sdk_devel', 'lib', 'opencl', 'libamdocl64.so'))
+                       + [p for p in (os.path.join(home, 'lib', 'opencl', 'libamdocl64.so'),
+                                      os.path.join(os.path.dirname(home), '_rocm_sdk_devel', 'lib', 'opencl', 'libamdocl64.so'))
+                          if os.path.isfile(p)]))
+    if len(found) == 1:
+        icd = found[0]
+        lib = os.path.dirname(os.path.dirname(icd))
+        core = os.path.join(os.path.dirname(os.path.dirname(lib)), '_rocm_sdk_core', 'lib')
+        return icd, [d for d in (lib, core) if os.path.isdir(d)]
+    if found:
+        return None, []
+    icd = os.path.join(home, 'lib', 'libamdocl64.so')
+    if os.path.isfile(icd):
+        return icd, [os.path.dirname(icd)]
+    return None, []
+
+
+def opencl_vendors(icd, system = '/etc/OpenCL/vendors'):
+    """
+    A folder of ICD files for the OpenCL loader's OCL_ICD_VENDORS, beside AMD's runtime (cmeta-vendors, in the
+    installation cMeta made): amdocl64.icd naming the runtime, and a copy of each ICD file of the system's folder, so the
+    other vendors' runtimes stay listed. The loader is given a folder, not OCL_ICD_FILENAMES: Ubuntu's ocl-icd listed no
+    platform with the runtime in OCL_ICD_FILENAMES on a machine without /etc/OpenCL/vendors, and listed AMD's with the
+    folder (2026-11-29). Written at each use (the system's ICDs may change). -> (folder, None) or (None, error).
+    """
+    folder = os.path.join(os.path.dirname(icd), 'cmeta-vendors')
+    try:
+        os.makedirs(folder, exist_ok = True)
+        files = {'amdocl64.icd': icd + '\n'}
+        for f in sorted(glob.glob(os.path.join(system, '*.icd'))):
+            if os.path.basename(f) != 'amdocl64.icd':
+                with open(f) as x:
+                    files[os.path.basename(f)] = x.read()
+        for old in glob.glob(os.path.join(folder, '*.icd')):
+            if os.path.basename(old) not in files:
+                os.remove(old)
+        for name, text in files.items():
+            with open(os.path.join(folder, name), 'w') as x:
+                x.write(text)
+    except OSError as e:
+        return None, f'cannot write the ICD folder {folder} for AMD\'s OpenCL runtime: {e}'
+    return folder, None
+
+
 def gfx_name(target_version):
     """The GPU family of the kernel's gfx_target_version (kfd): 110502 -> gfx1152, 90402 -> gfx942."""
     v = int(target_version)
@@ -204,6 +282,9 @@ class CTool(InitCTool):
                 continue
 
             release, _ = release_of(link_chain(path), lambda exe: self._output(exe, 'version', env, timeout))
+            if not release:
+                # a distribution's ROCm: the release its package manager records for the program
+                release = package_release(link_chain(path), self._query)
             if release:
                 output = f'ROCm release: {release}\n' + output
             found[xpath] = {'output': output}
@@ -292,9 +373,17 @@ class CTool(InitCTool):
             if sdk:
                 features['rocm_sdk'] = rocm_smi_path
 
+            # AMD's OpenCL runtime of the installation, when it has one (the opencl target exports it: --with.opencl)
+            icd, lib_dirs = opencl_runtime(path_home)
+            if icd:
+                features['opencl'] = {'icd': icd, 'lib_dirs': lib_dirs}
+
             # the release of the installation itself; else, as before, what amd-smi on the PATH or in AMD's
             # folders says (a distribution's rocm-smi beside AMD's ROCm)
             rocm_version = release or self._rocm_version(path_bin, env, timeout)
+            if not rocm_version and not sdk:
+                # a distribution's ROCm that names no release itself: what its package manager records
+                rocm_version = package_release(link_chain(rocm_smi_path), self._query)
             if rocm_version:
                 features.setdefault('versions', {})['rocm'] = rocm_version
                 features['rocm_version'] = rocm_version
@@ -364,6 +453,62 @@ class CTool(InitCTool):
                 features['devices'] = devices
 
         return {'return':0, 'paths':paths}
+
+
+    ############################################################
+    def finish_dynamic_result(self,
+                              ctx: dict,
+                              result: dict = {},
+                              params: dict = {},
+    ):
+        """
+        Set up with --with.opencl (the opencl target, on an AMD GPU that no OpenCL runtime of the system serves): AMD's
+        OpenCL runtime of this ROCm exported for the steps that follow - a folder of ICD files beside the runtime in
+        OCL_ICD_VENDORS (opencl_vendors), its library folders on LD_LIBRARY_PATH - also when the entry is reused (an
+        entry from before the feature existed is read again). A ROCm without one is an error then: OpenCL would list no
+        AMD GPU.
+        """
+
+        if str((params.get('with') or {}).get('opencl', '')).strip().lower() not in ('true', '1', 'yes', 'on'):
+            return {'return': 0}
+
+        features = result.setdefault('features', {})
+        runtime = features.get('opencl') or {}
+        home = (features.get('paths') or {}).get('home')
+        if not runtime.get('icd'):
+            icd, lib_dirs = opencl_runtime(home)
+            if not icd:
+                return self.cm.error(f'the ROCm at {home} has no OpenCL runtime (libamdocl64.so): AMD\'s Python '
+                                     f'distribution brings one (cx tool setup rocm --install --version=10.2.0)')
+            runtime = features['opencl'] = {'icd': icd, 'lib_dirs': lib_dirs}
+
+        vendors, error = opencl_vendors(runtime['icd'])
+        if error:
+            return self.cm.error(error)
+
+        env = {'OCL_ICD_VENDORS': vendors, '+LD_LIBRARY_PATH': list(runtime.get('lib_dirs') or [])}
+        result.setdefault('_aggregate', {}).setdefault('env', {}).update(env)
+        if ctx['control'].get('con', False):
+            print ('')
+            print (f'INFO: AMD\'s OpenCL runtime of ROCm {result.get("version") or ""} for OpenCL: {runtime["icd"]}')
+
+        return {'return': 0, 'result': result}
+
+    ############################################################
+    def _query(self, argv):
+        """What a package manager's command prints (argv, no shell: dpkg's ${Version} stays as it is), None when
+        the program is not there or fails."""
+        import shutil
+        import subprocess
+        if not shutil.which(argv[0]):
+            return None
+        try:
+            r = subprocess.run(argv, stdin = subprocess.DEVNULL, stdout = subprocess.PIPE, stderr = subprocess.DEVNULL, timeout = 30)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if r.returncode != 0:
+            return None
+        return r.stdout.decode('utf-8', errors = 'replace').strip() or None
 
 
     ############################################################

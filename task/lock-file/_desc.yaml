@@ -1,0 +1,33 @@
+authors: Grigori Fursin
+
+# A file or a folder locked for the holders of a key, and unlocked again - for backups first.
+#
+#   cx task run lock-file --action=keys                      the keys something can be locked for on this machine
+#   cx task run lock-file <file or folder> --key=<key>       lock: <name>.locked beside it (a folder: <name>.tar.locked);
+#                                                            the plain one goes after the locked file was read back whole
+#   cx task run lock-file <name>.locked                      what it holds, for whom, whether a key here opens it
+#   cx task run lock-file <name>.locked --action=unlock      unlock with my own key: its passphrase is asked, hidden
+#
+# LOCK asks nothing. A key is made for the one file; the content is sealed with it in the form of `cx protection`;
+# that key is sealed once for the public half of each person who may open the file - the person whose key is
+# named, or every holder of the team's key that is named whose public half is on this machine. So a backup can be
+# locked by a job nobody watches, on a machine that could not open it again.
+#
+# UNLOCK needs one of those persons' own key with its private half on the machine, and its passphrase.
+#
+# A locked file is ONE file (a short description, then the sealed content): nothing travels beside it. Whoever
+# copies it learns the name and the size of what is inside, for whom it is locked and when - and nothing else.
+#
+# The keys are cMeta's own (the category protection.key: cx protection.key status). cMeta 0.46 or newer.
+
+# Changes files on request, keeps nothing: never memoize on disk
+cache: False
+
+params_map:
+  arg2: target
+
+cli_params:
+  action:
+    values: [lock, unlock, status, keys]
+  keep: bool
+  overwrite: bool

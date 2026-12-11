@@ -15,8 +15,9 @@ storage_key: rocm
 #
 # The version of a ROCm found is its release (10.2.0), as the installation itself says it - the .info/version of
 # AMD's layouts, amd-smi or rocm-sdk beside the program, the links of /usr/bin/rocm-smi followed (api_v1.py's
-# detect_versions); a distribution's rocm-smi that names no release keeps its own version. Several ROCm side by
-# side are then asked for by release: --use.rocm.version=10.1.0, the newest when none is asked for.
+# detect_versions), else the version the distribution's package manager records for the program (dpkg, rpm: Ubuntu
+# 26.04's rocm-smi 7.1.1-0ubuntu1 is 7.1.1); one that names no release at all keeps rocm-smi's own version. Several
+# ROCm side by side are then asked for by release: --use.rocm.version=10.1.0, the newest when none is asked for.
 #
 # The features: the versions rocm-smi prints, "rocm_version" (the release), "gfx" (the GPU families from the
 # kernel: gfx942, gfx1152 ...), "devices", "paths.bin" and "paths.home" (the installation's bin - hipcc and
@@ -36,7 +37,7 @@ match_version:
   - regex: '^ROCm release:\s*([^\s]+)'
     group: 1
 
-  # Else rocm-smi's own version (a distribution's rocm-smi that names no release)
+  # Else rocm-smi's own version (a rocm-smi whose installation and package manager name no release)
   - regex: 'ROCM-SMI version:\s*([^\s]+)'
     group: 1
 

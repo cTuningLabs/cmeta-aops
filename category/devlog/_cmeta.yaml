@@ -1,0 +1,29 @@
+artifact: a73aa5d8e04341e6
+category: category,dd9ea50e7f76467f
+authors: Grigori Fursin
+creation_timestamp: '2026-12-03T12:22:36.674650+00:00'
+generator:
+  method: agent
+  agent: Claude Code 2.1.332
+  via: cmeta 0.46.0
+  by: Grigori Fursin
+last_api_version: 1
+base_category_default_api_versions:
+  '1': 1
+name: Development logs - the long text of commits and pull requests, kept apart from git
+desc: 'A log follows one repository. The long text of a commit or the description of a pull request becomes an
+  entry of the log, and git gets a short message: one line about the change and a reference to the entry. The
+  commands: commit and pr (an entry made, the short text given back), show and entries (reading), check (the
+  commits not yet pushed: short form or not), bind (the commit''s hash or the pull request''s number written into
+  the entry). No git hook is installed anywhere.'
+tags:
+- devlog
+- git
+- commits
+- pull-requests
+uses_categories:
+  config: config,cc6bfe174be847ed
+  repo: repo,f4f792ab40c7498f
+cref_view:
+  text:
+  - README.md

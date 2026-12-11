@@ -23,6 +23,8 @@ targets together across OSes (Linux / Windows / macOS / Android; CPU / CUDA / �
 
 | Doc | Topic |
 |-----|-------|
+| [first-commands.md](first-commands.md) | **The first commands**: install, pull this repository, set up tools, run a program and a task, the home folder, updating, the handy flags, `run-ai`, useful configurations. |
+| [status-and-goals.md](status-and-goals.md) | **Project status and goals**: what to expect of a recipe here (maturity, adapting, interfaces), and what the repository is for. |
 | [python-api.md](python-api.md) | **The cMeta Python API in artifacts** — the single `access()` dispatch, what hook code is handed (`self.cm`, `ctx`), the `CTask` hook signatures, the dict **return contract**, and **error handling** (`catch_error`, soft error `16`, `fail16`). Start here before writing any `api_v1.py`. |
 | [compatibility.md](compatibility.md) | **What every tool, task, program and page keeps**: a connector and adaptor (never a replacement), backwards compatible by extension, following the version of what is wrapped (a worked case: `task/ai-account-status`), working on old and unseen systems (reduced functionality rather than a failure), never guessing. Read it before writing or changing an artifact. |
 | [task-engine.md](task-engine.md) | The `task` category — the workflow engine: `run()` lifecycle, `uses` pipelines, `ctx`, `store_global`/cache, `CTask` hooks. |
@@ -34,6 +36,43 @@ targets together across OSes (Linux / Windows / macOS / Android; CPU / CUDA / �
 | [provenance.md](provenance.md) | **Provenance of a program run** — the `provenance.json` record (requested / resolved / loaded, the checks between them), the modes `--provenance=on|off|loaded|strict`, the per-target static policy, and `cx program provenance` (`--all`, `--diff`, `--as_flags`). |
 | [llm-stacks.md](llm-stacks.md) | **LLM inference stacks** — install, build from source and run llama.cpp, vLLM, Ollama and PyTorch on CPU, CUDA, Vulkan and Metal (Windows, Linux/WSL2, macOS): the commands, how each picks its build for the target and driver, the build variables (`TORCH_CUDA_ARCH_LIST`, `MAX_JOBS`, …), and the build tools per OS. |
 | [agent-tasks.md](agent-tasks.md) | **Coding agents and cloud CLIs as tasks** — `run-ai` (one front door to the agents on a cMeta artifact: memory, skills and conversations kept in the artifact's `!AI` folder, also across machines; `--login`; `import-ai`), `run-claude` / `run-codex` / `run-opencode` / `run-openclaw` / `run-agy` / `run-gemini` / `run-hermes` (headless or interactive, transcript + token statistics), the repositories they add to the agent's context (`--add_repos`, the `agent_add_repos` config key), `tool/paperclip` + `run-paperclip`, `tool/az` + `run-az`, and which model / reasoning effort to pass to each agent. The reference of `run-ai` is [`task/run-ai/README.md`](../../task/run-ai/README.md). |
+
+See also `AGENTS.md` (canonical brief for AI agents), `CLAUDE.md`, and the authoring
+[skills](../../.claude/skills/) (`add-tool`, `add-task`, `add-program`).
+
+## Core concepts
+
+Four ideas cover almost everything here. Top-level folders are **categories**; each
+subfolder is an **artifact** described by `_cmeta.*` (identity) + `_desc.yaml`
+(automation) + optional `api_v1.py` (hooks).
+
+- **`task` — the workflow engine.** A task is one reusable, composable, cacheable step.
+  Tasks call other tasks in `uses:` pipelines and share a context, so complex workflows
+  are just small steps wired together. Everything else is built on tasks.
+  → `cx task run <name>`
+
+- **`tool` — external programs, made portable.** A tool artifact knows how to **detect,
+  install, build and run** one CLI (git, cmake, clang, cuda, python, node-js, …) across
+  OSes, how to list its available versions, and how to check for and install upgrades.
+  Set one up once and reuse it everywhere.
+  → `cx tool setup <name>` · `cx tool run <name> -- <args>` · `cx tool setup <name> --versions` ·
+  `cx tool setup <name> --status` · `cx tool setup <name> --upgrade`
+
+- **`program` — build & run benchmarks and apps.** A program is a compilable/runnable
+  artifact (matmul micro-benchmarks, PyTorch/llama.cpp builds, image classification, …).
+  You pick a **compute** target (`cpu`, `cuda`, `android-cpu`, …) and the program
+  automatically selects the right compiler, libraries and run wrapping for that target.
+  → `cx program run <name> <compute>` · `cx program compile <name> <compute>`
+
+- **`cache` — reuse across runs.** Installs, downloads and builds are stored as cache
+  entries matched *semantically* by tags and parameters, so multiple versions coexist and
+  are reused across runs and artifacts instead of being rebuilt. Control it with
+  `--update` (rebuild), `--clean` (wipe), `--new` (force a fresh entry).
+  → `cx cache show | clean | delete`
+
+Putting it together: `cx program run` uses **tasks** to set up the **tools** and
+libraries a program needs for the chosen compute target, and stores everything in the
+**cache** so the next run is fast.
 
 ## One-paragraph mental model
 
@@ -92,7 +131,8 @@ cx program provenance <name>        # what a run requested, resolved and loaded 
 
 ## Conventions (load-bearing)
 
-- **Apache-2.0 copyright headers** are copied from a sibling file into new files.
+- **New files carry no copyright line**: a `.py` starts with the licence pointer only, metadata names
+  `authors:` (see [`AGENTS.md`](../../AGENTS.md)); a file that exists keeps the notice it has.
   The vendored third-party sources in [`THIRD-PARTY.md`](../../THIRD-PARTY.md) are the
   exception — keep their upstream notices verbatim and never relicense them.
 - Reference artifacts/categories by **`alias,UID`**; cross-category code deps go through

@@ -2,3 +2,12 @@ authors: Grigori Fursin
 copyright: 2025-2026 Grigori Fursin and cTuning Labs. See the COPYRIGHT and LICENSE files in the project root for details.
 _error: "Don't use 'setup pip-vllm' directly - use 'setup pip vllm' instead"
 
+# AMD GPU families vLLM's ROCm wheels carry no code for, and the family they run as: the ROCm runtime is shown that one
+# (HSA_OVERRIDE_GFX_VERSION, exported by api_v1.py's finish_dynamic_result for the run that follows, also when the entry
+# is reused). Only pairings seen to work. --use.target--rocm.gfx_override=<v> picks another (it wins);
+# --use.pip-vllm.with.gfx_override=no runs the GPU as itself.
+rocm_runs_as:
+  gfx1152:
+    version: '11.5.1'
+    seen: 'vllm 0.34.0+rocm100 on a Radeon 860M (Krackan Point), 2026-11-29: "device kernel image is invalid" (hipErrorInvalidImage) as gfx1152; as gfx1151 Qwen2.5-0.5B-Instruct generated correctly'
+

@@ -6,11 +6,15 @@ cache: True
 
 # On Linux an Intel GPU computes through Intel's user-space runtime, which the kernel driver does
 # not bring: intel_gpu_runtime (api_v1.py) sets it up first (tool/intel-gpu-runtime, without root),
-# so its ICD joins the system's. Then the OpenCL library lists the platforms and devices.
+# so its ICD joins the system's. An AMD GPU no OpenCL runtime of the system serves gets AMD's, from
+# AMD's Python distribution of ROCm (amd_gpu_runtime: tool/rocm 10 or newer, without root). Then the
+# OpenCL library lists the platforms and devices.
 uses:
   - task: runner,1e48cc0c5f6041a5
 
   - internal_func: intel_gpu_runtime
+
+  - internal_func: amd_gpu_runtime
 
   - task: setup,a2f9b61079ce4333
     name: opencl,14ea96800e2841cc
@@ -37,7 +41,9 @@ auto: portable
 
 # The probe of detect-targets (--compute=auto): a GPU with a driver registered for OpenCL. Linux: an NVIDIA or AMD GPU
 # and the file its driver gives the ICD loader, or an Intel GPU (cMeta's tool intel-gpu-runtime brings its driver without
-# root); WSL2 is not probed. Windows: a present display device (or a software component of one) whose driver names its
+# root), or an AMD GPU of the kernel's ROCm interface on x86_64 (amd_gpu_runtime brings AMD's runtime of its Python
+# distribution of ROCm without root - the ROCm the rocm target uses; --compute=auto takes opencl only for a program that
+# supports no rocm); WSL2 is not probed. Windows: a present display device (or a software component of one) whose driver names its
 # OpenCL library - what the Khronos loader reads - or a driver in the older list of the registry (Intel's CPU runtime).
 # macOS: the system's framework
 probe:
@@ -49,6 +55,10 @@ probe:
       - all:
           - {drm_vendor: '0x1002', drivers: [amdgpu]}
           - {glob: '/etc/OpenCL/vendors/amdocl*.icd'}
+      - all:
+          - {drm_vendor: '0x1002', drivers: [amdgpu]}
+          - {kfd_gfx: true}
+          - {machine: [x86_64, amd64]}
       - {drm_vendor: '0x8086', drivers: [i915, xe]}
   windows:
     any:

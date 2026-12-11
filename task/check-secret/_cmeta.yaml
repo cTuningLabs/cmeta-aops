@@ -1,0 +1,11 @@
+artifact: 0703df482ad04943
+category: task,c36be4b9314a45e0
+tags:
+  - secret
+  - check
+authors: Grigori Fursin
+creation_timestamp: '2026-12-04T09:45:54.370227+00:00'
+generator:
+  method: agent
+  agent: Claude Code 2.1.332
+  by: Grigori Fursin

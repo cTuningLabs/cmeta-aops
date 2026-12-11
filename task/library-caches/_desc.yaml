@@ -1,0 +1,77 @@
+authors: Grigori Fursin
+
+# library-caches (api_v1.py): the cache folders of the GPU libraries a run uses - flashinfer, Triton, TorchInductor,
+# vLLM, CUDA's JIT - away from the home folder. Each library writes its compiled kernels into a folder of the home by
+# default; on a machine whose home is a shared network file system (an HPC cluster, a testbed's shared home) that
+# fills a shared disk with files of one node, and two nodes write the same files at once.
+#
+#   cx task run library-caches                    the variables set for the steps after it (a pipeline's "uses:")
+#   cx task run library-caches --place=tmp        in the machine's temporary folder
+#   cx task run library-caches show               each library, its variable, its folder and its size
+#   cx task run library-caches clean              the folders this task set emptied (asks; --yes or -q: no question)
+#
+# --place: auto (the default) - a cMeta cache entry of this task, or the temporary folder when cMeta's home is on a
+# network file system; cmeta - the cache entry (listed and removed with "cx cache"); tmp - a folder of this user in the
+# temporary folder; home - nothing set, each library keeps its own default.
+#
+# In a pipeline: the variables reach the steps after it through the run's environment (the engine's aggregated env):
+#   uses:
+#     - task: library-caches,49deaf0918e1483a
+#       place: '{{params.library_caches|auto}}'
+
+cache: False
+
+params_map:
+  arg2: action
+
+uses:
+  - task: runner,1e48cc0c5f6041a5
+
+# The libraries and the variables that name their cache folders - data, read by api_v1.py: a library more is an entry
+# more here, no code. Each variable gets <the place>/<folder>.
+libraries:
+  flashinfer:
+    variables:
+      FLASHINFER_WORKSPACE_BASE: flashinfer          # by default the home: flashinfer keeps its JIT cache under it
+      FLASHINFER_CACHE_DIR: flashinfer/cache          # newer versions: the JIT cache itself
+  triton:
+    variables:
+      TRITON_CACHE_DIR: triton
+  torchinductor:
+    variables:
+      TORCHINDUCTOR_CACHE_DIR: torchinductor
+  vllm:
+    variables:
+      VLLM_CACHE_ROOT: vllm
+  cuda:
+    variables:
+      CUDA_CACHE_PATH: cuda                           # CUDA's JIT cache of PTX compiled for this GPU
+
+# The file system types that are network or shared file systems: with --place=auto a cMeta home on one of them puts
+# the caches into the temporary folder. Read from /proc/mounts on Linux and from "mount" on macOS; on Windows a UNC path
+# or a network drive (GetDriveTypeW). Another system: not known - the cache entry, and the result says so.
+network_file_systems: [nfs, nfs4, cifs, smb3, smbfs, smb, afpfs, webdav, ceph, glusterfs, fuse.glusterfs, fuse.sshfs,
+  sshfs, lustre, gpfs, beegfs, fuse.beegfs, afs, ocfs2, gfs2, fuse.cephfs]
+
+# The folder of --place=tmp, in the machine's temporary folder ({user}: this user's name)
+tmp_folder: cmeta-library-caches-{user}
+
+cli_params:
+  action:
+    values: [set, show, clean]
+  place:
+    values: [auto, cmeta, tmp, home]
+  yes: bool
+
+cli_help:
+  action:
+    title: What to do
+    values: [set, show, clean]
+    desc: set - the variables for the steps after it; show - each library, its variable, its folder and its size; clean - the folders this task set emptied
+  place:
+    title: Where the caches go
+    values: [auto, cmeta, tmp, home]
+    desc: auto - a cMeta cache entry, or the temporary folder when cMeta's home is on a network file system; home - each library's own default
+  yes:
+    title: Without a question
+    desc: clean empties the folders without asking

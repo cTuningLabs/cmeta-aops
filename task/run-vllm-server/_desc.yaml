@@ -33,6 +33,10 @@ gpus:
     run_flags: ['--device', '/dev/kfd', '--device', '/dev/dri', '--group-add', 'video', '--ipc=host',
                 '--security-opt', 'seccomp=unconfined']
 
+# vLLM's serve command, put in front of the server's words when the image starts no program of its own (docker's
+# Config.Entrypoint is empty: AMD's rocm/vllm images); an image with an entrypoint (vLLM's own) gets the words alone
+serve_command: [vllm, serve]
+
 configs:
   task-run-vllm-server:
     desc: What a vLLM server of this machine starts with when its command line does not say (task run-vllm-server); a server that runs takes a change at its next start.
@@ -58,6 +62,19 @@ configs:
         desc: Requests served at once (vLLM's --max-num-seqs); 0 - vLLM's default.
         type: int
         default: 0
+
+# What a client finds in the graph (the tag llm-server + this block, 2026-11-29): the serving frameworks this task
+# starts, in InferenceX's words (vllm), the GPUs its --gpu takes, the API, the word of the image, the port, the form
+# (aggregated: the vllm entries with disagg: true are another task's) and its one part
+llm_server:
+  frameworks: [vllm]
+  gpus: [nvidia, amd]
+  wire: openai
+  image_word: image
+  port: 8868
+  multinode: false
+  disagg: false
+  roles: [all]
 
 # Which of its words are the choices of a run, for people: the cMeta CLI builder (cserver.cmeta.cli) and help read it,
 # the engine never does. What each word means is the comment of its line in run() (api_v1.py).

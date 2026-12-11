@@ -66,6 +66,7 @@ Optional facts, each read by shared code through the query - declare them, never
 | `support.device_os` | another device: never the choice of `--compute=auto` by itself; pushed to and run on the device | `detect-targets`, `setup-run`, `compile-and-run-program` |
 | `instance_overlay: [docker, podman, wsl]` | in such an instance (`--on=docker` ...) the device must be given to it: the instance is made with the template's compute overlay of this target's name, and a template without one stops the run | the task category (`--on`) |
 | `backends: {<tool's storage key>: <backend>}` | the backend of a tool that this target selects, for a tool that does not list the target itself | `InitCTool.target_backends` |
+| `tool_caches: [{env, folder, failed: {file, in, unless}}]` | a cache its tools keep outside cMeta (a compiler's cache in /var/tmp or ~/.cache): placed by the variable `env` in a folder of the target's cache entry; `failed` = the tool's record of a failure (a `file` in the folders `in` matches, without the file `unless` beside it), put aside before each run so a replayed failure is tried again; a variable the user set wins; needs `cache: True` | `task/target` |
 
 A probe is cheap by contract (it runs at every `--compute=auto`): a file, a device id, a driver. For a device no
 declared check describes, `{script: probe.py}` calls `probe(host)` of that file of the artifact. What takes time

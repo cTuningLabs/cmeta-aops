@@ -280,7 +280,7 @@ class CTask(InitCTask):
             filename: str = '',             # which file of the model artifact (its _desc-<file>.yaml); the artifact's first by default
             port: int = DEFAULT_PORT,       # 8686 by default (not llama.cpp's 8080: the busiest port of a developer's machine)
             host: str = '127.0.0.1',        # the address to listen on (0.0.0.0 for other machines - then the key is their only protection: none)
-            compute: str = '',              # the llama.cpp build: cuda | cpu | metal (the tool is built or installed for it; default: the config's, else cuda)
+            compute: str = '',              # the llama.cpp build: cuda | cpu | metal | vulkan | rocm (the tool is built or installed for it; default: the config's, else cuda)
             ctx_size: int = 0,              # the context window in tokens (default: the config's, else 32768 - Claude Code's first request alone is about 17k: below 24k it fails)
             gpu_layers: str = '',           # layers on the GPU: auto = llama.cpp fits them to the device memory (its --fit), else a number (-ngl); default: the config's, else auto
             alias: str = '',                # the model's name in /v1/models and in the harnesses (default: the config's, else the file's name)

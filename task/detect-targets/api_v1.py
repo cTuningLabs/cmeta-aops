@@ -355,6 +355,54 @@ def probe(spec, host, cache, folder = None):
     return out
 
 
+def device_access(patterns, user = None):
+    """
+    The device files of these globs (a target's devices: of this OS) that this process cannot open for reading and
+    writing: [{'file', 'group', 'member', 'listed'}] - member: this process has the file's group; listed: the system
+    lists the user in it (joined since this login). Empty when every file opens, or none exists. A GPU's files are
+    often root:video or root:render 0660 - a Jetson's /dev/nvhost-* and /dev/nvmap, an AMD GPU's /dev/kfd and
+    /dev/dri/renderD* - and CUDA or ROCm then fail with a message that does not say why (2026-12-06).
+    """
+    if os.name != 'posix':
+        return []
+    import grp
+    import pwd
+    mine = set(os.getgroups()) | {os.getgid()}
+    try:
+        user = user or pwd.getpwuid(os.getuid()).pw_name
+    except KeyError:
+        user = user or str(os.getuid())
+    out = []
+    for pattern in patterns or []:
+        for f in sorted(glob.glob(str(pattern))):
+            try:
+                if os.access(f, os.R_OK | os.W_OK):
+                    continue
+                gid = os.stat(f).st_gid
+            except OSError:
+                continue
+            try:
+                g = grp.getgrgid(gid)
+                name, listed = g.gr_name, user in g.gr_mem
+            except KeyError:
+                name, listed = str(gid), False
+            out.append({'file': f, 'group': name, 'member': gid in mine, 'listed': listed})
+    return out
+
+
+def access_note(denied, user = ''):
+    """What lets the user open the files device_access found: the groups to join, a new login, or their mode."""
+    files = ', '.join(d['file'] for d in denied[:4]) + (' ...' if len(denied) > 4 else '')
+    join = sorted({d['group'] for d in denied if not d['member'] and not d['listed']})
+    joined = sorted({d['group'] for d in denied if not d['member'] and d['listed']})
+    if join:
+        return (f'{files}: this user is not in the group {", ".join(join)} - sudo usermod -aG {",".join(join)} '
+                f'{user or "<user>"}, then a new login')
+    if joined:
+        return f'{files}: the group {", ".join(joined)} was joined since this login - a new login (ssh again) takes it'
+    return f'{files}: refused though this user is in their group - their mode (ls -l)'
+
+
 def fingerprint(host, probes):
     """What decides whether the findings still hold: the OS, kernel, CPU, and each probe's devices and versions."""
     data = {'host': {k: host.get(k) for k in ('system', 'kernel', 'machine', 'chip')},
@@ -453,6 +501,13 @@ class CTask(InitCTask):
             elif desc.get('auto') == 'portable':
                 probes[name]['auto'] = 'portable'
 
+        # The device files of each present target this user cannot open, and why (asked every run, never kept)
+        for name, p in probes.items():
+            devs = targets[name].get('devices') or {}
+            denied = device_access(devs.get(host['system']) or devs.get('all') or []) if p['present'] else []
+            if denied:
+                p['access'] = {'denied': denied, 'note': access_note(denied, os.environ.get('USER', ''))}
+
         fp = fingerprint(host, probes)
 
         # The findings are kept per set of targets probed: a call that sees fewer repositories (hide_repos, a
@@ -497,6 +552,8 @@ class CTask(InitCTask):
                 note = {'portable': '  (a portable interface)', 'never': '  (another device)'}.get(p.get('auto'), '') if p['present'] else ''
                 if p.get('error'):
                     note += f'  (its probe failed - {p["error"]})'
+                if p.get('access'):
+                    note += f'  (its devices refuse this user: {p["access"]["note"]})'
                 print(f'  {mark}  {t:<12} {p["kind"]:<6} {extra}{note}')
             if no_probe:
                 print(f'  (no probe declared: {", ".join(no_probe)})')

@@ -621,6 +621,25 @@ def cached_tools(self, ctx, alias):
     return found
 
 
+def cached_installation(self, ctx, kwargs, version):
+    """
+    The program of a cache entry of this tool that holds exactly this version (its params.version), else None - for
+    a version a run falls back to, which an earlier run may have installed already. The entries are found under
+    the name the run asks for and under the tool's own alias or UID (a program names a tool "flm,<UID>",
+    "cx tool setup" "flm").
+    """
+    tool_read = kwargs.get('tool_read') or {}
+    names = []
+    for n in (kwargs.get('name'), tool_read.get('artifact_au')):
+        if n and n not in names:
+            names.append(n)
+    for n in names:
+        for found in self.cached_tools(ctx, n):
+            if str(found.get('version') or '') == str(version):
+                return found['path']
+    return None
+
+
 def _install_uses(self, ctx, desc):
     """The tools an install (and so an upgrade) needs on this OS: setup's common ones plus the tool's own."""
     uname = ctx['tasks']['global']['host']['os']['uname']
@@ -1401,6 +1420,49 @@ def resolve_version(self, ctx, params, tool_read):
         print (f'{space}INFO: version "{word}" of "{name}" = {chosen} ({source})')
 
     return {'return': 0, 'resolved': {'word': word, 'version': chosen, 'source': source, 'known': known}}
+
+
+def use_version_in_words(ctx, asked, chosen):
+    """The version an install takes, in place of the one the request asked (a range, a word), in the request's own
+    words (ctx['tasks']['params']) - what a tool's install_uses read as {{params.version}}. Only when the words still
+    say what was asked: a version set otherwise stays. Returns True when they were changed."""
+    words = (ctx.get('tasks') or {}).get('params')
+    if isinstance(words, dict) and chosen and asked and str(words.get('version')) == str(asked):
+        words['version'] = chosen
+        return True
+    return False
+
+
+def is_version_range(version):
+    """True for a request that names no single version: a range (">=3.27", ">=12.4,<13") or a pattern ("3.2*")."""
+    return bool(version) and any(k in str(version) for k in ('>', '<', '*', '?'))      # as split_version
+
+
+def version_in_range(self, ctx, tool_read, params, spec):
+    """
+    One version to install for a range or a pattern (">=3.27"): what a request may ask and an install cannot take -
+    most installs download one release. The version cMeta knows (default_version) when it is in the range, else the
+    newest one the tool's versions list has in it that no limit of "latest" excludes (pre-releases skipped); found
+    by cMeta's own matching. Returns (version or None, where it comes from).
+
+    Seen 2026-12-06: build-pytorch asks cmake ">=3.27" (PyTorch's CMakeLists.txt) on a Debian 11 with 3.18, and the
+    install of cmake took only an exact version.
+    """
+    desc = tool_read['desc']
+
+    def matches(version):
+        return bool(version) and self.cm.packages.match_version(str(spec), str(version)).get('matched', False)
+
+    known = known_version(desc)
+    if matches(known):
+        return known, KNOWN_SOURCE
+
+    record = self.lookup_versions(ctx, desc, tool_read, params, list_all = True)
+    limits = latest_limits(desc, ctx)
+    inside = [v for v in (record.get('versions') or []) if matches(v) and not excluded_by(v, limits)]
+    chosen = pick_latest(inside)
+    where = (record.get('source') or 'the versions of its channel') + (', cached' if record.get('from_cache') else '')
+    return chosen, (f'the newest in {spec} of {where}' if chosen else where)
 
 
 def fallback_version(self, ctx, kwargs, error):

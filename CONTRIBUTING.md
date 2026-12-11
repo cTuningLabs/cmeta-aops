@@ -5,7 +5,7 @@ plugin repository and prototyping playground of reusable cMeta artifacts (tasks,
 tools, programs, models and datasets) for AI Operations.
 
 This is a research and prototyping project rather than a supported product, and
-artifacts here vary in maturity — see [Project status](README.md#project-status).
+artifacts here vary in maturity — see [Project status](docs/cmeta-aops/status-and-goals.md#project-status).
 That makes two kinds of contribution especially useful: **making an exploratory
 artifact actually work on your platform**, and **reporting precisely where one
 fails**.
@@ -163,7 +163,8 @@ Conventions that matter:
    `cx program run <name> cpu`, or the relevant `cx task run`. An artifact that has
    never been executed is not ready for review.
 4. Ensure `python -m pytest tests` passes.
-5. Commit with `-s` (DCO sign-off).
+5. Commit with `-s` (DCO sign-off). Optional: the maintainers write the longer story of a change into a
+   development log with `cx devlog` ([`category/devlog`](category/devlog/README.md)).
 6. Open a pull request describing the change, the platforms you verified on, and
    any related issue.
 
@@ -191,7 +192,7 @@ rather than assume one machine. When contributing:
 ## Reporting security issues
 
 Please do **not** open a public issue for a security vulnerability or a leaked
-secret. Email **gfursin@gmail.com** directly.
+secret. Email **gfursin@gmail.com** directly (the same in [SECURITY.md](SECURITY.md)).
 
 ---
 

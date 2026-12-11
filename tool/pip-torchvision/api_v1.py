@@ -111,6 +111,102 @@ def fetch(url, timeout = 60):
         return None
 
 
+# PyPI's own record of the package: the releases there are, and which torch each one says it needs. The numbering
+# above is PyTorch's habit, not a promise: torch 2.15.0 (2026-10-28) came with torchvision 0.29.2, whose metadata
+# says "torch>=2.14.0" - there is no 0.30.0. So the pair the numbering gives is taken when it is released, and what
+# the releases themselves say decides when it is not.
+PYPI_RELEASES = 'https://pypi.org/pypi/torchvision/json'
+PYPI_RELEASE = 'https://pypi.org/pypi/torchvision/{version}/json'
+
+# A release of torch as PyTorch's own wheels name it: 2.15.0, 2.15.0+cu132, 2.15.0+cpu (a source build, a
+# pre-release and AMD's wheels have their own ways below)
+RELEASED_TORCH = r'\d+\.\d+\.\d+(\+(cu\d+|cpu))?'
+
+
+def numbers(version):
+    """(2, 15, 0) for "2.15.0" or "2.15.0+cu132": the numbers of a release, three of them."""
+    found = [int(x) for x in re.findall(r'\d+', str(version).split('+')[0])[:3]]
+    return tuple(found + [0] * (3 - len(found)))
+
+
+def admits(requirement, version):
+    """
+    Whether a requirement as a package's metadata writes it ("torch>=2.14.0", "torch==2.14.0",
+    "torch (>=2.14,<2.16)", "torch==2.14.*") admits a release. None when it is not about torch, holds a condition
+    (an extra, a system) or a clause of a form this does not read - such a requirement decides nothing.
+    """
+    m = re.match(r'\s*torch\b\s*\(?([^;)]*)\)?\s*(;.*)?$', str(requirement), re.I)
+    if not m or m.group(2):
+        return None
+
+    have = numbers(version)
+    for clause in [c.strip() for c in m.group(1).split(',') if c.strip()]:
+        c = re.fullmatch(r'(==|!=|>=|<=|>|<|~=)\s*(\d+(?:\.\d+)*)(\.\*)?', clause)
+        if not c:
+            return None
+        op, text, star = c.group(1), c.group(2), c.group(3)
+        given = len(text.split('.'))
+        want = numbers(text)
+
+        if star or op == '~=':
+            # a prefix: ==2.14.* is every 2.14.x; ~=2.14.1 is 2.14.x from 2.14.1 on
+            n = given if star else max(given - 1, 1)
+            same = have[:n] == want[:n]
+            ok = same if op == '==' else (not same) if op == '!=' else (same and have >= want) if op == '~=' else None
+            if ok is None:
+                return None
+        else:
+            ok = {'==': have == want, '!=': have != want, '>=': have >= want, '<=': have <= want,
+                  '>': have > want, '<': have < want}[op]
+        if not ok:
+            return False
+
+    return True
+
+
+def released(text):
+    """The final releases of PyPI's JSON for a package that still have a file to install, oldest first; None when
+    the text is none or does not read."""
+    try:
+        data = json.loads(text)['releases']
+    except (TypeError, ValueError, KeyError):
+        return None
+    found = [v for v, files in data.items()
+             if re.fullmatch(r'\d+\.\d+\.\d+', v) and any(not f.get('yanked') for f in files or [])]
+    return sorted(found, key = numbers)
+
+
+def torch_requirement(text):
+    """The requirement on torch of one release, from PyPI's JSON for it; None when there is none to read."""
+    try:
+        wanted = json.loads(text)['info'].get('requires_dist') or []
+    except (TypeError, ValueError, KeyError, AttributeError):
+        return None
+    for r in wanted:
+        if re.match(r'\s*torch\b(?![-_.\w])', str(r), re.I) and ';' not in str(r):
+            return str(r).strip()
+    return None
+
+
+def released_pair(torch_version, wanted, read = fetch, most = 8):
+    """
+    (version, note): the torchvision to take for a released torch. `wanted` (what the numbering gives) with no note
+    when PyPI lists it, cannot be read, or has nothing that says it takes this torch; else the newest release - of
+    the `most` newest - whose own requirement admits this torch, and a note that says so.
+    """
+    have = released(read(PYPI_RELEASES, 20))
+    if have is None or wanted in have:
+        return wanted, None
+
+    for version in reversed(have[-most:]):
+        requirement = torch_requirement(read(PYPI_RELEASE.format(version = version), 20))
+        if requirement and admits(requirement, torch_version):
+            return version, (f'torchvision {wanted}, which PyTorch\'s numbering pairs with torch {torch_version}, is not released: '
+                             f'{version} is taken, the newest release that says it takes this torch ("{requirement}")')
+
+    return wanted, None
+
+
 class CTool(InitCTool):
     """
     """
@@ -146,6 +242,14 @@ class CTool(InitCTool):
                     if m:
                         torch_version = m.group(1)
                 xversion = torchvision_for_torch(torch_version)
+
+                # the numbering's pair when it is released; what the releases themselves say when it is not
+                if xversion and re.fullmatch(RELEASED_TORCH, torch_version):
+                    xversion, note = released_pair(torch_version.split('+')[0], xversion)
+                    if note and ctx['control'].get('con', False):
+                        print ('')
+                        print (f'INFO: {note}')
+
                 if xversion:
                     params['version'] = xversion
 

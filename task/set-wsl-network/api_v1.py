@@ -19,6 +19,8 @@ from task_c36be4b9314a45e0.api.ctask import InitCTask
 WSL_VM_CREATOR = '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}'   # the Hyper-V firewall's id of WSL
 RULE = 'cmeta-wsl-allow'
 MODES = ('nat', 'mirrored')
+# what wslinfo --networking-mode may print: these, and the modes it may add (2026-11-29)
+IN_USE_MODES = ('nat', 'mirrored', 'virtioproxy', 'bridged', 'none')
 
 
 def set_mode(text, mode):
@@ -63,6 +65,14 @@ def network_of(text):
         return ''
 
 
+def mode_in_use_of(code, out):
+    """wsl.exe -e wslinfo --networking-mode's exit code and answer -> (the mode in use or '?', '' or what WSL said
+    instead): only a line that is a mode counts - WSL's own warnings come on other lines (2026-11-29)."""
+    modes = [l.strip().lower() for l in (out or '').splitlines() if l.strip().lower() in IN_USE_MODES]
+    in_use = modes[-1] if code == 0 and modes else '?'
+    return in_use, ('' if in_use != '?' else ((out or '').strip()[-300:] or f'wsl.exe exited with {code}'))
+
+
 def mode_of(text):
     """networkingMode of the [wsl2] section ('' when none: WSL's default, nat)."""
     section = ''
@@ -85,9 +95,9 @@ class CTask(InitCTask):
         super().__init__(*args, module_file_path = __file__, **kwargs)
 
     @staticmethod
-    def _run(args, timeout = 120):
+    def _run(args, timeout = 120, cwd = None):
         try:
-            p = subprocess.run(args, stdin = subprocess.DEVNULL, capture_output = True, timeout = timeout)
+            p = subprocess.run(args, stdin = subprocess.DEVNULL, capture_output = True, timeout = timeout, cwd = cwd)
             out = (p.stdout + p.stderr).decode('utf-8', 'replace').replace('\x00', '')
             return p.returncode, out
         except (OSError, subprocess.TimeoutExpired) as e:
@@ -260,13 +270,19 @@ class CTask(InitCTask):
             self._run(['wsl.exe', '--shutdown'], timeout = 300)
 
         set_now = mode_of(text) or 'nat'
-        code, out = self._run(['wsl.exe', '-e', 'wslinfo', '--networking-mode'], timeout = 180)
-        in_use = out.strip().splitlines()[-1].strip().lower() if code == 0 and out.strip() else '?'
+        # the mode is wslinfo's own line, never another line of the answer: wsl.exe enters the caller's folder first and
+        # says so when that folder is gone for WSL (2026-11-29, a USB drive that dropped and came back: "chdir(/mnt/x/...)
+        # failed 19" was taken for the mode and a cluster stopped with "not in mirrored mode") - so it starts in the home
+        # folder, and a mode not read is '?' with what WSL said (mode_error)
+        code, out = self._run(['wsl.exe', '-e', 'wslinfo', '--networking-mode'], timeout = 180, cwd = os.path.expanduser('~'))
+        in_use, mode_error = mode_in_use_of(code, out)
         rule = self._rule()
         result = {'return': 0, 'config': path, 'mode_set': set_now, 'mode_in_use': in_use, 'allow_from': rule or '',
-                  'changed': changed}
+                  'changed': changed, **({'mode_error': mode_error} if mode_error else {})}
         if con:
             print('')
+            if mode_error:
+                print(f'cMeta warning: WSL\'s networking mode in use could not be read (wsl.exe -e wslinfo --networking-mode): {mode_error}')
             print(f'WSL networking: set {set_now} ({path}), in use {in_use}'
                   + ('' if in_use in ('?', set_now) else ' - WSL restarts to apply it: --restart'))
             print(f'  Hyper-V firewall rule {RULE}: ' + ('not readable without an administrator' if rule == '?' else

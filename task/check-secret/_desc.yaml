@@ -1,0 +1,42 @@
+authors: Grigori Fursin
+
+usage: |
+  cx task run check-secret <secret>                                       what the key of a service may do (by its service:)
+  cx task run check-secret hf-my-read --models+=meta-llama/Meta-Llama-3-70B --models+=meta-llama/Meta-Llama-3.1-405B
+  cx task run check-secret ngc-my-key [--images+=nvidia/nemo]
+  cx task run check-secret <secret> --service=huggingface                 a secret that declares no service
+
+  Whether the key of a cMeta secret works, and what it may do, asked of its service in cMeta's own process - never a
+  value printed, written or put on a command line: the value is given to the check by the secret category's call
+  (cx secret call, a Python caller), inside that call only. A password-protected secret asks for its password first.
+    huggingface: the account, the token's role and permissions (and whether it can write to repositories), and for each
+                 model given whether that account may read its files (a gated model: after its licence was accepted
+                 by that account on the model's page)
+    ngc:         whether NVIDIA's NGC takes the key - NGC's own answer about it (the organisation, the kind of key, its
+                 services) and the registry nvcr.io (what docker, enroot and a Kubernetes pull secret log in to), for
+                 each image repository given (nvidia/nemo)
+  Standard library only, the same on every OS. The answer: the facts, and ok when everything asked holds.
+
+cache: False
+
+params_map:
+  arg2: secret
+
+# The services whose keys are checked, as the secret's own service: says it (cx secret add ... --desc.service=<it>):
+# check names the check of api_v1.py, words the parameter that lists what is asked about
+services:
+  huggingface:
+    check: huggingface
+    words: models
+    about: 'the account, the token''s permissions, whether each model given may be read'
+  ngc:
+    check: ngc
+    words: images
+    default: ['nvidia/nemo']
+    about: 'whether NGC and its registry nvcr.io take the key'
+
+cli_help:
+  secret: {choice: run}
+  models: {choice: run}
+  images: {choice: run}
+  service: {choice: run}

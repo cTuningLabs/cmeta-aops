@@ -4,6 +4,9 @@ storage_key: cuda
 
 names:
   - nvidia-smi{{global.host.vars.file_ext_exe}}
+  # A driver without nvidia-smi - Jetson Linux (L4T) of a Jetson: its CUDA library, read by api_v1.py (the CUDA version
+  # of the driver, the GPUs and their compute capability); taken only where no nvidia-smi is found (2026-12-06)
+  - libcuda.so.1
 
 # "nvidia-smi --version": drivers 610+ print "CUDA UMD version : 13.3" and
 # "CUDA version : Deprecated, see ..."; older drivers print "CUDA Version : 13.0"
@@ -13,13 +16,17 @@ match_version:
   - regex: 'CUDA Version\s*:\s*([0-9.]+)'
     group: 1
 
-cmd_get_version: '{{tool_path}} --version'
+# An older driver's nvidia-smi has no --version (535: "Option --version is not recognized"): its plain output says the
+# CUDA version in its header, as every nvidia-smi does
+cmd_get_version: '{{tool_path}} --version || {{tool_path}}'
 
 install_help_text:
   The CUDA version of the driver comes with the NVIDIA driver - "cx tool upgrade nvidia-driver" installs the newest
   one for this GPU; the CUDA toolkit is "cx tool install nvcc".
 
 extra_paths:
+  linux:
+    - /usr/lib/aarch64-linux-gnu/tegra     # Jetson Linux: the driver's libraries of its board support package
   windows:
     - "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\**"
     - "D:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\**"

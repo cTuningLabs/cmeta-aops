@@ -41,6 +41,8 @@ ARC_LUNAR = "Intel Corporation Lunar Lake [Intel Arc Graphics 130V / 140V] (rev 
     (["cuda"], "linux", "aarch64", "12.4", 87, ["cuda12"]),     # a CUDA 12 driver
     (["cpu", "cuda"], "linux", "amd64", None, None, ["cuda13"]),
     (["rocm"], "linux", "amd64", None, None, ["rocm7-local"]),
+    (["tpu"], "linux", "amd64", None, None, ["tpu"]),          # a TPU VM: libtpu as the extra "tpu"
+    (["cpu", "tpu"], "linux", "arm64", None, None, ["tpu"]),
 ])
 def test_the_plugin(jax, compute, uname, uarch, driver, arch, want):
     extras, packages, error = jax["jax_plugin"](compute, uname, uarch, driver, arch)
@@ -54,6 +56,7 @@ def test_the_plugin(jax, compute, uname, uarch, driver, arch, want):
     (["rocm"], "windows", "amd64", None, "Linux x86_64 only"),
     (["xpu"], "windows", "amd64", None, "Linux x86_64 only"),
     (["metal"], "linux", "amd64", None, "Apple silicon"),
+    (["tpu"], "windows", "amd64", None, "Linux TPU VM"),
 ])
 def test_no_plugin_here(jax, compute, uname, uarch, driver, hint):
     extras, packages, error = jax["jax_plugin"](compute, uname, uarch, driver)

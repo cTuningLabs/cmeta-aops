@@ -14,6 +14,8 @@ authors: Grigori Fursin
 #   cx task run fix-ssh-key-permissions --ssh_dir              # ~/.ssh: the keys owner-only; the folder, config and
 #                                                          # authorized_keys not writable by others
 #   cx task run fix-ssh-key-permissions <path> --check         # report only: ok / too open, with who else can read
+#   cx task run fix-ssh-key-permissions <folder> --owner_only  # the folder itself for its owner alone, and so what is
+#                                                          # made in it afterwards (private files that are no keys)
 #
 # Used by "cx secret import" (the private key of an identity) and meant for every place cMeta writes a key: a host
 # set up by setup-cmeta-host, a key mounted into a container by the "run on any host" design.

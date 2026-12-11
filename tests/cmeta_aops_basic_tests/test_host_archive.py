@@ -604,3 +604,443 @@ def test_untar_restores_a_chain_of_the_python_archiver(host, tmp_path):
     for part in parts:
         t._extract_py(part, str(only), False, [base + '/sub'], 'p', False, True)
     assert tree(only / base) == {'sub': None, 'sub/b.txt': b'two\n'}
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# protect: <key> (2026-12-03) - archives locked for the holders of a key as they arrive
+
+def load_lock():
+    """The module of the task lock-file, as the host category loads it."""
+    spec = importlib.util.spec_from_file_location('cmeta_lock_file_for_archives', str(REPO_ROOT / 'task' / 'lock-file' / 'src' / 'cmeta_lock_file.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture()
+def keys(host, tmp_path):
+    """Two persons' keys with passphrases and a team's key in the home of the test - made-up names, throwaway keys
+    -> (the lock library, {person key: its passphrase file})."""
+    L = load_lock()
+    try:
+        L.Engine(host.cm).sealing()
+    except L.Failed as e:
+        pytest.skip(f'no cMeta 0.46 with libsodium here: {e}')
+    phrases = {}
+    for who in ('ana-key', 'ben-key', 'cora-key'):
+        p = tmp_path / (who + '.phrase')
+        p.write_bytes(('a made-up phrase of ' + who + '\n').encode())
+        phrases[who] = str(p)
+        r = host.cm.access({'category': L.KEYS, 'command': 'person', 'arg1': who, 'who': who + ' (made up)', 'passphrase_file': str(p),
+                            'default': who == 'ana-key', 'con': False})
+        assert r['return'] == 0, r
+    r = host.cm.access({'category': L.KEYS, 'command': 'team', 'arg1': 'admins-team-key', 'holders': ['ana-key', 'ben-key'],
+                        'team': 'The administrators (made up)', 'out': str(tmp_path / 'team.vault'), 'con': False})
+    assert r['return'] == 0, r
+    host._lock_library = lambda: (L, None)
+    return L, phrases
+
+
+def archive_bytes(tmp_path, files):
+    """What a host sends: a real tar.zst where Python writes one (3.14), else bytes that only look like one - the
+    lock does not care, and without zstd the check reads the lock itself to its end."""
+    if HAS_ZSTD:
+        return tar_zst(tmp_path, files)
+    return b'\x28\xb5\x2f\xfd' + hashlib.sha256(repr(sorted(files.items())).encode()).digest() * 2000
+
+
+def test_the_block_names_the_key_and_a_run_may_say_otherwise(host):
+    assert host._archive_block({'desc': {}})['protect'] == ''
+    desc = {'archive': {'to': ['X1'], 'protect': 'admins-team-key'}}
+    assert host._archive_block({'desc': desc})['protect'] == 'admins-team-key'
+    assert host._archive_block({'desc': desc}, protect='ana-key')['protect'] == 'ana-key'
+    for word in ('no', 'No', 'false', 'off', '0', 'none'):
+        assert host._archive_block({'desc': desc}, protect=word)['protect'] == '', word
+    assert host._archive_block({'desc': {'archive': {'protect': False}}})['protect'] == ''
+
+
+def test_locked_archives_are_parts_of_a_chain(host, tmp_path):
+    m = host.module
+    assert m._archive_name_parts('vm-a', 'vm-a-20261203-1500.tar.zst.locked') == ('full', '20261203-1500', '20261203-1500')
+    assert m._archive_name_parts('vm-a', 'vm-a-20261203-1500+20261204-0300.tar.zst.locked') == ('increment', '20261203-1500', '20261204-0300')
+    assert m._archive_is_locked('vm-a-20261203-1500.tar.zst.locked') and not m._archive_is_locked('vm-a-20261203-1500.tar.zst')
+    for other in ('vm-a-20261203-1500.tar.zst.locked.part', 'vm-a-20261203-1500.tar.zst.locked.json', 'vm-a-20261203-1500.locked',
+                  'vm-a-20261203-1500.snar.locked'):
+        assert m._archive_name_parts('vm-a', other) is None, other
+
+    touch(tmp_path, 'vm-a-20261203-1500.tar.zst.locked', 'vm-a-20261203-1500+20261204-0300.tar.zst.locked',
+          'vm-a-20261203-1500+20261205-0300.tar.zst.locked')
+    chains = m._archive_chains(str(tmp_path), 'vm-a')
+    assert chains == [{'chain': '20261203-1500', 'full': 'vm-a-20261203-1500.tar.zst.locked', 'snar': '',
+                       'increments': ['vm-a-20261203-1500+20261204-0300.tar.zst.locked', 'vm-a-20261203-1500+20261205-0300.tar.zst.locked']}]
+
+    # a part that is there twice, plain and locked: the locked one is the part, whichever the folder lists first
+    touch(tmp_path, 'vm-a-20261203-1500.tar.zst', 'vm-a-20261203-1500+20261204-0300.tar.zst')
+    assert m._archive_chains(str(tmp_path), 'vm-a') == chains
+
+    # the prune removes a locked chain whole, and its .json files
+    touch(tmp_path / 'p', 'vm-a-20261101-0100.tar.zst.locked', 'vm-a-20261101-0100+20261102-0100.tar.zst.locked', 'vm-a-20261203-1500.tar.zst.locked')
+    gone = host._archive_prune(str(tmp_path / 'p'), 'vm-a', 1, keep_name='vm-a-20261203-1500.tar.zst.locked')
+    assert sorted(os.path.basename(p) for p in gone) == ['vm-a-20261101-0100+20261102-0100.tar.zst.locked', 'vm-a-20261101-0100.tar.zst.locked']
+    assert sorted(p.name for p in (tmp_path / 'p').iterdir()) == ['vm-a-20261203-1500.tar.zst.locked', 'vm-a-20261203-1500.tar.zst.locked.json']
+
+
+def test_a_protected_stream_is_sealed_as_it_arrives_and_checked_through_its_lock(host, tmp_path, keys, monkeypatch):
+    L, phrases = keys
+    if not HAS_ZSTD:
+        monkeypatch.setattr(host, '_local_tool', lambda key: {'return': 1, 'error': 'no tool in this test'})
+    data = archive_bytes(tmp_path, {'a.txt': 'alpha\n' * 1000, 'b.txt': 'beta\n'})
+    out = b'Welcome to the host! (a login script)\n' + host.module.ARCHIVE_MARK + data
+    err = b'tar: CMETA-CHECKPOINT 1000\nCMETA-TAR-EXIT 0 0\n'
+    host._ssh_popen = lambda h, script: {'return': 0, 'process': FakeProcess(out, err)}
+
+    lock = L.Locked(host.cm, 'admins-team-key')
+    lock.begin({'name': 'vm-a-20261203-1500.tar.zst', 'kind': 'file'})
+    part = tmp_path / 'vm-a-20261203-1500.tar.zst.locked.part'
+    r = host._archive_stream(HOST, host._archive_block({'desc': {}}), str(part), 10 << 20, False, TOOLS, lock=lock)
+    assert r['return'] == 0, r
+    raw = part.read_bytes()
+    assert raw.startswith(b'CMLOCK1\n') and data[:64] not in raw and data[-64:] not in raw, 'nothing plain is in the file'
+    assert r['written'] == len(raw) and r['sha256'] == hashlib.sha256(raw).hexdigest(), 'what is counted and hashed is the locked file'
+
+    c = host._archive_check(str(part), False, 'vm-a', lock=lock)
+    assert c['ok'], c
+    if HAS_ZSTD:
+        assert c['entries'] == 2 and c['bytes'] == len('alpha\n' * 1000) + len('beta\n') and c['checked']
+
+    # a locked archive that was cut, or changed in one byte, does not read back
+    (tmp_path / 'cut.locked').write_bytes(raw[:-20])
+    assert not host._archive_check(str(tmp_path / 'cut.locked'), False, 'vm-a', lock=lock)['ok']
+    spot = len(raw) - 30                     # in the sealed content, not in what the file says of itself
+    (tmp_path / 'changed.locked').write_bytes(raw[:spot] + bytes([raw[spot] ^ 1]) + raw[spot + 1:])
+    assert not host._archive_check(str(tmp_path / 'changed.locked'), False, 'vm-a', lock=lock)['ok']
+
+    # once the key of this one archive is forgotten, only a holder opens it - each of them, and nobody else
+    lock.forget()
+    assert not host._archive_check(str(part), False, 'vm-a', lock=lock)['ok']
+    locked = tmp_path / 'vm-a-20261203-1500.tar.zst.locked'
+    os.replace(part, locked)
+    for who in ('ana-key', 'ben-key'):
+        made = tmp_path / ('opened-by-' + who)
+        L.unlock(host.cm, str(locked), identity=who, to=str(made), passphrase_file=phrases[who])
+        assert made.read_bytes() == data
+    with pytest.raises(L.Failed):
+        L.unlock(host.cm, str(locked), identity='cora-key', to=str(tmp_path / 'never'), passphrase_file=phrases['cora-key'])
+
+    # a stream that fails (tar's fatal exit) is an error with a lock as without
+    again = L.Locked(host.cm, 'admins-team-key')
+    again.begin({'name': 'x.tar.zst', 'kind': 'file'})
+    host._ssh_popen = lambda h, script: {'return': 0, 'process': FakeProcess(host.module.ARCHIVE_MARK + data, b'CMETA-TAR-EXIT 2 0\n')}
+    r = host._archive_stream(HOST, host._archive_block({'desc': {}}), str(tmp_path / 'x.part'), 1000, False, TOOLS, lock=again)
+    assert r['return'] > 0 and 'tar ended with' in r['error'], r
+    host._ssh_popen = lambda h, script: {'return': 0, 'process': FakeProcess(b'Permission denied (publickey).\n', b'', rc=255)}
+    r = host._archive_stream(HOST, host._archive_block({'desc': {}}), str(tmp_path / 'y.part'), 1000, False, TOOLS, lock=again)
+    assert r['return'] > 0 and 'no archive came' in r['error'], r
+
+
+def test_a_chain_is_of_one_kind_and_a_locked_chains_snapshot_stays_on_this_machine(host, tmp_path, monkeypatch):
+    drive = tmp_path / 'drive'
+    # a machine without a state keeps no snapshot: a locked chain then gets no increment (a full archive each time)
+    assert host._archive_snapshot_path('vm-a', '20261203-1500') == ''
+    monkeypatch.setattr(host, '_archive_state_folder', lambda: str(tmp_path / 'state'))
+    now = datetime.datetime.now().strftime('%Y%m%d-%H%M')
+    plain = host._archive_block({'desc': {'archive': {'incremental': True}}})
+    locked = host._archive_block({'desc': {'archive': {'incremental': True, 'protect': 'admins-team-key'}}})
+    plan = lambda block: host._archive_chain_plan(str(drive), 'vm-a', block)
+
+    # a plain chain on the drive: a locked run starts a chain of its own
+    touch(drive, f'vm-a-{now}.tar.zst', f'vm-a-{now}.snar')
+    assert plan(plain)['level'] == 1
+    p = plan(locked)
+    assert p['level'] == 0 and 'is not locked and this run is' in p['reason']
+
+    # a locked chain: its snapshot is looked for on this machine, never on the drive
+    for n in os.listdir(drive):
+        os.remove(drive / n)
+    touch(drive, f'vm-a-{now}.tar.zst.locked')
+    p = plan(locked)
+    assert p['level'] == 0 and 'is not on this machine' in p['reason'] and 'never on a drive' in p['reason']
+    (drive / f'vm-a-{now}.snar').write_bytes(b'a snapshot that someone left on the drive')
+    assert plan(locked)['level'] == 0, 'a snapshot on the drive is not the one of a locked chain'
+    kept = host._archive_snapshot_path('vm-a', now)
+    assert kept and 'snapshots' in kept and str(drive) not in kept
+    os.makedirs(os.path.dirname(kept), exist_ok=True)
+    with open(kept, 'wb') as f:
+        f.write(b'the snapshot of the locked chain')
+    p = plan(locked)
+    assert p['level'] == 1 and p['snar'] == kept and p['chain'] == now
+
+    # ... and a plain run does not add to it
+    p = plan(plain)
+    assert p['level'] == 0 and 'is locked and this run is not' in p['reason']
+
+    # the state keeps the snapshot of the newest locked chain of a host only
+    older = host._archive_snapshot_path('vm-a', '20261101-0100')
+    other = host._archive_snapshot_path('vm-b', '20261101-0100')
+    for x in (older, other):
+        with open(x, 'wb') as f:
+            f.write(b'x')
+    host._archive_snapshots_keep('vm-a', now)
+    assert os.path.isfile(kept) and not os.path.exists(older) and os.path.isfile(other), 'another host\'s is not touched'
+
+
+class FakeFeed:
+    """What ssh gives a restore: what is written to its stdin is kept; tar's exit codes come on stderr."""
+
+    class In:
+        def __init__(self):
+            self.parts, self.closed = [], False
+
+        def write(self, b):
+            self.parts.append(bytes(b))
+
+        def close(self):
+            self.closed = True
+
+    def __init__(self):
+        self.stdin = FakeFeed.In()
+        self.stdout = io.BufferedReader(io.BytesIO(b''))
+        self.stderr = io.BufferedReader(io.BytesIO(b'CMETA-RESTORE-EXIT 0 0\n'))
+        self.returncode = 0
+
+    def wait(self, timeout=None):
+        return 0
+
+
+def test_a_protected_archive_from_the_stream_to_the_restore(host, tmp_path, keys, monkeypatch):
+    """The whole command, offline: a full archive and an increment of a host, locked for a team; what is on the
+    drives, what is in this machine's state, what the page is told - and the chain restored by a holder, the plain
+    bytes going to the host and to no file here."""
+    L, phrases = keys
+    module = host.module
+    if not HAS_ZSTD:
+        monkeypatch.setattr(host, '_local_tool', lambda key: {'return': 1, 'error': 'no tool in this test'})
+    drives = {d: {'root': str(tmp_path / d), 'size': 10 ** 12, 'free': 10 ** 11} for d in ('X1', 'X2')}
+    h = dict(HOST, desc={'machine': 'a-machine', 'archive': {'to': ['X1', 'X2'], 'paths': ['~'], 'incremental': True, 'keep': 2,
+                                                             'protect': 'admins-team-key'}})
+    sent = {'data': [archive_bytes(tmp_path, {'a.txt': 'alpha\n' * 500, 'secret-name.txt': 'beta\n'}),
+                     archive_bytes(tmp_path, {'a.txt': 'alpha changed\n'})],
+            'snapshots': [b'TAR-SNAPSHOT-1 home/user/secret-name.txt', b'TAR-SNAPSHOT-2 home/user/secret-name.txt'],
+            'to_host': [], 'run': 0}
+
+    def popen(hh, script):
+        data = sent['data'][sent['run']]
+        return {'return': 0, 'process': FakeProcess(b'a banner\n' + module.ARCHIVE_MARK + data,
+                                                     b'tar: home/user/secret-name.txt: file changed as we read it\nCMETA-TAR-EXIT 1 0\n')}
+
+    def ssh_io(hh, command, data=None, timeout=900):
+        if 'cat > ' in command:                     # the chain's snapshot sent to the host for an increment
+            sent['to_host'].append(data)
+            return 0, b'', ''
+        if 'sudo -n cat ' in command:               # ... and brought back after the archive
+            return 0, sent['snapshots'][sent['run']], ''
+        return 0, b'', ''
+
+    monkeypatch.setattr(host, '_get_host', lambda ctx, name, project=None: {'return': 0, 'host': h})
+    monkeypatch.setattr(host, '_select', lambda ctx, *a: {'return': 0, 'hosts': [h]})
+    monkeypatch.setattr(host, '_here', lambda hh: False)
+    monkeypatch.setattr(host, '_drive_roots', lambda: drives)
+    monkeypatch.setattr(host, '_address_text', lambda hh: 'vm-a.example.test')
+    monkeypatch.setattr(host, '_archive_tools', lambda hh: {'return': 0, 'TAR': '/opt/cmeta/gtar', 'ZSTD': '/opt/cmeta/zstd',
+                                                           'text': 'GNU tar, zstd', 'warning': ''})
+    monkeypatch.setattr(host, '_archive_estimate', lambda hh, block, con: {'return': 0, 'bytes': 100000, 'missing': []})
+    monkeypatch.setattr(host, '_ssh_popen', popen)
+    monkeypatch.setattr(host, '_ssh_io', ssh_io)
+    monkeypatch.setattr(host, '_archive_state_folder', lambda: str(tmp_path / 'state'))
+    os.makedirs(tmp_path / 'state')
+    ctx = {'control': {'con': False}}
+    folder = {d: tmp_path / d / 'cmeta_backup' / 'vm-a' for d in drives}
+
+    # ---- a dry run names the key, asks nothing and sends nothing; a key nobody here could open is refused at once
+    r = host.archive_(ctx, arg1='vm-a', dry_run=True)
+    assert r['return'] == 0 and r['protect'] == 'admins-team-key' and not folder['X1'].exists(), r
+    r = host.archive_(ctx, arg1='vm-a', protect='no-such-key')
+    assert r['return'] > 0 and 'protect' in r['error'] and 'no key "no-such-key"' in r['error'] and not folder['X1'].exists(), r
+
+    # ---- the full archive
+    r = host.archive_(ctx, arg1='vm-a')
+    assert r['return'] == 0, r
+    full = r['archive']
+    chain = full[len('vm-a-'):len('vm-a-') + 13]
+    assert full == f'vm-a-{chain}.tar.zst.locked' and sorted(r['drives']) == ['X1', 'X2']
+    for d in drives:
+        assert sorted(os.listdir(folder[d])) == [full, full + '.json'], f'{d}: no snapshot on a drive, nothing half written'
+    raw = (folder['X1'] / full).read_bytes()
+    assert raw.startswith(b'CMLOCK1\n') and sent['data'][0][:64] not in raw and (folder['X2'] / full).read_bytes() == raw
+    info = json.loads((folder['X1'] / (full + '.json')).read_text(encoding='utf-8'))
+    assert info['sha256'] == hashlib.sha256(raw).hexdigest() and info['size'] == len(raw)
+    assert info['locked']['for']['key'].startswith('admins-team-key,') and info['locked']['for']['kind'] == 'team'
+    assert sorted(x['key'].split(',')[0] for x in info['locked']['holders']) == ['ana-key', 'ben-key'] and info['locked']['not_sealed_for'] == []
+    assert info['warnings'] == 1 and info['warning_lines'] == [], 'the lines of tar name files of the host: not beside a locked archive'
+    assert info['snar'] == '' and 'cx host restore' in info['restore'] and 'locked' in info['restore']
+    every_file = b''.join((folder[d] / n).read_bytes() for d in drives for n in os.listdir(folder[d]))
+    assert b'secret-name' not in every_file and b'TAR-SNAPSHOT' not in every_file, 'no name of the host is on a drive'
+    kept = host._archive_snapshot_path('vm-a', chain)
+    assert open(kept, 'rb').read() == sent['snapshots'][0], 'the snapshot of the chain is in the state of this machine'
+    run = host._archive_runs()[-1]
+    assert run['ok'] and run['locked'] is True and run['archive'] == full and run['level'] == 0
+
+    # ---- the increment: nothing is asked; the snapshot goes to the host from this machine's state
+    sent['run'] = 1
+    r = host.archive_(ctx, arg1='vm-a')
+    assert r['return'] == 0, r
+    inc = r['archive']
+    assert inc.startswith(f'vm-a-{chain}+') and inc.endswith('.tar.zst.locked')
+    assert sent['to_host'] == [sent['snapshots'][0]] and open(kept, 'rb').read() == sent['snapshots'][1]
+    for d in drives:
+        assert sorted(os.listdir(folder[d])) == sorted([full, full + '.json', inc, inc + '.json'])
+    assert json.loads((folder['X1'] / (inc + '.json')).read_text(encoding='utf-8'))['kind'] == 'increment'
+    assert host._archive_runs()[-1]['level'] == 1
+
+    # ---- what is where, for the command and the page
+    r = host.archives_(ctx)
+    mine = r['hosts'][0]
+    assert mine['protect'] == 'admins-team-key'
+    assert [(x['name'], x['locked'], x['locked_for'].split(',')[0]) for x in mine['archives']['X1']] == [
+        (inc, True, 'admins-team-key'), (full, True, 'admins-team-key')]
+
+    # ---- restore: a holder's own key, one passphrase for the chain; the plain bytes go to the host, to no file here
+    fed = []
+
+    def feed(hh, script):
+        fed.append(FakeFeed())
+        return {'return': 0, 'process': fed[-1]}
+    monkeypatch.setattr(host, '_ssh_feed', feed)
+
+    r = host._restore_archive(ctx, h, True, None, 'cmeta-tests/look', None, None, True, False)
+    assert r['return'] == 0 and r['parts'] == [full, inc] and r['locked'] is True and r['opens_with'].startswith('ana-key,'), r
+    assert fed == [], 'a dry run asks and sends nothing'
+
+    r = host._restore_archive(ctx, h, True, None, 'cmeta-tests/look', None, None, False, False, identity='ben-key',
+                              passphrase_file=phrases['ben-key'])
+    assert r['return'] == 0 and r['parts'] == [full, inc], r
+    assert [b''.join(p.stdin.parts) for p in fed] == sent['data'] and all(p.stdin.closed for p in fed)
+    left = set(os.listdir(tmp_path / 'X1' / 'cmeta_backup' / 'vm-a')) | set(os.listdir(os.path.dirname(kept)))
+    assert left == {full, full + '.json', inc, inc + '.json', os.path.basename(kept)}, 'nothing plain was written here'
+
+    # who I am on this machine opens it without being named (ana)
+    fed.clear()
+    r = host._restore_archive(ctx, h, True, None, 'cmeta-tests/look', None, None, False, False, passphrase_file=phrases['ana-key'])
+    assert r['return'] == 0 and [b''.join(p.stdin.parts) for p in fed] == sent['data']
+
+    # a person the chain is not locked for is told before anything is asked or sent; a wrong passphrase sends nothing
+    fed.clear()
+    r = host._restore_archive(ctx, h, True, None, 'cmeta-tests/look', None, None, False, False, identity='cora-key',
+                              passphrase_file=phrases['cora-key'])
+    assert r['return'] > 0 and 'not locked for cora-key' in r['error'] and fed == [], r
+    wrong = tmp_path / 'wrong.phrase'
+    wrong.write_bytes(b'not the phrase of ben\n')
+    r = host._restore_archive(ctx, h, True, None, 'cmeta-tests/look', None, None, False, False, identity='ben-key', passphrase_file=str(wrong))
+    assert r['return'] > 0 and fed == [], r
+
+    # this machine's own record of each run says which key each archive was sealed with (not on a drive)
+    prints = {x['archive']: x['key_fingerprint'] for x in host._archive_runs() if x.get('key_fingerprint')}
+    assert sorted(prints) == sorted([full, inc]) and prints[full] == info['locked']['key_fingerprint'] and prints[full] != prints[inc]
+
+    # an archive put in the place of the one this machine made - locked for the same team, as anybody who knows the
+    # holders' public halves can do - is not restored: the key of the file is another one
+    fed.clear()
+    forged = L.Locked(host.cm, 'admins-team-key')
+    forged.begin({'name': full[:-len('.locked')], 'kind': 'file'})
+    with open(folder['X1'] / full, 'wb') as f:
+        forged.seal(io.BytesIO(b'not what the host sent').read, f.write)
+    r = host._restore_archive(ctx, h, True, None, 'cmeta-tests/look', None, None, False, False, identity='ben-key',
+                              passphrase_file=phrases['ben-key'])
+    assert r['return'] > 0 and 'is not the archive this machine made' in r['error'] and fed == [], r
+
+    # a machine that has no record of the run (another machine, a state that was lost) restores what a holder opens
+    (folder['X1'] / full).write_bytes(raw)
+    runs = tmp_path / 'state' / 'runs.json'
+    kept_runs = runs.read_bytes()
+    runs.unlink()
+    r = host._restore_archive(ctx, h, True, None, 'cmeta-tests/look', None, None, False, False, identity='ben-key',
+                              passphrase_file=phrases['ben-key'])
+    assert r['return'] == 0 and [b''.join(p.stdin.parts) for p in fed] == sent['data'], r
+    runs.write_bytes(kept_runs)
+
+    # a part whose sealed content was changed on the drive: the restore stops there and says so
+    fed.clear()
+    spot = len(raw) - 30
+    (folder['X1'] / full).write_bytes(raw[:spot] + bytes([raw[spot] ^ 1]) + raw[spot + 1:])
+    r = host._restore_archive(ctx, h, True, None, 'cmeta-tests/look', None, None, False, False, identity='ben-key',
+                              passphrase_file=phrases['ben-key'])
+    assert r['return'] > 0 and 'does not open' in r['error'] and len(fed) == 1, r
+    assert sent['data'][0].startswith(b''.join(fed[0].stdin.parts)), 'what was sent before the fault is a true start of the archive'
+
+
+def test_untar_finds_the_locked_parts_of_a_chain(tmp_path):
+    untar = load_untar()
+    names = ['vm-a-20261110-0800.tar.zst.locked', 'vm-a-20261110-0800+20261111-0800.tar.zst.locked',
+             'vm-a-20261110-0800+20261112-0800.tar.zst.locked']
+    folder = tmp_path / 'drive'
+    folder.mkdir()
+    for n in names:
+        (folder / n).write_bytes(b'x')
+    r = untar.chain_parts(str(folder / names[2]))
+    assert [os.path.basename(x) for x in r['parts']] == names
+    assert [os.path.basename(x) for x in untar.chain_parts(str(folder / names[1]))['parts']] == names[:2]
+    # a part that is there twice, plain and locked: the locked one is the part
+    for n in ('vm-a-20261110-0800.tar.zst', 'vm-a-20261110-0800+20261111-0800.tar.zst'):
+        (folder / n).write_bytes(b'x')
+    assert [os.path.basename(x) for x in untar.chain_parts(str(folder / names[2]))['parts']] == names
+
+
+@pytest.mark.skipif(not HAS_ZSTD, reason='the test reads zstd through Python 3.14')
+def test_the_python_archiver_writes_a_locked_chain_and_untar_restores_it(host, tmp_path, keys):
+    L, phrases = keys
+    module, untar = host.module, load_untar()
+    root = tmp_path / 'data'
+    (root / 'sub').mkdir(parents=True)
+    (root / 'a.txt').write_bytes(b'one\n' * 5000)
+    (root / 'sub' / 'b.txt').write_bytes(b'two\n')
+    (root / 'gone.txt').write_bytes(b'three\n')
+    block = host._archive_block({'desc': {}}, paths=str(root), exclude='', incremental='yes', protect='admins-team-key')
+    folder = tmp_path / 'drive'
+    folder.mkdir()
+
+    walk = host._archive_walk_py(block, False)
+    full = folder / 'vm-a-20261112-0800.tar.zst.locked'
+    lock = L.Locked(host.cm, block['protect'])
+    lock.begin({'name': full.name[:-len('.locked')], 'kind': 'file'})
+    r = host._archive_stream_py(walk, str(full), walk['bytes'], False, 'vm-a', 0, {}, [], 3, lock=lock)
+    assert r['return'] == 0 and r['written'] == full.stat().st_size and r['sha256'] == hashlib.sha256(full.read_bytes()).hexdigest(), r
+    raw = full.read_bytes()
+    assert raw.startswith(b'CMLOCK1\n') and b'one\none\n' not in raw and b'a.txt' not in raw
+    c = host._archive_check(str(full), False, 'vm-a', lock=lock)
+    assert c['ok'] and c['bytes'] == walk['bytes'], c
+    lock.forget()
+    old = json.loads(json.dumps(r['snapshot']))
+
+    (root / 'a.txt').write_bytes(b'one, changed\n')
+    os.remove(root / 'gone.txt')
+    walk2 = host._archive_walk_py(block, False)
+    deleted = module._archive_deleted(old, {e[0] for e in walk2['entries']})
+    inc = folder / 'vm-a-20261112-0800+20261112-0900.tar.zst.locked'
+    lock2 = L.Locked(host.cm, block['protect'])
+    lock2.begin({'name': inc.name[:-len('.locked')], 'kind': 'file'})
+    assert host._archive_stream_py(walk2, str(inc), 0, False, 'vm-a', 1, old, deleted, 3, lock=lock2)['return'] == 0
+    lock2.forget()
+    for part in (full, inc):
+        (folder / (part.name + '.json')).write_text(json.dumps({'format': 'python-tar'}), encoding='utf-8')
+
+    # the untar task: the chain in order, opened with a holder's own key - one passphrase
+    t = untar.CTask.__new__(untar.CTask)
+    t.cm = host.cm
+    t._lock_library = lambda: (L, None)
+    into = tmp_path / 'restored'
+    r = t._untar_zst({'control': {}}, str(inc), str(into), True, None, False, False, None, None, False, False, True, False,
+                     identity='ben-key', passphrase_file=phrases['ben-key'])
+    assert r['return'] == 0 and r['deleted'] == 1, r          # gone.txt: put back by the full archive, removed by the increment
+    base = module._win_tar_name(str(root))
+    assert tree(into / base) == tree(root)
+    assert sorted(os.listdir(folder)) == sorted([full.name, full.name + '.json', inc.name, inc.name + '.json']), 'nothing plain beside the parts'
+
+    # not for a person it is not locked for; and a part changed on the drive does not open
+    r = t._untar_zst({'control': {}}, str(inc), str(tmp_path / 'never'), True, None, False, False, None, None, False, False, True, False,
+                     identity='cora-key', passphrase_file=phrases['cora-key'])
+    assert r['return'] > 0 and 'not locked for cora-key' in r['error'], r
+    spot = len(raw) - 30                     # in the sealed content, not in what the file says of itself
+    full.write_bytes(raw[:spot] + bytes([raw[spot] ^ 1]) + raw[spot + 1:])
+    r = t._untar_zst({'control': {}}, str(inc), str(tmp_path / 'broken'), True, None, False, False, None, None, False, False, True, False,
+                     identity='ben-key', passphrase_file=phrases['ben-key'])
+    assert r['return'] > 0 and 'does not open' in r['error'], r

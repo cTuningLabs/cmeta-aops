@@ -8,6 +8,13 @@ the Python of the request decides - its packages come from its index, and a requ
 installed torch satisfies keeps it. Until 0.45.0 the newest line of the machine was taken whatever was
 installed: a quiet run replaced torch 2.14.1+cu130 by 2.14.1+cu132 and gave a cu130 torch a cu132 torchvision.
 A line that is named (with.ver, an index, the target's) is taken as before, whatever is installed.
+
+ROCm (2026-12-07): a request that names no line and has no installed torch to follow reads the lines from PyTorch's
+index (its page of the package lists the wheels of every line) - here a page made up like the real one, so nothing is
+asked of the network: the newest line with the package for this Python not newer than the machine's ROCm, else the
+newest line (the wheels carry their own ROCm runtime). Before, a fixed list (7.2 ... 6.3) was compared with the
+machine's ROCm: a machine older than every line (a distribution's rocm-smi 6.1.2 on an MI300X node) got no index, and
+pip took PyPI's torch for CUDA without a word.
 """
 
 import pathlib
@@ -21,6 +28,19 @@ CU = 'https://download.pytorch.org/whl/cu'
 ROCM = 'https://download.pytorch.org/whl/rocm'
 
 
+# A page of PyTorch's index as it is (download.pytorch.org/whl/<package>/ lists every wheel of every line), cut short
+WHEELS = ['2.15.0+rocm10.0', '2.15.0+rocm7.14', '2.14.1+rocm7.14', '2.14.1+rocm7.2', '2.13.0+rocm7.2', '2.13.0+rocm7.1',
+          '2.10.0+rocm7.0', '2.9.1+rocm6.4']
+PAGE = '\n'.join('<a href="/whl/rocm%s/torch-%s-%s-%s-manylinux_2_28_%s.whl#sha256=00">torch-%s-%s-%s-manylinux_2_28_%s.whl</a><br/>'
+                 % ((w.split('+rocm')[1], w, py, abi, machine) + (w, py, abi, machine))
+                 for w in WHEELS for py, abi, machine in (('cp314', 'cp314', 'x86_64'), ('cp313', 'cp313', 'x86_64'))) + \
+       '\n<a href="/whl/torch-2.15.0-cp314-cp314-win_amd64.whl">torch-2.15.0-cp314-cp314-win_amd64.whl</a><br/>' + \
+       '\n<a href="/whl/cu130/torch-2.15.0+cu130-cp314-cp314-manylinux_2_28_x86_64.whl">x</a><br/>' + \
+       '\n<a href="/whl/rocm7.2/torch-2.14.1+rocm7.2-cp314-cp314t-manylinux_2_28_x86_64.whl">x</a><br/>' + \
+       '\n<a href="/whl/rocm6.3/torch-2.9.1+rocm6.3-cp314-cp314-manylinux_2_28_aarch64.whl">x</a><br/>'
+TORCH_PAGE = 'https://download.pytorch.org/whl/torch/'
+
+
 @pytest.fixture(scope = 'module')
 def pip(cm):
     # the tool category's package (common_pyvenv, imported by tool/pip) is loaded by cMeta when the category is first
@@ -31,6 +51,7 @@ def pip(cm):
                                                      'class InitCTool: pass')
     ns = {'__name__': 'tool_pip', '__file__': str(path)}
     exec(compile(src, str(path), 'exec'), ns)
+    ns['INDEX_PAGES'][TORCH_PAGE] = PAGE                           # nothing asked of the network
     return ns
 
 
@@ -76,6 +97,23 @@ def setup(pip, cm, installed, package = 'torch', version = None, compute = 'cuda
     r = tool._common_compute_init(ctx, params, skip_extras = True)
     assert r['return'] == 0, r.get('error')
     return params['with']['variations']['compute'], params['with'].get('post_flags', ''), tool.cm.asked
+
+
+def refused(pip, cm, **words):
+    """_common_compute_init for a ROCm request that must be refused: its error."""
+    tool = pip['CTool'].__new__(pip['CTool'])
+    tool.cm = Engine(cm, None)
+    tool.logger = None
+    rocm = {'rocm_version': words.pop('machine', '10.1'), 'gfx': ['gfx942']}
+    ctx = {'control': {'con': False},
+           'tasks': {'global': {'target': {'compute': ['rocm', 'cpu'], 'features': {'rocm': rocm}},
+                                'python': {'path': sys.executable}}}}
+    params = {'with': {'package': 'torch'}}
+    if words.get('version'):
+        params['version'] = words['version']
+    r = tool._common_compute_init(ctx, params, skip_extras = True)
+    assert r['return'] > 0 and 'post_flags' not in params['with']
+    return r['error']
 
 
 ###################################################################################################
@@ -189,8 +227,64 @@ def test_it_says_so_when_the_line_is_not_the_one_of_the_machine(pip, cm, capsys)
 # ROCm, PyTorch's own index
 
 def test_rocm_no_torch_installed(pip, cm):
+    # the newest line of PyTorch's index not newer than the machine's ROCm: 10.0 for ROCm 10.1 (the fixed list of
+    # before ended at 7.2), 7.2 for ROCm 7.2 - as before
     variations, flags, _ = setup(pip, cm, None, compute = 'rocm', machine = '10.1')
+    assert variations == ['rocm', 'rocm10.0', 'cpu'] and flags == f'--index-url {ROCM}10.0'
+    variations, flags, _ = setup(pip, cm, None, compute = 'rocm', machine = '7.2')
     assert variations == ['rocm', 'rocm7.2', 'cpu'] and flags == f'--index-url {ROCM}7.2'
+    variations, flags, _ = setup(pip, cm, None, compute = 'rocm', machine = '7.1.3')
+    assert variations == ['rocm', 'rocm7.1', 'cpu'] and flags == f'--index-url {ROCM}7.1'
+
+
+def test_rocm_a_machine_older_than_every_line_gets_the_newest_never_no_index(pip, cm, capsys):
+    """The MI300X node of 2026-12-07: Debian's rocm-smi said 6.1.2; no line was taken and pip installed PyPI's torch
+    for CUDA. Now the newest line, said."""
+    for machine in ('6.1.2', '0'):
+        variations, flags, _ = setup(pip, cm, None, compute = 'rocm', machine = machine, con = True)
+        assert variations == ['rocm', 'rocm10.0', 'cpu'] and flags == f'--index-url {ROCM}10.0'
+    out = capsys.readouterr().out
+    assert 'rocm10.0 (torch 2.15.0 there)' in out and "this machine's ROCm 6.1.2 is older than every line" in out
+    assert '--use.pip-torch.with.ver=<line>' in out
+
+
+def test_rocm_the_lines_that_have_the_version_asked(pip, cm):
+    # 2.14.1: in 7.14 and 7.2 (7.14 is the newer line); 2.13.0: 7.2 and 7.1; 2.9.1 on a machine with ROCm 7.0: 6.4
+    for version, machine, line in (('2.14.1', '10.1', '7.14'), ('==2.13.0', '10.1', '7.2'), ('<2.14', '7.1', '7.1'),
+                                   ('2.9.1', '7.0', '6.4'), ('2.15.0', '7.2', '10.0')):
+        variations, flags, _ = setup(pip, cm, None, version = version, compute = 'rocm', machine = machine)
+        assert variations == ['rocm', 'rocm' + line, 'cpu'] and flags == f'--index-url {ROCM}{line}', version
+
+
+def test_rocm_the_lines_a_run_may_take(pip, cm):
+    """--with.rocm_lines=7.2,7.1 (or a list): only those lines, by the same rule."""
+    for lines in ('7.2,7.1', ['7.2', '7.1']):
+        variations, flags, _ = setup(pip, cm, None, compute = 'rocm', machine = '10.1', rocm_lines = lines)
+        assert variations == ['rocm', 'rocm7.2', 'cpu'] and flags == f'--index-url {ROCM}7.2'
+
+
+def test_rocm_no_line_has_it_or_the_index_cannot_be_read(pip, cm):
+    error = refused(pip, cm, version = '2.16.0')
+    assert "PyTorch's index has no torch 2.16.0 for ROCm" in error and '10.0, 7.14, 7.2' in error and 'rocm_source=amd' in error
+
+    def unreachable(url):
+        raise OSError('no network')
+    kept = pip['index_page']
+    pip['index_page'] = unreachable
+    try:
+        error = refused(pip, cm)
+    finally:
+        pip['index_page'] = kept
+    assert "PyTorch's index could not be read" in error and 'no network' in error and '--use.pip-torch.with.ver=<line>' in error
+
+
+def test_rocm_wheels_this_python_takes(pip):
+    lines = pip['rocm_wheels'](PAGE, 'torch', ('cp314', 'cp314', 'x86_64'))
+    assert list(lines) == ['10.0', '7.14', '7.2', '7.1', '7.0', '6.4'] and lines['7.2'] == ['2.14.1', '2.13.0']
+    assert pip['rocm_wheels'](PAGE, 'torch', ('cp314', 'cp314t', 'x86_64')) == {'7.2': ['2.14.1']}
+    assert pip['rocm_wheels'](PAGE, 'torch', ('cp314', 'cp314', 'aarch64')) == {'6.3': ['2.9.1']}
+    assert pip['rocm_wheels'](PAGE, 'torch', ('cp314', 'cp314', 'amd64')) == {}
+    assert pip['rocm_wheels'](PAGE, 'torchvision') == {}
 
 
 def test_rocm_an_installed_torch_keeps_its_line(pip, cm):
@@ -201,13 +295,13 @@ def test_rocm_an_installed_torch_keeps_its_line(pip, cm):
 
 def test_rocm_another_torch_version_takes_the_line_of_the_machine(pip, cm):
     variations, flags, _ = setup(pip, cm, '2.13.0+rocm7.1', version = '2.14.1', compute = 'rocm', machine = '10.1')
-    assert variations == ['rocm', 'rocm7.2', 'cpu'] and flags == f'--index-url {ROCM}7.2'
+    assert variations == ['rocm', 'rocm7.14', 'cpu'] and flags == f'--index-url {ROCM}7.14'
 
 
 def test_rocm_a_build_of_amd_has_no_say_here(pip, cm):
     """torch from AMD's index (+rocm10.1.0) is another source (with.rocm_source): as before."""
     variations, flags, _ = setup(pip, cm, '2.14.0+rocm10.1.0', compute = 'rocm', machine = '10.1')
-    assert variations == ['rocm', 'rocm7.2', 'cpu'] and flags == f'--index-url {ROCM}7.2'
+    assert variations == ['rocm', 'rocm10.0', 'cpu'] and flags == f'--index-url {ROCM}10.0'
 
 
 def test_rocm_a_named_line(pip, cm):

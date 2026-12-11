@@ -23,6 +23,40 @@ def wheel_line(version, kind):
     return m.group(1) if m else None
 
 
+def version_key(text):
+    """A version as numbers, for an order ("10.0" after "7.14" after "7.2")."""
+    return [int(x) for x in re.findall(r'\d+', str(text))]
+
+
+def rocm_wheels(page, package, tags = None):
+    """
+    The ROCm wheels of a package a page of PyTorch's index lists (download.pytorch.org/whl/<package>/ lists the
+    wheels of every line) -> {line: [versions]}, the lines and the versions newest first. tags: (python, abi,
+    machine) - only the wheels this Python on this machine can take ('cp314', 'cp314t', 'x86_64'); None: all.
+    """
+    name = re.escape(package.replace('-', '_'))
+    out = {}
+    for version, line, python, abi, where in re.findall(
+            r'%s-([0-9][0-9A-Za-z.]*)\+rocm([0-9]+(?:\.[0-9]+)*)-(cp[0-9]+)-([a-z0-9_]+)-([a-z0-9_]+)\.whl' % name, page):
+        if tags and (python != tags[0] or abi != tags[1] or not re.fullmatch(r'(many)?linux[0-9_]*_%s' % re.escape(tags[2]), where)):
+            continue
+        out.setdefault(line, set()).add(version)
+    return {line: sorted(out[line], key = version_key, reverse = True) for line in sorted(out, key = version_key, reverse = True)}
+
+
+INDEX_PAGES = {}                     # the pages of an index read in this process: one request a package
+
+
+def index_page(url):
+    """The text of a page of a wheel index (kept for the process), or raises OSError."""
+    if url not in INDEX_PAGES:
+        import urllib.request
+        request = urllib.request.Request(url, headers = {'User-Agent': 'cmeta-tool-pip'})
+        with urllib.request.urlopen(request, timeout = 60) as f:
+            INDEX_PAGES[url] = f.read().decode('utf-8', 'replace')
+    return INDEX_PAGES[url]
+
+
 class CTool(InitCTool):
     """
     """
@@ -341,6 +375,84 @@ class CTool(InitCTool):
         return line, installed
 
     ############################################################
+    def _python_tags(self, ctx):
+        """The tags of the wheels the Python of this request takes: ('cp314', 'cp314' or 'cp314t', 'x86_64'), asked
+        of the interpreter itself; None when no Python is set up yet."""
+        python = (ctx['tasks']['global'].get('python') or {}).get('path')
+        if not python or not os.path.isfile(python):
+            return None
+        code = ("import sys, sysconfig, platform; v = sys.version_info; "
+                "print('cp' + str(v[0]) + str(v[1]), 1 if sysconfig.get_config_var('Py_GIL_DISABLED') else 0, platform.machine())")
+        r = self.cm.utils.sys.run(f'{self.cm.q(python)} -c "{code}"', capture_output = True, fail_on_error = False, logger = self.logger)
+        words = ((r.get('stdout') or '').strip().splitlines() or [''])[-1].split()
+        if r.get('return', 0) > 0 or r.get('returncode') != 0 or len(words) != 3:
+            return None
+        return words[0], words[0] + ('t' if words[1] == '1' else ''), words[2].lower()
+
+    ############################################################
+    def _pytorch_rocm_line(self,
+                           ctx: dict,
+                           params: dict,
+                           machine_rocm: str,    # the ROCm of the machine, as the rocm target reads it ('0': none)
+                           lines: list,          # the lines a caller allows (rocm_vers), or None: every line
+                           base: str,            # PyTorch's index: https://download.pytorch.org/whl/<url_extra>
+    ):
+        """
+        The line of PyTorch's ROCm wheels (7.2, 7.14, 10.0 ...) for a request that names none, read from PyTorch's
+        index - its page of the package lists every wheel of every line: the lines that have the package (the
+        version asked) for this Python on this machine; of them the newest not newer than the machine's ROCm (as
+        before), else the newest - PyTorch's ROCm wheels carry their own ROCm runtime and need the kernel's driver
+        alone. -> {'return': 0, 'line', 'note'}; an error when no line has such a wheel, never another index.
+
+        Until 2026-12-07 a fixed list of lines (7.2 ... 6.3) was compared with the machine's ROCm: a machine whose
+        number was older than every line (a distribution's rocm-smi 6.1.2 on an Instinct MI300X node) added no index,
+        and pip took PyPI's torch for CUDA without a word; and a torch the list's lines lacked (2.15.0: rocm10.0 and
+        rocm7.14 only) could not be had.
+        """
+        package = str((params.get('with') or {}).get('package') or 'torch').lower().replace('_', '-')
+        url = f'{base}{package}/'
+        try:
+            page = index_page(url)
+        except (OSError, ValueError) as e:
+            return self.cm.error(f'PyTorch\'s index could not be read ({url}: {e}): name the ROCm line '
+                                 f'(--use.pip-{package}.with.ver=<line>) or a wheel index of one\'s own (--with.post_flags="--index-url ...")')
+
+        tags = self._python_tags(ctx)
+        found = rocm_wheels(page, package, tags)
+        if lines:
+            found = {line: v for line, v in found.items() if line in [str(x) for x in lines]}
+
+        wanted = params.get('version')
+        if wanted:
+            def asked(version):
+                try:
+                    return self.cm.utils.common.matches_query({'version': version}, {'@version': str(wanted)},
+                                                              match_version_func = self.cm.repos.match_version_func)
+                except Exception:
+                    return str(wanted).lstrip('=') == version
+            found = {line: [v for v in versions if asked(v)] for line, versions in found.items()}
+            found = {line: v for line, v in found.items() if v}
+
+        python = f'{tags[1]} on {tags[2]}' if tags else 'any Python'
+        if not found:
+            every = sorted(rocm_wheels(page, package), key = version_key, reverse = True)
+            return self.cm.error(f'PyTorch\'s index has no {package}{" " + str(wanted) if wanted else ""} for ROCm for {python} '
+                                 f'(its ROCm lines of {package}: {", ".join(every[:8]) or "none"}; {url}): name a line '
+                                 f'(--use.pip-{package}.with.ver=<line>), another version, or AMD\'s builds (--use.pip-{package}.with.rocm_source=amd)')
+
+        newest = list(found)[0]
+        below = [line for line in found if str(machine_rocm or '0') != '0' and version_key(line) <= version_key(machine_rocm)]
+        if below:
+            line = below[0]
+            note = f'the newest line of {package} for {python} not newer than this machine\'s ROCm {machine_rocm}'
+        else:
+            line = newest
+            note = (f'the newest line of {package} for {python}' + (f' - this machine\'s ROCm {machine_rocm} is older than every line that has it; '
+                    f'the wheels carry their own ROCm runtime and need the kernel\'s driver alone' if str(machine_rocm or '0') != '0' else ''))
+        return {'return': 0, 'line': line, 'note': f'rocm{line} ({package} {found[line][0]} there): {note} '
+                                                   f'(lines with it: {", ".join(found)}; --use.pip-{package}.with.ver=<line> names another)'}
+
+    ############################################################
     def _common_compute_init(self,
             ctx: dict,
             params: dict,
@@ -348,7 +460,7 @@ class CTool(InitCTool):
             cuda_url_prefix: str = 'https://download.pytorch.org/whl/{url_extra}cu',
             cuda_vers: list = ['13.2', '13.0', '12.9', '12.8', '12.6', '12.4', '12.1', '11.8'],
             rocm_url_prefix: str = 'https://download.pytorch.org/whl/{url_extra}rocm',
-            rocm_vers: list = ['7.2', '7.1', '7.0', '6.4', '6.3'],
+            rocm_vers: list = None,          # the ROCm lines allowed (None: every line PyTorch's index has)
             xpu_url_prefix: str = 'https://download.pytorch.org/whl/{url_extra}xpu',
     ):
         """
@@ -494,25 +606,32 @@ class CTool(InitCTool):
                     if ver:
                         found = True
                     else:
-                        found = False
-                        ver_lists = rocm_vers
-
-                        for ver in ver_lists:
-                            r = self.cm.utils.common.compare_versions(str(rocm_version), ver)
-                            if r['return'] == 0 and (r['comparison'] == '>' or r['comparison'] == '='):
-                                found = True
-                                break
-
-                        # As for CUDA: no ROCm line was named, so the torch already in this Python decides
+                        # As for CUDA: no ROCm line was named, so the torch already in this Python decides; else
+                        # the line is read from PyTorch's index (_pytorch_rocm_line) - never no index at all, which
+                        # gave PyPI's torch for CUDA on a ROCm machine (2026-12-07)
                         line, installed = self._line_of_installed_torch(ctx, params, 'rocm')
+                        package = _with.get('package')
                         if line:
-                            if (not found or line != ver) and ctx['control'].get('con', False):
-                                package = _with.get('package')
+                            if ctx['control'].get('con', False):
                                 print ('')
                                 print (f'INFO: torch {installed} is in this Python: {package} keeps its ROCm line rocm{line} '
                                        f'(--use.pip-{package}.with.ver=<ROCm version> names another)')
                             ver = line
-                            found = True
+                        else:
+                            # --with.rocm_lines=10.0,7.2: the lines a run may take (by default every line)
+                            allowed = _with.get('rocm_lines') or rocm_vers
+                            if isinstance(allowed, str):
+                                allowed = [x.strip() for x in allowed.split(',') if x.strip()]
+                            prefix = rocm_url_prefix.replace('{url_extra}', url_extra)
+                            r = self._pytorch_rocm_line(ctx, params, str(rocm_version), allowed,
+                                                        prefix[:-len('rocm')] if prefix.endswith('rocm') else prefix.rsplit('/', 1)[0] + '/')
+                            if r['return'] > 0:
+                                return r
+                            ver = r['line']
+                            if ctx['control'].get('con', False):
+                                print ('')
+                                print (f'INFO: {r["note"]}')
+                        found = True
 
                     if found:
                         if post_flags != '': post_flags += ' '

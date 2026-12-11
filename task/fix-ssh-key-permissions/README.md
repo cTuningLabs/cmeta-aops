@@ -12,6 +12,7 @@ cx task run fix-ssh-key-permissions <file>                  # this key (a file n
 cx task run fix-ssh-key-permissions <folder> [--recursive]  # every private key in it, found by its header
 cx task run fix-ssh-key-permissions --ssh_dir               # ~/.ssh: the keys owner-only; folder, config, authorized_keys not writable by others
 cx task run fix-ssh-key-permissions <path> --check          # report only: ok / too open, and who else can read
+cx task run fix-ssh-key-permissions <folder> --owner_only   # the folder itself for its owner alone, and what is made in it
 ```
 
 How it works:
@@ -24,6 +25,10 @@ How it works:
   the user's own from `whoami /user`), so a localized Windows ("Administrateurs") or a domain account is handled
   the same as an English, local one. The `~/.ssh` folder and `config` are not looked at on Windows (its OpenSSH
   checks the keys alone).
+- `--owner_only` is for a folder of private files that are no ssh keys - the state of a server, say. The folder
+  itself becomes its owner's alone: on Linux and macOS no group or other bits; on Windows the same rules as for a
+  key, passed on to everything in the folder and to what is made in it afterwards. Without it a new file on
+  Windows takes the rights of the folder above it, and those often let every account of the machine read.
 - The result lists every path looked at with `ok`, `fixed` or `too open` and what was wrong; the counts
   `open` and `fixed` are returned for callers such as `cx secret import` and `cx secret check`.
 

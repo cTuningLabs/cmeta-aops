@@ -107,7 +107,9 @@ def test_an_instance_gets_the_overlay_of_the_target_that_asks_for_it(ctask):
 
     # a list, or the text of a command line: the first target of the request that asks for an overlay
     assert compute(found, ['cpu', 'cuda'], 'docker') == 'cuda' and compute(found, 'vulkan, cuda', 'docker') == 'cuda'
-    assert sorted(t for t in found if found[t].get('instance_overlay')) == ['cuda', 'rocm']
+    assert sorted(t for t in found if found[t].get('instance_overlay')) == ['cuda', 'rocm', 'tpu']
+    assert compute(found, 'tpu', 'docker') == 'tpu' and compute(found, 'tpu', 'podman') == 'tpu'
+    assert compute(found, 'tpu', 'wsl') == 'cpu'
 
     # a private backend says the same in its own description
     private = dict(found, **{'acme-npu': {'instance_overlay': ['docker']}})
@@ -122,6 +124,11 @@ def test_the_nvidia_toolkit_is_asked_for_by_the_overlays_run_flags():
     ubuntu = yaml.safe_load((ROOT / 'container' / 'ubuntu' / '_desc.yaml').read_text(encoding = 'utf-8'))
     cuda = ubuntu['compute']['cuda']
     assert asks(flags(cuda, 'docker')) and asks(flags(cuda, 'podman'))
+
+    # a TPU VM's chips are device files and a control agent: one list of words for both engines, no NVIDIA runtime
+    tpu = ubuntu['compute']['tpu']
+    assert flags(tpu, 'docker') == flags(tpu, 'podman') and not asks(flags(tpu, 'docker'))
+    assert '/dev/vfio' in flags(tpu, 'docker') and 'VBAR_CONTROL_SERVICE_URL=host.docker.internal:8353' in flags(tpu, 'docker')
 
     # whatever the overlay is called; an overlay that passes device files asks for no NVIDIA runtime
     assert asks(flags({'run_flags': ['--gpus=all']}, 'docker'))

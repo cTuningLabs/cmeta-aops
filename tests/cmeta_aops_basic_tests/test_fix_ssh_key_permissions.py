@@ -104,3 +104,55 @@ def test_a_fixed_key_says_nothing_is_left(fix, tmp_path):
     # looked at again: nothing to fix, nothing left
     r = task(fix).run({'control': {'con': False}}, target=str(key), check=True)
     assert r['files'][0]['status'] == 'ok' and r['files'][0]['left'] == ''
+
+
+def test_a_folder_for_its_owner_alone_and_what_is_made_in_it(fix, tmp_path):
+    # --owner_only: a folder of private files that are no keys (the state of a server). The folder itself is
+    # tightened; a file that was in it and a file made after are then their owner's alone too
+    folder = tmp_path / 'state'
+    folder.mkdir()
+    before = folder / 'before.txt'
+    before.write_text('made before\n', encoding='utf-8')
+    if os.name == 'nt':
+        # a rule of the folder itself for Everyone that passes on to what is inside, as a folder under a shared
+        # drive has them
+        subprocess.run(['icacls', str(folder), '/grant', '*S-1-1-0:(OI)(CI)R'], stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+    else:
+        folder.chmod(0o755)
+
+    # looked at only: too open, and nothing is changed
+    r = task(fix).run({'control': {'con': False}}, target=str(folder), owner_only=True, check=True)
+    assert r['return'] == 0, r
+    assert [row['kind'] for row in r['files']] == ['folder'] and r['files'][0]['status'] == 'too open' and r['open'] == 1
+
+    r = task(fix).run({'control': {'con': False}}, target=str(folder), owner_only=True)
+    assert r['return'] == 0, r
+    row = r['files'][0]
+    assert row['kind'] == 'folder' and row['status'] == 'fixed' and row['left'] == '' and r['fixed'] == 1
+
+    after = folder / 'after.txt'
+    after.write_text('made after\n', encoding='utf-8')
+    if os.name == 'nt':
+        me = fix['user_sid']()
+        for path in (folder, before, after):
+            others, error = fix['windows_readers'](str(path), me)
+            assert others == [] and error == [], (str(path), others, error)
+    else:
+        assert (folder.stat().st_mode & 0o777) == 0o700
+    assert before.read_text(encoding='utf-8') == 'made before\n' and after.read_text(encoding='utf-8') == 'made after\n'
+
+    # looked at again: nothing to fix
+    r = task(fix).run({'control': {'con': False}}, target=str(folder), owner_only=True, check=True)
+    assert r['files'][0]['status'] == 'ok' and r['open'] == 0
+
+
+def test_a_folder_without_the_switch_is_searched_for_keys_as_before(fix, tmp_path):
+    folder = tmp_path / 'keys'
+    folder.mkdir()
+    (folder / 'id_x').write_bytes(KEY)
+    (folder / 'note.txt').write_text('a note\n', encoding='utf-8')
+
+    r = task(fix).run({'control': {'con': False}}, target=str(folder), check=True)
+    assert r['return'] == 0, r
+    assert [(os.path.basename(row['path']), row['kind']) for row in r['files']] == [('id_x', 'private key')]

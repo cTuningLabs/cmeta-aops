@@ -35,6 +35,9 @@ probe:
     any:
       - {glob: /proc/driver/nvidia/version, version: 'Kernel Module(?:\s+for\s+\S+)?\s+([0-9][0-9.]+)'}
       - {glob: /usr/lib/wsl/lib/libcuda.so*}
+      # Jetson Linux (L4T): an integrated GPU, no nvidia-smi and no /proc/driver/nvidia - the release of its board
+      # support package, which is its driver ("# R35 (release), REVISION: 4.1, ..."; a Jetson AGX Xavier, 2026-12-06)
+      - {glob: /etc/nv_tegra_release, version: '^#\s*(R[0-9]+\s*\(release\),\s*REVISION:\s*[0-9.]+)'}
   windows:
     any:
       - {pnp: {class: [Display], vendor: ['10DE']}}
@@ -44,3 +47,10 @@ probe:
 # a template without that overlay stops the run and says so. In another kind of instance, and for a target that
 # declares nothing here, the instance is a CPU one
 instance_overlay: [docker, podman, wsl]
+
+# The device files this target is used through (globs per OS): detect-targets says which of them refuse this user
+# and why - their group, often video or render with mode 0660, which the user must join (a new login after)
+# (a Jetson's /dev/nvhost-* and /dev/nvmap: root:video 0660 - CUDA then fails with "NvRmMemInitNvmap failed with
+# Permission denied", 2026-12-06)
+devices:
+  linux: ['/dev/nvidiactl', '/dev/nvidia[0-9]*', '/dev/nvidia-uvm', '/dev/nvhost-ctrl-gpu', '/dev/nvhost-gpu', '/dev/nvmap']

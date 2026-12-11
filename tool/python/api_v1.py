@@ -58,6 +58,27 @@ def venv_home(path):
     return None
 
 
+def libpython_folder(path_bin, version, isfile = os.path.isfile):
+    """
+    The folder that holds the shared libpython of the interpreter in path_bin (of its base interpreter for a venv),
+    when it is the interpreter's own lib folder: uv's Pythons (python-build-standalone) keep libpython3.x.so.1.0 /
+    .dylib there, out of the loader's path. '' when there is none, or when it is a folder the loader searches anyway
+    (/usr/lib, /lib, /usr/lib64, /lib64).
+    """
+    parts = str(version or '').split('.')
+    if not path_bin or len(parts) < 2 or not parts[0].isdigit() or not parts[1].isdigit():
+        return ''
+    mm = f'{parts[0]}.{parts[1]}'
+    base_bin = venv_home(os.path.join(path_bin, 'python')) or path_bin
+    lib = os.path.join(os.path.dirname(os.path.normpath(base_bin)), 'lib')
+    if lib.replace('\\', '/') in ('/usr/lib', '/lib', '/usr/lib64', '/lib64'):
+        return ''
+    for name in (f'libpython{mm}.so.1.0', f'libpython{mm}t.so.1.0', f'libpython{mm}.dylib', f'libpython{mm}t.dylib'):
+        if isfile(os.path.join(lib, name)):
+            return lib
+    return ''
+
+
 def truthy(value):
     """A CLI boolean (True, 'true', 'yes', '1', 'on'): the engine hands strings over."""
     return value is True or str(value).strip().lower() in ('true', 'yes', '1', 'on')
@@ -619,6 +640,13 @@ class CTool(InitCTool):
 
         result['path_home'] = path_home
         result['qpath_home'] = qpath_home
+
+        # The folder of the base interpreter's shared libpython, when it keeps one beside itself (uv's Pythons are
+        # linked statically and keep libpython3.x.so.1.0 in their own lib folder, out of the loader's path): a wheel
+        # that links against libpython (torch-xla's _XLAC: "libpython3.13.so.1.0: cannot open shared object file",
+        # 2026-12-01) needs it in LD_LIBRARY_PATH - a program says "+LD_LIBRARY_PATH: ['{{global.python.path_libpython|}}']".
+        # '' when there is none there (a system Python finds its own; Windows keeps the DLL beside python.exe)
+        result['path_libpython'] = libpython_folder(path_bin, result.get('version'), os.path.isfile)
 
         # The conda environment this python belongs to (a conda request, or a detected one): the conda tools
         # install into it with "conda install -p {{global.python.qconda_env}}"

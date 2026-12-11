@@ -2,6 +2,358 @@
 
 All notable changes to cMeta AOps are documented here, newest first.
 
+## 0.88.0
+- **A release archive unpacks on a Python without tarfile's data filter.** `_unpack_tree`
+  (`category/tool/api/common_release.py`) applied a folder member's own mode there: a folder without x (TarInfo's
+  default 0o644) made every file after it unwritable - the macOS Python 3.9 of CI. A folder is now made as the data
+  filter makes it, its mode not applied. `tests/cmeta_aops_basic_tests/test_tool_rar_unrar.py` plays such a Python.
+- **upgrade-os reads the DKMS modules before an apt upgrade, says why after a failed one, and removes their packages
+  first when asked (`--remove_dkms`); `cx host upgrade --complete` runs it until no reboot is asked.** A module that
+  DKMS cannot build for a new kernel stops that kernel's package and the whole upgrade (a release upgrade did not
+  happen so). The probe `dkms?` (no root, never a failure) names the modules, their packages and kernels; `dkms why?`,
+  only after a failed step, names the modules missing for a kernel whose headers are there, the last build log and its
+  errors, and what next (`dkms_missing`, `dkms_make_log`, `next`). `--remove_dkms` (apt, never by default) removes the
+  packages owning a module's sources before `old kernels` / `configure`; a module added by hand is left. `--release`:
+  `release_done`, a release upgrade that leaves the release as it was fails, and the reboot probe runs after "no new
+  release is offered" too. A run in a terminal ends with `upgrade-os state: {...}` (JSON). `cx host upgrade` passes
+  `--release`, `--old_kernels`, `--remove_dkms` on (with `--system`), and `--complete` (never by default) reboots the
+  host and runs upgrade-os again while a run asks for a reboot - stopped by a failed run (never tried again), a reboot
+  that changed nothing, or `--rounds` (5). `task/upgrade-os` README, `tests/cmeta_aops_basic_tests/test_upgrade_os.py`.
+- **The clock guard lists the jump-host gate's lock age.** `category/host/files/gate.py` compares the wall clock with
+  the time the file system wrote for another process's lock folder - allowed by the rule (a time written somewhere),
+  missing from the guard's list since 2026-12-06 (`test_durations_use_the_monotonic_clock.py` failed on it).
+- **upgrade-os `--old_kernels`: the kernel packages apt can no longer download are purged before a driver's module is
+  built.** After a release upgrade the previous release's kernel and headers stayed while their compiler went, so
+  DKMS failed on the old kernel and left the driver's package half configured. What is old is read (a versioned
+  `linux-*` package that `apt-cache policy` finds only in dpkg's status), the running kernel's packages are never
+  touched, nothing is removed when the running kernel is no package of the system; the step comes before
+  `configure` (and, with `--release`, before the release step). Apt only; refused with `--check` and `--system=no`.
+  `tests/cmeta_aops_basic_tests/test_upgrade_os.py` (+3).
+- **task/library-caches (new): the cache folders of a run's GPU libraries away from the home.** flashinfer, Triton,
+  TorchInductor, vLLM and CUDA's JIT compiler each have a variable for their cache folder, and a run on a shared
+  network home left them there. `cx task run library-caches [--place=auto|cmeta|tmp|home]` sets them for the steps
+  after it (`auto`: a cache entry of the task, or the temporary folder when cMeta's home is on a network file system -
+  read from /proc/mounts, `mount` or the drive type); `show` lists each folder and its size; `clean` empties only the
+  folders the task set (asked first, or `--yes`). The libraries, their variables and the network file systems are
+  data in its `_desc.yaml`. `tests/cmeta_aops_basic_tests/test_library_caches.py` (11).
+- **The README is short; two moved guides and SECURITY.md.** About 70 lines instead of 290: what the repository is,
+  the first commands ("Try it" keeps its name), and a table of where everything is. Nothing is lost:
+  `docs/cmeta-aops/first-commands.md` and `docs/cmeta-aops/status-and-goals.md` take the moved parts word for word;
+  the docs index takes the core concepts and the rule of new files (no copyright line); `SECURITY.md` says how to
+  report a vulnerability or a leaked secret (by e-mail, never a public issue); `llms.txt` and `CONTRIBUTING.md`
+  name them and the optional development log. Documentation only.
+- **Named syncs: a pair may say what it carries (`sensitivity:`), and a sensitive one is said, asked and kept one
+  way.** The word takes cMeta's labels (public, general, confidential, highly-confidential, personal; another word is
+  refused). Above general the pair is sensitive - a copy of what a site keeps for its people to a machine where a
+  person works with it - and five rules hold: before every run, a dry run too, the sync says what the pair carries,
+  from where to where, one way; at a console it asks `[y/N]`, No by default, and a quiet run or one with nobody to
+  ask goes only with `--sensitive`; it never runs in another pair's `also:` chain; it is one way (copy or mirror);
+  its destination is never inside a cMeta repository (not `repos:`, not a repository of this home or inside one, no
+  `_cmr.yaml` above a local destination, not inside a host's repositories folder). A pair without the word is as
+  before, and the word is not part of a pair's identity (no resync). `task/sync` README and
+  `tests/cmeta_aops_basic_tests/test_sync_sensitive.py` (18).
+- **Named syncs: an endpoint on a host may name the cx that serves its cMeta home (`cx:`).** After a run that
+  changed a home's repositories the sync reindexes them on that side; on a host it took the home's own
+  `.venv/bin/cx`, else the machine's `cx`. A home served by a Python of its own elsewhere - a site with its own
+  environment beside its home - now says `cx: <its path>` in the endpoint, and that cx alone reindexes the home:
+  an index written by another engine names that engine's internal categories, and a site that runs only its own
+  engine's code then refuses them at its next start. A named cx that is not there is a warning of the run, never
+  another engine. `task/sync` README and `tests/cmeta_aops_basic_tests/test_sync_run_summary.py`.
+- **Development logs: the category `devlog` is here - from a private repository, with its UID.** The long text of a
+  commit or the description of a pull request is kept as an entry of a log - an artifact of this category, in a
+  cMeta repository of its owner's choice - and git gets a short message: one line about the change and a reference
+  to the entry. `cx devlog commit <log> --title=... --text_file=...` makes the entry and gives the message for
+  `git commit -s -F`; `cx devlog pr` does the same for the description of a pull request; `show` and `entries` read;
+  `check` says, before a push, which of the commits not yet pushed are in the short form, and changes nothing;
+  `bind` writes each commit's hash, or a pull request's number, into its entry. No git hook is installed anywhere:
+  a commit made without the command is an ordinary commit. The form of the short message is a setting - the log's
+  own `message:` block, else the config artifact `devlog` of the machine, else what is built in; the keys are
+  described in the category's `_desc.yaml`. Entries are only added, each in a folder of its own name, so two
+  machines never write the same file and a sync that carries files carries a log. Standard library and PyYAML only.
+  Nothing changed but the metadata (no copyright line; a generator record without the identifiers of the run).
+  Tests: `category/devlog/tests` (16).
+- **cMeta for AI harnesses and programs: the category `mcp` and its first server, `mcp::cmeta`, are here - from the
+  private extension cmeta-aops-ext, with their UIDs.** One set of read actions over the artifacts of a cMeta home
+  (`whoami`, `repositories`, `categories`, `search`, `artifacts`, `get`, `files`, `file`, `graph`, `records`) behind
+  three doors: MCP over stdio (`cx mcp serve`: what a harness starts as its own child program - no port, nothing
+  listens), MCP over HTTP (the command `message`, for a site that answers at its own `/mcp` address) and plain calls
+  (`cx mcp tools`, `cx mcp call <action>`). Read-only. The actions read through the engine's browse category, inside
+  the scope of their caller (cMeta 0.44) and under the ceiling of the door: the highest label that door serves,
+  whoever asks. Both protocol eras are answered, the revision 2026-07-28 and the ones with an `initialize` handshake.
+  An artifact of the category describes a server: `mcp::cmeta` is this cMeta itself - its guide, its tools, the
+  highest label a plain session reads (`general`) and a small skill; `cx mcp connect` / `status` / `disconnect`
+  register it in the harnesses found on a machine (Claude Code, Codex, OpenCode, OpenClaw: each by its own way,
+  declared per version in the category's `_desc.yaml`), prove it by starting it, and install nothing. A prototype:
+  write actions, tools declared by other categories and the check of the harness ways on Linux and macOS are not
+  there yet (the category's README). Nothing changed but the metadata (no copyright line; a generator record
+  without the identifiers of the run), a few words of its texts, and one test, which now asks cMeta for the
+  repository that holds the category instead of naming it. Tests: `category/mcp/tests` (53).
+- **Pi is a harness of run-ai out of the box: task/run-pi and tool/pi are here, and with them tool/posix-base and
+  tool/lib-archive - four more artifacts from a private extension (cmeta-aops-ext2), with their UIDs.** `run-pi` runs
+  Pi (https://pi.dev, MIT: a minimal terminal coding agent) on a prompt, headless (`pi -p`, the prompt on stdin) or
+  interactive, on Pi's own logins or through a cMeta AI gateway, whose providers it registers for that run alone, and
+  records the output, the session and the token statistics; `pi` installs Pi's npm package into the tool's cache entry
+  with cMeta's Node.js - nothing in the system - and, on Windows, sets up Git for Windows with it (Pi runs its bash
+  tool through Git Bash). `cxt run-ai --harness=pi` needed a plugged repository for both until now. run-ai's table of
+  harnesses, the fallback of a task that declares nothing, has Pi's entry (`run-pi,e09024944b584215`,
+  `pi,b9da93b6b4094df3`), as for every harness whose task and tool are here; `cx task harnesses` lists Pi from the
+  declaration of its task, as before. `posix-base` - the base programs of a POSIX system a cMeta script relies on
+  (bash, sudo, the coreutils, procps, sed, grep, awk ...): checked, never installed, the path of each and what is
+  missing reported, so that a script sent to a host never stops half way at "command not found"; `lib-archive` -
+  libarchive.so.13, found in the system or installed from the distribution's package (AWS's Neuron compiler links
+  against it). Nothing of the four changed but their metadata: no copyright line (this repository's COPYRIGHT
+  applies) and a generator record without the identifiers of the run that made the artifact - `task/check-secret`,
+  which came the same day, gets the same record. Tests: `task/run-pi/tests` (42), `test_run_ai_pi.py`,
+  `test_run_ai_context.py`; the basic suite (4,306).
+- **Four artifacts from the private extension cmeta-aops-ext, with their UIDs: tool/temporal, tool/grafana-alloy,
+  tool/sushy-tools and task/check-secret.** `temporal` - Temporal's CLI (MIT) from its GitHub release, checked against
+  the release's checksums, which also runs a whole development server on one machine; `grafana-alloy` - Grafana Alloy
+  (Apache-2.0), the OpenTelemetry collector a node runs, any release from GitHub, checked against its SHA256SUMS;
+  `sushy-tools` - OpenStack's Redfish emulator (Apache-2.0) in a Python environment of its own: fake management
+  controllers of servers for provisioning tests (Linux, macOS); `check-secret` - whether the key of a cMeta secret works
+  and what it may do, asked of its service in cMeta's own process (Hugging Face: the account, the permissions, each gated
+  model; NGC: the key and the registry nvcr.io), the value never printed or on a command line. Nothing of them changed
+  but their metadata: no copyright line (this repository's COPYRIGHT applies), and the temporal tool no longer names a
+  task that was never written. Tests: `task/check-secret/tests` (5); the guard and metadata tests (1,351).
+- **cx host sync: a folder the host's blacklist keeps on one side is never moved aside.** After a two-way run, the
+  folders it emptied of every file it carries are moved aside, with the files the sync leaves out that hold them
+  (SQLite side files, __pycache__/ ...). When a host's blacklist gained an area (`- some/area/**`) and the area was
+  then removed on the host by hand, the next run took it for a folder it had emptied and moved it aside on THIS
+  machine too, where it was kept on purpose - a whole organisation's folders, more than a gigabyte, went into the
+  run's sync-backup artifact. Now the blacklist's own lines (the host's or a named sync's, not the junk of the default
+  blacklist) name areas each side keeps: a folder they leave out whole - any file in it, at any depth - stays, and so
+  does a folder that holds one; the junk-held folders go as before. Tests: `test_host_sync_leftovers.py`.
+- **run-vllm-server: an image that starts no program of its own gets vLLM's serve command in front.** vLLM's images
+  start `vllm serve` and the task hands them the server's words alone; AMD's vLLM images (`rocm/vllm`) have no
+  entrypoint, so docker took `--model` for the program to start and the server never came up. The task now asks
+  docker how the image starts (`Config.Entrypoint`, the image pulled first when it is not here): none - the
+  `serve_command` of its `_desc.yaml` (`[vllm, serve]`) goes in front, and the start says so; an entrypoint of any
+  kind, or no answer - as before. Tests: `test_run_vllm_server_gpus.py`.
+- **tool/pip: the ROCm line of PyTorch's wheels is read from PyTorch's index, never left out.** A request for torch
+  (torchvision ...) on `rocm` that names no line compared the machine's ROCm with a fixed list (7.2 ... 6.3). A
+  machine whose number was older than every line - a distribution's `rocm-smi` 6.1.2 on an Instinct node with a
+  newer driver - added no index, and pip installed PyPI's torch for CUDA without a word; the run then went on the
+  CPU. And a torch the list's lines did not carry (2.15.0: rocm10.0 and rocm7.14 only) could not be had. Now the
+  page of the package on PyTorch's index (it lists the wheels of every line) gives the lines that have the package -
+  the version asked - for this Python (its tags, free-threaded too) on this machine; of them the newest not newer
+  than the machine's ROCm is taken, as before, else the newest (PyTorch's ROCm wheels carry their own ROCm runtime and
+  need the kernel's driver alone) - and the choice is said. No line with such a wheel, or an index that cannot be
+  read: an error that says the lines there are and how to go on (`--use.pip-torch.with.ver=<line>`,
+  `--with.rocm_source=amd`). A line that is named, an index of one's own, the installed torch's line: as before.
+  `--with.rocm_lines=10.0,7.2` limits the lines a run may take. Tests: `test_pip_torch_wheel_line.py`.
+- **setup: a range's version chosen goes into the request's words.** A range (`">=3.12"`) gets one version, chosen
+  by cMeta, but a tool's own install steps still read the range from the request's words: tool/python handed it to
+  the venv task, uv chose another Python, and the first run in a new home stopped with "version ... not found".
+  `upgrade.use_version_in_words` now puts the version chosen (or fallen back to) into the words before the install,
+  only when they still say what was asked. `tests/cmeta_aops_basic_tests/test_setup_range_in_words.py` (2).
+- **host: a public address may say which answers are right (`server: public_expected_status`).** A site behind a
+  sign-in proxy answers 401 to a request without a sign-in; `cx host status` read it as `http 401`. With the key -
+  one status or a list - those answers and only those read `works` (a 200 too reads `http 200` if it is not listed);
+  the row keeps `http_status`. A server without the key is checked as before; `expected_status` stays the check on
+  the host itself. `tests/cmeta_aops_basic_tests/test_host_public_urls.py`.
+- **upgrade-os `--release`: the next release of Ubuntu with do-release-upgrade, detached and followed.**
+  `--release` (or `=lts`) the next LTS, `--release=normal` the next release; the release is first brought up to date
+  (a reboot due stops the run there, or reboots with `--reboot`), then `do-release-upgrade -f
+  DistUpgradeViewNonInteractive` runs in a session of its own (setsid + nohup, its log in /var/log, its pid and exit
+  code in /run) so that a dropped ssh does not stop it; the task follows it, and a second run follows the same run.
+  No new release offered: said, not a failure. Ubuntu only; not with `--check`. `test_upgrade_os.py` (+5), the
+  README's "The next release".
+- **host: a gate for the connections through a jump host; why a login failed; `cx host wait`; screens without
+  cMeta.** `access: gate:` in a jump host's record (gap, per_minute, max_wait) paces cMeta's new connections through
+  it (`files/gate.py` before the jump's ssh in the ProxyCommand, one lock for every cx process of the machine) - an
+  access machine had shut out a burst of logins for ten minutes. A status of many hosts behind one jump asks the
+  jump's status once; a failed login keeps ssh's own last line (`why`). `cx host wait <host> --until="<condition>"`
+  loops on the host itself (one login, retried when lost; exit 3 at the timeout). `cx host screens` on a host without
+  cMeta lists the system Screen's sessions, or says neither is there (exit 2). `tests/test_gate.py`,
+  `tests/test_host_wait.py`, `tests/test_screens_without_cx.py`, `test_jump_host.py` (+3).
+- **CUDA on a Jetson; setup installs one version for a range; build-pytorch asks for its CMake.** tool/cuda reads a
+  driver without nvidia-smi from its CUDA library and the Jetson Linux release and SoC from the system (`tegra`);
+  tool/nvcc takes NVIDIA's linux-aarch64 archives for a Jetson and knows, as data, which CUDA versions each Jetson
+  Linux runs (with cuda_compat), refusing the others with the reason; tool/lib-cuda prefers cuda_compat's libraries;
+  targets name their device files (`devices:`) and detect-targets says which refuse the user and what to do;
+  tool/pip-torch stops a CUDA run on a Jetson before installing server wheels and names NVIDIA's wheels and the other
+  ways. task/setup installs ONE version for a range (the tool's default when in it, else the newest listed, the
+  choice said). program/build-pytorch takes the CMake each PyTorch release asks for (data). `test_jetson_cuda.py`
+  (new), `test_build_components.py`, `test_tool_versions.py`.
+- **host: a command whose output is captured gets no input.** On Windows, two `ssh.exe` at once that read one
+  console do not end when their remote commands have ended. A server that runs in a console window (the cserver)
+  handed that console to every command the host category started with captured output - `cx host run --capture`,
+  the start and stop lines of a project's server, `autostart` - so a page that asked several hosts at once saw
+  each command run to its time limit: a server's stop "did not return" although it had stopped, and its start was
+  never tried. Such a command now gets the null device as its input, as the status checks already had. A command
+  that names its input in its own text (a script for the host's shell, an archive) keeps it; a command at a
+  terminal is unchanged. Tests: `test_host_captured_command_has_no_input.py`.
+- **host: `access: jump:` - a host reached through another ssh host.** A bastion that lets no shell in (a
+  testbed's access machine answers every login with "use ssh -J") is named by the host's record; every command that
+  builds its ssh from the host (run, ssh, probe, push, sync) goes through a `ProxyCommand` made from the jump host's
+  own record (its key resolved here, its user, port and options) - `ssh -J` gives the jump no key. Its status: the
+  jump's first, then a login through it. Refused with the reason: a jump not found, not ssh, with a jump of its own,
+  or a path that needs quotes. `tests/test_jump_host.py` (4).
+- **tool/cuda: the versions of a driver whose nvidia-smi has no `--version`.** NVIDIA driver 535 does not know the
+  option, so the detection read nothing and a run on `cuda` stopped with "no NVIDIA GPU". The detection now falls
+  back to nvidia-smi's plain table, and the driver's and CUDA's versions are read from its header line
+  (`header_versions`); a driver that has `--version` is read as before. Tests: `test_cuda_smi_header.py`.
+- **tool/gcc-cpp: the C++ compiler of the run's own gcc.** On Debian and Ubuntu a version range for g++ installed
+  the newest `g++-<major>` package of the range. On a system with gcc 15 and no g++, a request for `<17` therefore
+  installed g++-16, which is not the C++ compiler of that gcc - and the tool, which looks for g++ beside the run's
+  gcc, then found none ("failed to setup tool gcc-cpp"). Now the package of the gcc's own major is taken when that
+  gcc is in the range asked (`g++-15`), and a plain `gcc` is also matched with the `g++-<its major>` beside it. A
+  range the run's gcc is not in (`<12` for nvcc with an older CUDA) installs the newest package of the range, as
+  before. Tests: `test_gcc_versioned_packages.py`.
+- **task/fix-ssh-key-permissions: `--owner_only` for a folder.** The folder itself is made its owner's alone, and
+  so what is made in it afterwards: on Linux and macOS no group or other bits, on Windows the rules of a private
+  key passed on to what is inside. For a folder of private files that are no ssh keys (the state of a server): on
+  Windows a new file takes the rights of the folder above it, which often let every account of the machine read
+  it. Without the switch nothing changes. Tests: `test_fix_ssh_key_permissions.py`.
+- **cx host archive: `protect: <key>` - an archive locked for the holders of a key as it arrives.** With
+  `protect:` in a host's `archive:` block (or `--protect=<key>`) the stream is sealed on this machine while it comes
+  in, for a person's key or for every holder of a team's key of `cx protection.key`:
+  `<host>-<when>.tar.zst.locked`. Nothing plain is written here and nothing is asked - the holders' public halves
+  are enough - so an unattended run locks its archive. The read-back check goes through the lock while the key of
+  that one archive is in memory; copies, pruning, listings and incremental chains work as before (a chain is of
+  one kind; a locked chain's snapshot, which lists every name of the host, stays in this machine's state, never
+  on a drive; the `.json` beside a locked archive names no file of the host). `cx host restore --archive` and
+  `cx task run untar --chain` open a locked chain with a holder's own key and one passphrase, each part opened
+  piece by piece and handed on, never written plain; a part whose key is not the one this machine recorded for
+  that name is refused. Without `protect:` nothing changes. Tests: `test_host_archive.py`.
+- **task/lock-file.** A file or a folder locked for the holders of a key (`cx task run lock-file <file>
+  --key=<a person's or a team's key>`), with no passphrase to lock and one to unlock; `--action=keys` lists what
+  something can be locked for on this machine, a locked file says what it holds and whether a key here opens it.
+  One file (`<name>.locked`: a short description, then the content in the form of `cx protection`); the plain one
+  goes only after the locked file was read back whole. Its module also locks a stream as it comes and opens a
+  chain of locked files with one passphrase - what `cx host archive` uses. cMeta 0.46 or newer with libsodium.
+- **A declared server with a certificate of its own: `server: ca`.** A project's server that answers over https
+  with a certificate no authority signed (a site behind a proxy that pins its key) read `down` in `cx host status`,
+  though it was up: the check on the host trusts the host's authorities alone. Such a server now names its
+  certificate - `ca: <file on the host>` beside `url` - and the check trusts that file, and nothing else, for that
+  server. A file that cannot be read as a certificate reads `ca file unreadable`; without `ca`, and for an http
+  address, nothing changes. Tests: `test_host_server_check.py` (the check as a host runs it, which had no test).
+- **cx host push / pull: a container that another machine carries.** It was refused ("push to that machine, then
+  copy there"), so a `test-on-hosts` round could not use a container of another machine. The copy is now one stream
+  through that machine: the engine's own `cp -` there reads a tar archive from its input (a push) or writes one to
+  its output (a pull) and the connection carries it - nothing is written on the machine in between. The paths, the
+  folder and the file forms, `--files` and the owner of what lands are those of a container of this machine; a push
+  keeps a file's mode (from Windows every entry may be run, as the engine's own client does there), a pull brings
+  plain files and folders and counts what it leaves out (links). For a container (docker, podman) on a machine with
+  a POSIX login shell: a WSL instance of another machine, a carrier with a Windows shell and a path that holds a
+  quote, `$`, `%`, `^` or a backquote are refused in plain words. Tests: `test_host_copy_carried.py`.
+- **tool/tensorboard.** TensorBoard, the viewer of the event files a training writes (scalars, histograms, images,
+  text), as the pinned PyPI package in a Python environment of its own (`common_pyvenv`); it runs without
+  TensorFlow. `cx tool run tensorboard -- --logdir <folder of event files>`.
+- **tool/pip-torchvision: the pair is what the releases say when the numbering's is not released.** torch 2.15.0
+  came with torchvision 0.29.2 (whose metadata says `torch>=2.14.0`), not with the 0.30.0 that PyTorch's numbering
+  gives, so a torch step followed by a torchvision step asked pip for a version that does not exist. For a released
+  torch (`2.15.0`, `2.15.0+cu132`, `2.15.0+cpu`) the tool now asks PyPI which releases there are: the numbering's
+  pair when it is among them (nothing else is asked), else the newest release whose own requirement admits the
+  installed torch - said in an INFO line; when PyPI cannot be read or no release says it takes this torch, the
+  numbering as before. A source build, a pre-release and AMD's wheels keep their own ways. Tests:
+  `test_pip_torchvision.py`.
+- **tool/fail2ban.** fail2ban, the service that shuts an address out for a while after repeated failed logins, as
+  the package of the system (apt, dnf, zypper, pacman, apk; Homebrew on macOS; not for Windows):
+  `cx tool setup fail2ban --install` detects or installs it - its client `fail2ban-client` is what is found - and,
+  on a Linux with systemd, enables and starts the service. No version is pinned: a package manager installs the
+  one it carries.
+- **A target's tool caches in the cMeta home (`tool_caches:`).** A target names the caches its tools keep outside
+  cMeta (`env`: the variable that places the cache, `folder`, and `failed`: the tool's record of a failure -
+  `{file, in, unless}`); task/target gives each a folder of the target's cache entry (listed and removed with it)
+  and, before each run, puts aside the failure records a tool would replay instead of trying again (renamed
+  `<file>.failed-<time>`). A variable the user has set wins; a target without a cache entry leaves the tools their
+  own places. The first user: AWS's Neuron plugin, which kept a failed compilation in /var/tmp and repeated it after
+  its cause was gone. Tests: `test_target_tool_caches.py`.
+- **tool/python: `path_libpython`.** The folder of the base interpreter's shared libpython when the interpreter keeps
+  one in its own lib folder (uv's Pythons are linked statically and keep `libpython3.x.so.1.0` there, out of the
+  loader's path), '' otherwise: a program whose wheels link against libpython (torch-xla) says
+  `+LD_LIBRARY_PATH: ['{{global.python.path_libpython|}}']`. Tests: `test_python_libpython_folder.py`.
+- **tool/opencl: a reused entry asks OpenCL again.** What OpenCL lists depends on the runtimes of the machine now and
+  on the environment of the run (an ICD a step before exported), so the platforms and devices of a reused entry are
+  probed again on every use (`finish_dynamic_result`; the entry's own stay when the library cannot be read). An entry
+  made before AMD's runtime was exported kept "no platform", and the opencl target failed until it was removed.
+- **target--opencl: detect-targets counts an AMD GPU of the kernel's ROCm interface on x86_64**, as it counts an Intel
+  GPU: `amd_gpu_runtime` brings AMD's runtime (the ROCm the rocm target uses); `--compute=auto` takes opencl only for a
+  program that supports no rocm. Tests: `test_amd_opencl_runtime.py`.
+- **OpenCL on an AMD GPU without a system OpenCL runtime.** `target--opencl` sets up AMD's OpenCL runtime of AMD's
+  Python distribution of ROCm (`amd_gpu_runtime`: tool/rocm 10 or newer, without root) on Linux x86_64 when an
+  amdgpu GPU has no `/etc/OpenCL/vendors/amdocl*.icd` (a distribution's partial ROCm brings none); tool/rocm finds
+  the runtime of an installation in AMD's layouts (`features.opencl`) and, set up with `--with.opencl`, exports a
+  folder of ICD files beside it in OCL_ICD_VENDORS - the runtime and copies of the system's ICDs (Ubuntu's ocl-icd
+  ignored OCL_ICD_FILENAMES without /etc/OpenCL/vendors) - and its libraries on LD_LIBRARY_PATH.
+  `--use.target--opencl.skip_amd_runtime` skips it. Tests:
+  `test_amd_opencl_runtime.py`.
+- **`pip jax` on an AMD GPU without /opt/rocm: `jax[rocm10-device-<gfx>]`.** `rocm7-local` loads an AMD ROCm 7 from
+  /opt/rocm and is kept there; elsewhere (AMD's Python distribution of ROCm 10, a distribution's partial ROCm) JAX's
+  own ROCm 10 extra of the GPU family, with AMD's index added for the ROCm libraries it pulls
+  (`--with.rocm_channel`). Tests: `test_pip_jax_rocm10.py`.
+- **`pip vllm` on an AMD GPU family its ROCm wheels lack.** tool/pip-vllm shows the ROCm runtime the family they run
+  as (`rocm_runs_as:` of its `_desc.yaml`, only pairings seen to work: gfx1152 as gfx1151) through
+  HSA_OVERRIDE_GFX_VERSION, also when its entry is reused; the user's own override wins, `--with.gfx_override=no`
+  sets none. task/setup now calls `finish_dynamic_result` of a package's own tool (as `init2`, `check_params2`).
+  Tests: `test_pip_vllm_rocm_runs_as.py`.
+- **program/test-ollama: a GPU run is a run on that GPU.** On an integrated GPU Ollama computed on the CPU and the
+  runs on `rocm` and `vulkan` said ok: its ROCm build had no rocBLAS for the GPU family and its Vulkan path drops an
+  integrated GPU unless `OLLAMA_IGPU_ENABLE` is set. The program now sets it for a GPU target (the GPU was asked
+  for), and fails when the model stays on the CPU (`size_vram` 0) or when the library of the target is not one
+  Ollama computes with (its "inference compute" lines) - with Ollama's own "dropping ..." reasons. An Ollama that
+  prints no such lines is not refused. Tests: `test_ollama_gpu_or_cpu.py`.
+- **task/set-wsl-network: the mode in use read from wslinfo's own line.** `wsl.exe` enters the caller's folder first and
+  says so when that folder is gone for WSL (a USB drive that dropped out and came back: "chdir(/mnt/x/...) failed 19");
+  that line was taken for the networking mode, and make-slurm-cluster stopped with "WSL is not in mirrored mode". Only a
+  line that is a mode counts now (`mode_in_use_of`), `wsl.exe` starts in the home folder, and a mode that cannot be read
+  is `?` with what WSL said (`mode_error`, a warning on the console). Tests: `test_set_wsl_network.py`.
+- **tool/aocc, tool/aocc-cpp: AOCC's archiver.** A program whose build makes a static library (lib-xopenme, which the
+  nmm test programs link) stopped with AOCC at "tool_lib is not specified in compiler.features.paths": both tools now
+  give `llvm-ar` of the installation (else its `ar`) as tool/clang does - tool/aocc-cpp gets an `api_v1.py` of its own
+  for it. Tests: `test_tool_aocc_archiver.py`.
+- **task/run-llama-cpp-server: `--compute=vulkan` and `--compute=rocm`.** The server of an AMD (or any Vulkan) GPU:
+  tool/llama-cpp already takes the Vulkan and ROCm release builds for these targets, only the server's values did not.
+- **tool/rocm: a distribution's ROCm known by its release.** A ROCm from a distribution's packages (Ubuntu 26.04's
+  ROCm 7.1.1: no `.info`, amd-smi says "ROCm version: N/A") was known by rocm-smi's own version, `4.0.0+unknown` -
+  what every run summary showed, and what pinned AMD's MIGraphX wheels to a release that does not exist. After the
+  installation's own words, the release is now what the package manager that installed the program records (dpkg,
+  then rpm: `package_release` in `api_v1.py`, run without a shell); a rocm-smi no package owns keeps its own version,
+  as before. Tests: `test_tool_rocm_release.py`.
+- **A version a setup falls back to is taken from its cache entry.** When the version a word chose ("latest",
+  "known") cannot be installed and setup falls back to the other one, an entry that holds exactly that version is
+  detected again - no new download and no new copy at every run (FastFlowLM's "latest" was a release tool/flm did not
+  know, and its pinned release went into a new entry at each run). `cached_installation` in `task/setup/upgrade.py`;
+  tests: `test_setup_fallback_reuse.py`.
+- **tool/flm: FastFlowLM 1.0.14** (2026-11-25), with the digests GitHub publishes for its Linux and Windows archives:
+  `--version=latest` takes it again.
+- **target--rocm: `gfx_first`**, the GPU family of GPU 0 as one word a `_desc.yaml` can name
+  (`{{global.target.features.rocm.gfx_first}}`: AMD's pip extras `device-<gfx>`), beside the list `gfx`.
+- **task/run-vllm-server: found by a benchmark client.** The tag `llm-server` and the block `llm_server:` - the
+  frameworks it serves in InferenceX's words (`vllm`), the GPUs, the API, the word of the image, the port, its form
+  (`disagg: false`, `multinode: false`: aggregated on one node) and its parts (`roles: [all]`) - so a client finds
+  the server task of a configuration in the graph, never in a table.
+- **tool/unrar (new) and an install for tool/rar: RARLAB's command-line UnRAR (freeware) and RAR (shareware).** An
+  installed copy is found first - PATH, and on Windows the folders of WinRAR (`extra_paths` for `rar`, `unrar` and
+  `winrar`): an installed WinRAR is used as it is, its folder and licence never written to. Else RARLAB's package
+  of the system goes into the tool's cache entry: `rarlinux-x64`, `rarmacos-arm`, `rarmacos-x64` (`rar` and `unrar`
+  with the licence), on Windows x64 the WinRAR package, from which 7-Zip takes `UnRAR.exe`, `Rar.exe` and
+  `License.txt` without running it. RARLAB publishes no checksums: the SHA-256 of each file is pinned in tool/rar's
+  `release:` block (7.23) and checked at every install; tool/unrar takes the package, version and pins from there.
+  `cx tool check-updates rar` reads the newest version from RARLAB's download page. Linux arm64 (no RARLAB package):
+  `unrar` from the distribution (sudo). The helper is `install_rarlab` of `category/tool/api/common_release.py`.
+- **The target tpu: Google Cloud TPUs found on a TPU VM.** `task/target--tpu` is no longer a placeholder
+  that fails: its probe (`probe.py`, `{script: probe.py}`) counts the TPU chips on the PCI bus as JAX counts them - the
+  functions ending in `.0` with Google's vendor id and a TPU device id (gVNIC and NVMe disks share the vendor), each
+  generation by its id (v4, v5e, v5p, v6e, TPU7x ...; the table `tpu_pci` in its `_desc.yaml`, from JAX's
+  `hardware_utils.py`) - from files of `/sys` only, so `cx task run detect-targets` and `--compute=auto` name a TPU
+  where there is one. Nothing is set up for the system: libtpu comes with the framework a program installs. Its
+  `support.status` is `supported` (checked on Cloud TPU VMs with v6e chips: `detect-targets` names them, JAX runs on them); `cloud_accelerators:` says which accelerators of a cloud it is. Tests: `test_target_tpu_probe.py`.
+- **`pip jax` on a TPU: `jax[tpu]`.** `tool/pip-jax` picks the extra `tpu` for the target tpu (Linux only; JAX's install
+  page no longer needs a `-f` link), beside cuda13 / cuda12, rocm7-local, oneapi and Metal.
+- **`cx host sync` / `push` to a host never probed: no folder named `~`.** With no `repos_path` declared and no cMeta
+  home known, the default `~/CMETA/repos` went to rclone's sftp as it was; sftp does not expand `~`, so the files landed
+  in `<home>/~/CMETA/repos/...` and the repository was then registered empty. A remote path now goes to sftp without its
+  leading `~/` (sftp's paths without a leading `/` start at the login's home). Test: `category/host/tests/test_sftp_path.py`.
+- **A container instance on a TPU VM gets the TPU: `--on=docker --compute=tpu`.** The target tpu says
+  `instance_overlay: [docker, podman]`, and the ubuntu template has the compute overlay `tpu`: the VFIO device files
+  of the chips (`--device /dev/vfio`), locked memory without limit, and where Google's control agent of the VM listens,
+  by the engine's name for the machine (`VBAR_CONTROL_SERVICE_URL=host.docker.internal:8353`) - the same image, since
+  libtpu comes with the framework a program installs. Checked with docker on a Cloud TPU VM (a JAX program run with
+  `--compute=tpu --on=docker`); podman takes the same words and was not checked there. Tests:
+  `test_targets_from_the_graph.py`.
+
 ## 0.87.0
 - **Secrets: a value that cMeta makes, shown once when asked.** `cx secret store <alias> --generate` writes a new
   random 256-bit value instead of asking for one (owner-only, or sealed with `--password_protected`; a plain generated

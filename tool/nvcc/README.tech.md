@@ -43,7 +43,8 @@ When no toolkit on the system suits the machine, or none has the version asked f
 builds one from NVIDIA's archives at
 `https://developer.download.nvidia.com/compute/cuda/redist`. Every component of every release
 since 11.0.3 is listed in `redistrib_<release>.json`, with its sha256, for `linux-x86_64`,
-`linux-sbsa` (Linux arm64) and `windows-x86_64`. The steps (`redist.py`):
+`linux-sbsa` (Linux arm64) and `windows-x86_64`, and for a Jetson `linux-aarch64` (see "A Jetson" below).
+The steps (`redist.py`):
 
 1. **The release.** It is the newest one that matches `--version` and suits the machine:
    - its major version is at most the driver's;
@@ -68,6 +69,18 @@ with the download size, since libraries such as cuBLAS are large. A toolkit from
 installer or a distribution is left as it is. The names: cublas (with cublasLt), cufft, curand,
 cusparse, cusolver (with cublas and cusparse), npp, nvjpeg, cufile, nvrtc, nvjitlink, nvml,
 cupti, nvtx, opencl, cuobjdump, nvdisasm, cuxxfilt, nvprune.
+
+## A Jetson
+
+A Jetson (Jetson Linux, L4T, on a Tegra) has no `nvidia-smi`: `tool/cuda` reads its driver through its CUDA
+library (`libcuda.so.1` of Jetson Linux) and says its release (`features.tegra`: `35.4.1`, the board, the SoC).
+Its toolkits are NVIDIA's `linux-aarch64` archives (11.8, 12.0-12.2, 12.4-12.9; none for 11.4 or 13.x), with
+`targets/aarch64-linux/{include,lib}`. Which CUDA versions a Jetson Linux runs is data, `tegra:` in `_desc.yaml`,
+from NVIDIA's CUDA for Tegra App Note ("CUDA Upgrade Package for Jetson"): its own (11.4 for JetPack 5, 12.2 for
+JetPack 6) and the newer ones its upgrade package runs. A toolkit newer than the Jetson's own gets that package,
+`cuda_compat` (a newer driver library in `compat/`), and `lib-cuda` puts `compat/` first in the library path of
+what is built and run with it. Without `--version`, a Jetson with JetPack 5 gets CUDA 12.2 this way. The GPU's
+device files are `root:video`: `cx task run detect-targets` says when they refuse the user.
 
 ## The host compiler
 

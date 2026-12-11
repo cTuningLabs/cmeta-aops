@@ -106,3 +106,45 @@ def test_the_version_is_the_release_when_there_is_one():
     assert detected('ROCm release: 10.1.0\n10.1.0') == '10.1.0'
     assert detected('10.1.0') == '10.1.0'
     assert detected('ROCm release: 10.1.0\nROCM-SMI version: 10.1.0 (amd-smi)') == '10.1.0'
+
+
+def answers(table):
+    """A stand-in for the package managers: what each command prints, None for the others (not there, not owned)."""
+    asked = []
+    def query(argv):
+        asked.append(argv)
+        return table.get(tuple(argv))
+    return query, asked
+
+
+def test_a_distribution_rocm_is_known_by_its_package():
+    # Ubuntu 26.04 (a Radeon 860M laptop, 2026-11-29): no .info, amd-smi says "ROCm version: N/A", rocm-smi says its own 4.0.0
+    h = helpers()
+    query, asked = answers({
+        ('dpkg-query', '-S', '/usr/libexec/rocm_smi/rocm_smi.py'): 'rocm-smi: /usr/libexec/rocm_smi/rocm_smi.py',
+        ('dpkg-query', '-W', '-f=${Version}', 'rocm-smi'): '7.1.1-0ubuntu1',
+    })
+    assert h['package_release'](['/usr/bin/rocm-smi', '/usr/libexec/rocm_smi/rocm_smi.py'], query) == '7.1.1'
+    # the link first (not owned here), then the file it leads to; dpkg's format word is passed as it is (no shell)
+    assert asked[0] == ['dpkg-query', '-S', '/usr/bin/rocm-smi']
+    assert ['dpkg-query', '-W', '-f=${Version}', 'rocm-smi'] in asked
+
+    # what detect_versions then hands the engine
+    assert detected('ROCm release: 7.1.1\nROCM-SMI version: 4.0.0+unknown\nROCM-SMI-LIB version: 7.8.0') == '7.1.1'
+
+
+def test_epochs_multiarch_and_rpm():
+    h = helpers()
+    query, _ = answers({
+        ('dpkg-query', '-S', '/usr/bin/rocm-smi'): 'librocm-smi64-7:amd64, rocm-smi: /usr/bin/rocm-smi',
+        ('dpkg-query', '-W', '-f=${Version}', 'librocm-smi64-7:amd64'): '1:6.4.3+dfsg-1',
+    })
+    assert h['package_release'](['/usr/bin/rocm-smi'], query) == '6.4.3'
+
+    # no dpkg: rpm, which names the version alone
+    query, _ = answers({('rpm', '-qf', '--qf', '%{VERSION}\n', '/usr/bin/rocm-smi'): '6.3.1'})
+    assert h['package_release'](['/usr/bin/rocm-smi'], query) == '6.3.1'
+
+    # owned by no package (a copy by hand): no release - rocm-smi's own version stays, as before
+    query, _ = answers({})
+    assert h['package_release'](['/usr/local/bin/rocm-smi'], query) is None

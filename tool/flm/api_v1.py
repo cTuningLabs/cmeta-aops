@@ -21,6 +21,8 @@ ASSETS = {
     ('1.0.9', 'windows', 'amd64'): ('fastflowlm_1.0.9_windows_amd64.zip', '5edd8a04919aa907af5f53ff81464726210291d601c144615ddc5b2cb4f0afc7'),
     ('1.0.13', 'linux', 'amd64'): ('fastflowlm_1.0.13_linux.tar.gz', '7c2ee388f23503f323d6c21beca8401e7ef675ce700a92f2c786ca6581322a72'),
     ('1.0.13', 'windows', 'amd64'): ('fastflowlm_1.0.13_windows_amd64.zip', 'c174605585334103b912f703eb753fda37fb9257d1e7bfe40c62bcd6286517ba'),
+    ('1.0.14', 'linux', 'amd64'): ('fastflowlm_1.0.14_linux.tar.gz', '5b72ad4292e7348d6aa7170c26527aa5a5ea87a49557dd19290fadd4fbf3291c'),
+    ('1.0.14', 'windows', 'amd64'): ('fastflowlm_1.0.14_windows_amd64.zip', '17338b82e04d921899cd943ba9d02406c869bfbf418797a47729a62ddf011870'),
 }
 
 # How flm ends when it cannot start on a machine, as a process's exit code: Windows' STATUS_DLL_NOT_FOUND (flm.exe

@@ -55,6 +55,7 @@ cx host status [host] [-d] [--timeout=3] [--cmd_timeout=20]
                                       an ssh host whose port THIS machine refuses to Python (WinError 10013: a local firewall, or a VPN
                                       with per-program split tunnelling that lets ssh out and not Python) is asked through its own ssh
                                       command ("exit" there, ~1 s): up | down (through ssh) | timeout (..., through ssh); never otherwise
+                                      a failed login says why under the table ("why: <ssh's last line>", the row's "why")
 cx host probe [host|selection]        -> state.yaml: OS, kernel, GPU, sudo, python, uv, cx, cMeta version/home, AOPS version, disk, repos
 cx host show <host>                   _desc.yaml + state.yaml
 cx host run <host> "<command>"        locally when the host is this machine, else ssh / wsl.exe / docker exec / adb shell
@@ -64,6 +65,10 @@ cx host run <host> --script=<file>    a local script on the host's shell stdin (
 cx host run <host> "<command>" --interactive   a terminal for the command (ssh -t / docker exec -it): it can ask its questions; needs a terminal here (not with --capture or --script)
 cx host ssh <host> [--screen[=<name>]] [--x11] [--forward=1455,8080:80] [--dry_run]   interactive shell (also: shell, login)
 cx host screens <host|selection> [--quit=<name>]   the GNU Screen sessions there: name, pid, state, start time, window titles (read only; --quit ends one first)
+                                      a host without cMeta (a testbed's frontend): its own GNU Screen lists them; neither there: said
+cx host wait <host> --until="<shell condition>" [--every=30] [--timeout=3600]   wait on the host until the condition
+                                      holds there (exit 0 of a POSIX shell command), in ONE login - a loop there, not a
+                                      login from here for every try; a lost connection is tried again (5 in a row at most)
 cx host key <host | <category>::<artifact>/<file>>   the key cx uses to reach the host, as this machine finds it, and the public key beside it (paths only)
 cx host up|down <host>                WSL distro, container (created from its image on the first up), or "commands: up/down"
 cx host destroy <instance> [--image] [--keep_artifact] [--force]   an instance cMeta made (get-host--docker / get-host--wsl): the container (or the WSL distribution and its disk), the artifact, with --image its image
@@ -78,6 +83,9 @@ cx host push <host> <repo> --dirs=task/x/,tool/y/ [--dry_run] [--delete] [--inde
 cx host push <host> <local path> --to=<remote path>      a folder goes under --to, a single file lands AT --to (rclone copyto)
 cx host pull <host> <remote file or folder> [--to=<local folder>] [--files=*.jsonl,steps.txt] [--dry_run]   the other way: host -> here (rclone copy --from_remote of rclone-to-ssh); nothing here is deleted
                                       (push and pull with -q set rclone up again when the cMeta cache was cleaned)
+cx host push|pull <container | WSL instance> ...   an instance of this machine: the engine's own cp, or cp through wsl.exe (a push needs --to);
+                                      a container that ANOTHER machine carries: one tar stream through that machine (the engine's "cp -" there
+                                      reads or writes it on the connection), nothing written on it - for a carrier with a POSIX login shell
 cx host backup <host> [--to=<folder>] [--dry_run] [--skip_commands]   what only the host has (its "backup:" block: config, state, secrets, scripts; root-only files through sudo)
                                       into <its machine artifact>/backup/<host>/<YYYYMMDD-HHMM>/ with backup.yaml
 cx host restore <host> [--source=<backup folder>] [--into=<folder>] [--paths=a,b] [--dry_run] [--yes]   a backup back onto the host (the newest of its own by default,
@@ -225,6 +233,19 @@ access:
                                # which"), else ~/.ssh/<file name> with a warning (see "Another orchestrator")
   port: 22                     # optional
   options: "-o ..."            # extra ssh flags, optional
+  jump: host,...::bastion,...  # ssh through another ssh host (a bastion that lets no shell in), optional: that host's
+                               # own ssh command (its key, user, port, options) becomes the ProxyCommand; the address
+                               # is resolved there; status = the jump's status, then a login through it. Checked with
+                               # status, run and probe (Grid'5000, 2026-12-06); push and sync build their ssh from
+                               # the same parts, not yet tried through a jump. One level (a jump host has no jump of
+                               # its own), and no path with spaces in the jump's command
+  gate:                        # in a JUMP host's record, optional: cMeta's own pace of the new connections through it,
+    gap: 1                     # shared by every cx process of this machine (files/gate.py runs before the jump's ssh in
+    per_minute: 20             # the ProxyCommand, the starts in state::local:host-gate): gap seconds apart, at most
+    max_wait: 300              # per_minute in any 60 s, a connection waits max_wait at most (its ssh waits that long
+                               # too). Your setting for that gate, never guessed: a testbed's access machine closed a
+                               # dozen logins at once, and a dozen more soon after, before any login (2026-12-06).
+                               # A status asks a jump host's own status once for all the hosts behind it
   x11: true                    # ssh -X for "cx host ssh", optional
   shell: bash -l               # bash -l (default) | sh | powershell | cmd | none - wraps every command
   distro: ubuntu-24.04-on-usb-x        # wsl
@@ -299,8 +320,11 @@ projects:
     server:
       url: http://127.0.0.1:8118/
       # expected_status: [200, 302]  # optional; default: any HTTP 200-399
+      # ca: ~/projects/my-server/tls/site.crt
+      #                               # optional, for an https url: the server's own certificate, a file ON THE HOST
       # public:                       # the same server as the world sees it, checked FROM the orchestrator
       #   - https://my-site.example/healthz
+      # public_expected_status: [401] # optional; default: any HTTP 200-399 (a sign-in proxy answers 401)
       # start: setsid nohup ~/projects/my-server/start.sh > ~/cmeta-tests/my-server.log 2>&1 < /dev/null &
       #                               # optional: run ON THE HOST by "cx host up <host> --project=my-server"
       # stop: ~/projects/my-server/stop.sh
@@ -394,6 +418,19 @@ by `status`, one line each under the project: `works` (HTTP 2xx or 3xx; a redire
 page answers 303), `http <code>`, `timeout`, `unreachable`. A `server.url` that is not a loopback, private or
 link-local address is checked from here the same way (the static sites). The host page of the cserver shows them
 as links.
+
+A site whose public address answers otherwise when all is well says which answers are the right ones:
+`server.public_expected_status`, one status or a list, as `expected_status` is for the check on the host. A site
+behind a sign-in proxy answers 401 to a request that carries no sign-in: that is such a site at work, not a broken
+one. With `public_expected_status: [401]` its line reads `works`; every other answer reads `http <code>` - a 200
+too, which there would say that the proxy no longer asks. List both (`[200, 401]`) where both are fine.
+
+A server that answers over https with a certificate of its own - one that no authority signed, as a site behind a
+proxy that pins its key has - names that certificate: `server.ca`, a file on the host (`~` is the home of the user
+the check runs as). The check then trusts that file, and nothing else, for that server; the address in `server.url`
+must be one the certificate names. Without `ca` such a server reads `down`, as every https address the host's own
+authorities do not vouch for; a `ca` that cannot be read as a certificate reads `ca file unreadable`. For an http
+address the file is not read.
 
 `path`, `venv`, and `cmeta.home` are required. Use absolute paths. A named project does
 not inherit the global cMeta upgrade command, sync repositories or restart commands.
@@ -674,6 +711,7 @@ next ones a copy). The host's `archive:` block says what and where:
       keep: 1                    # archives kept per drive: 1 = the new one replaces the old one once it is checked
       every: 7d                  # how often it should run (the /backups page of cmeta-aops-ext2 colours its age)
       level: 3                   # zstd's level
+      protect: my-admins-key     # locked for the holders of this key as it arrives (below); none: a plain archive
 
 - **One stream, nothing written on the host.** `sudo tar` reads the paths there (owners as numbers, modes, links;
   tar and not zip, which keeps none of them; ACLs and extended attributes are not kept) and `zstd -T0` compresses
@@ -722,6 +760,39 @@ next ones a copy). The host's `archive:` block says what and where:
   size, and the last speed of another host as a rough guide) - `cx host archives` and the /backups page show it.
 - The copy to the next drive is read back to its end with a line every 10 s too (it takes as long as the copy).
 
+**A protected archive** - `protect: <key>` in the block (or `--protect=<key>` for one run; `--protect=no` for a run
+that is not locked). The key is one of cMeta's own (`cx protection.key status`): a person's, or a team's - then
+every holder of the team's key opens the archive.
+
+- **Sealed as it arrives.** The stream is sealed on this machine while it comes in, into
+  `<host>-<when>.tar.zst.locked` (the form of the task `lock-file`: a short description, then the content sealed
+  as `cx protection` seals a file). Nothing plain is written here, not for a moment.
+- **Nothing is asked to make it.** A key is made for the one archive and sealed once for the public half of each
+  holder. So a run nobody watches locks its archive, on a machine that could not open it again. Who may open it
+  is asked of cMeta's keys before anything is read; a key that nobody here could use is refused at once.
+- **Checked through the lock.** The read-back check runs as for a plain archive, with the key of that one archive
+  still in memory; then the key is forgotten. Copies, the pruning (`keep`) and the listings treat a locked archive
+  as any other: the sha256 that a copy is compared by is the locked file's.
+- **Increments work unchanged, and ask nothing.** The next increment needs the chain's snapshot, never an earlier
+  archive. The snapshot lists every name of the host, so the one of a locked chain is kept in this machine's
+  state (`state::local:host-archives`, `snapshots/`), never on a drive. When it is not there - another machine
+  took over, the state was lost - the next run makes a new full archive by itself. A chain is of one kind: a
+  locked run starts a chain of its own after a plain one, and a plain run after a locked one.
+- **What a drive tells.** The `.json` beside a locked archive names its sizes, its times, the paths of the block
+  and for whom it is locked - no file name of the host (tar's warning lines are left out).
+- **Restore** is `cx host restore <host> --archive` as for any archive: one of the holders opens the chain with
+  their own key and its passphrase, asked once. Each part is opened here piece by piece - every piece checked
+  before it is passed on - and sent to the host: nothing plain is written on this machine on the way back either.
+  `--identity=<person key>` names the key when it is not the one of who I am here.
+- **A locked archive keeps its content secret; it does not say who made it.** Anybody who knows the holders'
+  public halves can lock a file for them. This machine therefore keeps, in its own record of each run, the
+  fingerprint of the key of the archive it made, and a restore refuses a part under that name whose key is another
+  one (a file put in its place on the drive). A part this machine has no record of - made elsewhere, or long ago
+  - is restored with a line that says so. (The check is made for ssh hosts; not yet for a Windows machine that
+  restores its own archives through the untar task.)
+- A machine that archives itself (`on_host`) locks with the keys that are on that machine: the holders' public
+  halves must be there (`cx protection.key person <name> --public=<their public half>` puts one there).
+
 **Restore** - `cx host restore <host> --archive`: the chain's parts in order (its full archive, then every increment,
 each with `--listed-incremental=/dev/null` so that what was deleted between them is deleted again), streamed from a
 drive here into the host's `zstd | tar` - both set up by cMeta there - with a line every 10 s:
@@ -738,7 +809,8 @@ that archives itself restores from its own drives (the command runs there); a Wi
 The /backups page has a Restore button per host: the part, a folder or in place (behind "I am sure"), some paths, a
 dry run first.
 
-By hand, on any machine that holds the parts (zstd and tar set up by cMeta; the Python archiver's parts by Python):
+By hand, on any machine that holds the parts (zstd and tar set up by cMeta; the Python archiver's parts by Python;
+locked parts with `--identity=<person key>` when it is not who I am there - the passphrase is asked once):
 
     cx task run untar <host>-<chain>+<when>.tar.zst --chain --directory=restore            # the chain up to that part
     cx task run untar <host>-<chain>.tar.zst --chain --until=20261120 --directory=restore   # up to a day

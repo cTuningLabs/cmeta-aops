@@ -47,6 +47,16 @@ compute:
       docker: [--gpus, all, --ipc=host, --ulimit, memlock=-1, --ulimit, stack=67108864]
       podman: [--device, nvidia.com/gpu=all, --ipc=host]
 
+  # --compute=tpu, on a Google Cloud TPU VM: the same image - libtpu comes with the framework a program installs
+  # (pip "jax[tpu]"). A TPU chip is a PCI device driven from user space (VFIO), so the instance gets the VFIO device
+  # files and locked memory without limit, and libtpu is told where Google's control agent of the VM listens (port
+  # 8353, VBAR_CONTROL_SERVICE_URL) - by the engine's name for the machine, never by an address. Without the three:
+  # "Failed to get global TPU topology", "Couldn't mmap", "Failed to connect to [::]:8353". Checked with docker on a
+  # TPU VM (v6e); podman takes the same words (host-gateway: podman 4.7+) and was not checked there.
+  tpu:
+    run_flags: [--device, /dev/vfio, --ulimit, 'memlock=-1:-1', --add-host, 'host.docker.internal:host-gateway',
+                -e, 'VBAR_CONTROL_SERVICE_URL=host.docker.internal:8353']
+
 image: "cmeta/ubuntu:{{cmeta.os_version}}{{cmeta.compute_suffix}}-cmeta-{{cmeta.cmeta_version|latest}}"
 
 tests:
@@ -56,3 +66,4 @@ tests:
   - cat /etc/os-release
   - sudo -n true && echo "sudo ok"
   - {if_compute: cuda, cmd: nvidia-smi}
+  - {if_compute: tpu, cmd: 'ls /dev/vfio/vfio && test "$(ulimit -l)" = unlimited && echo "tpu device files and locked memory ok"'}

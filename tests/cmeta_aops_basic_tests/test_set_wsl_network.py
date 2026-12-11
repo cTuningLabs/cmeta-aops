@@ -57,7 +57,7 @@ def run_task(m, tmp_path, monkeypatch, rule_after, code = 0):
     t.cm = FakeCm()
     t._powershell = lambda script, elevated: (code, 'declined' if code else '')
     t._rule = lambda: rule_after
-    t._run = lambda args, timeout = 120: (0, 'mirrored\n')
+    t._run = lambda args, timeout = 120, cwd = None: (0, 'mirrored\n')
     return t.run({'control': {'con': False}}, allow_from = '192.168.1.67,192.168.1.141')
 
 
@@ -93,3 +93,17 @@ def test_check_counts_only_rules_for_every_port_from_the_peers_on_this_address()
     # cMeta's own rule: any address of this machine, the peers' network
     assert reaches(m, [dict(tailscale, name = 'cMeta', local = 'Any', remote = '100.64.0.0/10', profiles = 'Any')])[0]
     assert not reaches(m, [])[0]
+
+
+def test_the_mode_in_use_is_wslinfos_own_line():
+    """2026-11-29: wsl.exe said it could not enter the caller's folder (a USB drive gone for WSL) and that warning was taken
+    for the mode - "not in mirrored mode"; only a line that is a mode counts, and a mode not read says what WSL said."""
+    m = task_module()
+    of = m['mode_in_use_of']
+    assert of(0, 'mirrored\n') == ('mirrored', '')
+    assert of(0, 'mirrored\n<3>WSL (1747 - Relay) ERROR: CreateProcessCommon:873: chdir(/mnt/x/a) failed 19\n') == ('mirrored', '')
+    assert of(0, '<3>WSL (1747 - Relay) ERROR: CreateProcessCommon:873: chdir(/mnt/x/a) failed 19\nNAT\n') == ('nat', '')
+    mode, said = of(0, '<3>WSL ERROR: chdir(/mnt/x/a) failed 19\n')
+    assert mode == '?' and 'chdir' in said
+    assert of(1, 'mirrored\n')[0] == '?'
+    assert of(4294967295, '') == ('?', 'wsl.exe exited with 4294967295')

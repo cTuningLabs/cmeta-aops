@@ -96,6 +96,13 @@ transfers: 4
 * On an SSH endpoint, `~/directory` means a directory under the SSH login home.
   Absolute POSIX paths also work. Remote artifact references and shell variables
   are not resolved by this prototype.
+* After a run that changed a cMeta home's repositories, the sync reindexes them on
+  that side. On a host it takes the home's own `.venv/bin/cx`, else the machine's
+  `cx`. A home served by a Python of its own elsewhere (a site's home with its
+  Python beside it) names it: `cx: ~/SITE-venv/bin/cx` in the endpoint (since
+  2026-12-11). Then that cx alone reindexes the home - an index written by another
+  engine names that engine's internal categories, and a site that runs only its own
+  engine's code refuses them. A named cx that is not there is a warning of the run.
 * With `repos`, endpoint paths denote **CMETA homes**, and the transfer roots are
   their `repos/` directories. Use directory names in a list or `repos: '*'` for all
   repositories. Home-level indexes and `repos.json` are not transferred.
@@ -122,6 +129,47 @@ The task always excludes its reserved `sync--*` state directories and
 `.cmeta-sync*` locks/backups. Other exclusions are explicit in the definition;
 there is no hidden rule to omit user/config records. Defaults live in the task's
 own `_desc.yaml`.
+
+### A pair that carries people's data: `sensitivity:`
+
+A pair may say what it carries in cMeta's own labels (since 2026-12-11):
+`sensitivity: public | general | confidential | highly-confidential | personal`.
+Another word is refused. Up to `general`, the label is only shown by `--plan`.
+Above it, the pair is **sensitive** - a copy of what a site keeps for its people
+(their records, their entries) to a machine where a person works with it - and
+five rules hold:
+
+1. Before every run, a dry run too, the sync says on its output what the pair
+   carries, from where to where, and that it goes one way.
+2. At a console it asks `run it now? [y/N]`, No by default. A quiet run (`-q`),
+   or one with nobody at the console, is refused unless the command says
+   `--sensitive`; a page asks its own question first, then says it.
+3. It never runs in another pair's `also:` chain: it is run by its own name.
+4. It goes one way: `mode: copy` or `mirror`. A two-way pair is refused - nothing
+   is ever written back to its source.
+5. Its destination is never inside a cMeta repository, which would carry the data
+   on (its own sync, a push): not `repos:`, not a repository of this home or a
+   folder inside one, and no folder above a local destination holds a
+   `_cmr.yaml`. On a host, the destination is not inside that host's
+   repositories folder (as `cx host sync_endpoint` gives it).
+
+```yaml
+description: The site's state, one way to this machine, for a replica with the real people.
+sensitivity: personal
+mode: mirror
+reindex: false
+source:
+  host: host::my-server,0123456789abcdef
+  path: ~/SITE/home/repos/my-site-state
+destination:
+  path: D:/Virtual/my-site/from-production/my-site-state
+```
+
+```text
+cxt sync my-site-state-to-here            # said, then asked
+cxt sync my-site-state-to-here --plan     # what it is, nothing asked or copied
+cxt sync my-site-state-to-here -q --sensitive
+```
 
 Excluded files already present on either endpoint are left in place, including
 in mirror mode; they are not copied, updated or deleted. To exclude `log` later,

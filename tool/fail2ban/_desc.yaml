@@ -1,0 +1,66 @@
+authors: Grigori Fursin
+
+# fail2ban - https://github.com/fail2ban/fail2ban (GPL-2.0): a small service that reads the log of failed logins and
+# shuts an address out for a while through the machine's firewall (after 5 failed ssh logins in 10 minutes, say).
+# The program a person runs is its client, fail2ban-client; the server it talks to runs as root. Linux; Homebrew
+# carries it for macOS. It does not run on Windows.
+#
+#   cx tool setup fail2ban                    # detect it (its path and version)
+#   cx tool setup fail2ban --install -q       # install it: the distribution's package (sudo), brew on macOS
+#   cx tool run fail2ban -- --version         # "Fail2Ban v1.1.0"
+#
+# This artifact only finds and installs the program. What it watches and for how long it shuts out is fail2ban's
+# own configuration: a file of /etc/fail2ban/jail.d/ (the Debian package comes with the ssh jail on), read with
+# "fail2ban-client status sshd" and checked with "fail2ban-client -t".
+
+names:
+  - fail2ban-client
+
+extra_paths:
+  linux:
+    - /usr/bin
+    - /usr/sbin
+    - /usr/local/bin
+  darwin:
+    - /opt/homebrew/bin
+    - /usr/local/bin
+
+# "Fail2Ban v1.1.0"
+cmd_get_version: '{{tool_path}} --version'
+match_version:
+  - regex: 'Fail2Ban v(\d+\.\d+\.\d+)'
+    group: 1
+
+# The releases (tags of github.com/fail2ban/fail2ban); a package manager installs its distribution's version
+cmd_get_versions: '{{global.git.qpath}} ls-remote --tags https://github.com/fail2ban/fail2ban'
+cmd_get_versions_uses:
+  - task: setup,a2f9b61079ce4333
+    name: git,959d8c0fbc004bd0
+cmd_get_versions_regex: '\brefs/tags/(\d+\.\d+\.\d+)$'
+
+# No default_version, on purpose (the update report and the promotion of explored versions say this reason)
+unpinned: "the system's package manager installs the version it carries on every system (apt / dnf / zypper / pacman / apk, Homebrew): no install command takes a version"
+
+# The package has the same name everywhere (on RHEL, Rocky and Alma it is in EPEL: epel-release first). A task
+# that installs the program on ANOTHER machine, one without cMeta yet, reads the name here - one place for the fact
+package_name: fail2ban
+
+install_cmd:
+  linux: '{{global.host.os_extra.install_cmd_sudo}}'
+  darwin: '{{global.brew.qpath}} install fail2ban'
+
+requires_sudo:
+  linux: True
+
+not_needed_on:
+  windows: 'fail2ban does not run on Windows'
+
+# After the package (api_v1.py post_install, Linux with systemd): the service enabled and started - the Debian package
+# starts it by itself (with the ssh jail on), the RPM ones do not
+services:
+  fail2ban: [fail2ban]
+
+install_help_text: |
+  fail2ban: "cx tool setup fail2ban --install" takes the distribution's package (sudo apt install fail2ban; on Fedora
+  sudo dnf install fail2ban; on RHEL, Rocky and Alma it is in EPEL: sudo dnf install epel-release first), Homebrew's
+  on macOS.

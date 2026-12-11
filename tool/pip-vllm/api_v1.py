@@ -186,3 +186,55 @@ class CTool(InitCTool):
         variations['compute'] = sorted(set(variations.get('compute', [])) | set(compute))
 
         return {'return': 0}
+
+    ############################################################
+    def finish_dynamic_result(self,
+                              ctx: dict,
+                              result: dict = {},
+                              params: dict = {},
+    ):
+        """
+        On an AMD GPU whose family vLLM's ROCm wheels carry no code for (rocm_runs_as: of _desc.yaml), the ROCm runtime
+        of the run that follows is shown the family they run as (HSA_OVERRIDE_GFX_VERSION) - also when this entry is
+        reused. An override the user chose (--use.target--rocm.gfx_override) stays; --with.gfx_override=no sets none.
+        """
+
+        r = self.rocm_override(ctx, params)
+        if r['return'] > 0:
+            return r
+        override = r.get('override')
+        if override:
+            result.setdefault('_aggregate', {}).setdefault('env', {})['HSA_OVERRIDE_GFX_VERSION'] = override['version']
+            if ctx['control'].get('con', False):
+                print ('')
+                print (f'INFO: vLLM\'s ROCm wheels carry no code for {override["gfx"]}: the ROCm runtime sees the GPU as '
+                       f'gfx version {override["version"]} (HSA_OVERRIDE_GFX_VERSION; --use.pip-vllm.with.gfx_override=no '
+                       f'runs it as itself)')
+
+        return {'return': 0, 'result': result}
+
+    ############################################################
+    def rocm_override(self, ctx, params):
+        """{'override': {'gfx', 'version'}} when the GPU of a rocm target is in rocm_runs_as and nobody chose otherwise."""
+
+        target = ctx['tasks']['global'].get('target', {})
+        if 'rocm' not in (target.get('compute') or []):
+            return {'return': 0}
+        if str((params.get('with') or {}).get('gfx_override', '')).strip().lower() in ('no', 'none', 'false', '0'):
+            return {'return': 0}
+
+        rocm = (target.get('features') or {}).get('rocm') or {}
+        if rocm.get('gfx_override') or os.environ.get('HSA_OVERRIDE_GFX_VERSION'):
+            return {'return': 0}
+        gfx = rocm.get('gfx_first') or (rocm.get('gfx') or [None])[0]
+        if not gfx:
+            return {'return': 0}
+
+        r = self.cm.utils.files.safe_read_yaml_or_json(os.path.join(self.module_path, '_desc'))
+        if r['return'] > 0:
+            return r
+        runs_as = (r['data'].get('rocm_runs_as') or {}).get(gfx)
+        if not runs_as or not runs_as.get('version'):
+            return {'return': 0}
+
+        return {'return': 0, 'override': {'gfx': gfx, 'version': str(runs_as['version'])}}

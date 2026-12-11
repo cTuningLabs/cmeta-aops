@@ -32,6 +32,19 @@ class CTool(InitCTool):
         on Debian or Ubuntu: the newest g++-<major> package of the distribution in that version (g++-11),
         installed beside the system's g++. Without a version or a matching package: the plain package.
         """
+        # The C++ compiler of the run's gcc first, when it is in the range asked (one family, one version: gcc 15
+        # takes g++-15). 2026-12-04: a system with gcc 15 and no g++, asked for "<17", got g++-16 - the newest below
+        # 17 - which is not the g++ of that gcc, and the tool then found no C++ compiler beside it
+        gcc = ((ctx.get('tasks') or {}).get('global') or {}).get('gcc') or {}
+        major = str(gcc.get('version') or '').split('.')[0]
+        wanted = str(params.get('version') or '').strip()
+        if major.isdigit() and wanted:
+            r = self.cm.packages.match_version(wanted, str(gcc['version']))
+            if r.get('return') == 0 and r.get('matched'):
+                package = apt_versioned_package(self, major, 'g++-{major}')
+                if package:
+                    return {'return': 0, 'package_name': package}
+
         package = apt_versioned_package(self, params.get('version'), 'g++-{major}')
         return {'return': 0, 'package_name': package} if package else {'return': 0}
 
@@ -52,6 +65,14 @@ class CTool(InitCTool):
             path_to_gcc_cpp = path_to_gcc[:j] + 'g++' + path_to_gcc[j+3:]
             if os.path.isfile(path_to_gcc_cpp):
                 found_paths.append(path_to_gcc_cpp)
+
+            # a plain gcc of a version (gcc 15.2.0) beside a g++ of its own major only (g++-15, the distribution's
+            # versioned package): that one
+            major = str(ctx['tasks']['global']['gcc'].get('version') or '').split('.')[0]
+            if major.isdigit() and not path_to_gcc[j+3:].startswith('-'):
+                versioned = path_to_gcc[:j] + 'g++-' + major + path_to_gcc[j+3:]
+                if os.path.isfile(versioned) and versioned not in found_paths:
+                    found_paths.append(versioned)
 
         return {'return':0, 'found_paths':found_paths}
 

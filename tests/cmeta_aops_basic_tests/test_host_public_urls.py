@@ -94,6 +94,36 @@ def test_public_status_of_every_kind(host):
     assert lines[2]['status'] == 'http 503' and lines[2]['extra'] == '(HTTP 503)'
 
 
+def test_a_site_behind_a_sign_in_says_which_answer_is_right(host):
+    """A sign-in proxy answers 401 to a request without a sign-in: declared, that answer is the site at work."""
+    guarded, stop_guarded = serve(401)
+    opened, stop_opened = serve(200)
+
+    def status_of(server):
+        h = {'alias': 'vm', 'type': 'ssh', 'desc': {'projects': {'site': {'server': server}}}, 'state': {}}
+        host._public_status_all([h], timeout=2)
+        return h, [(r['status'], r.get('http_status')) for r in h['public_status']['site']]
+
+    try:
+        # not declared: as before, only 2xx and 3xx work
+        assert status_of({'public': [guarded, opened]})[1] == [('http 401', 401), ('works', 200)]
+
+        # declared, as a list or as one status: that answer works, and its status stays in the row
+        h, both = status_of({'public': [guarded, opened], 'public_expected_status': [401]})
+        assert both == [('works', 401), ('http 200', 200)]         # ... and only that one: the guard gone is said
+        assert status_of({'public': [guarded], 'public_expected_status': 401})[1] == [('works', 401)]
+        assert status_of({'public': [guarded, opened], 'public_expected_status': [200, 401]})[1] == [('works', 401), ('works', 200)]
+
+        # the status of the check on the host is another key: it says nothing about the public address
+        assert status_of({'public': [guarded], 'expected_status': [401]})[1] == [('http 401', 401)]
+
+        # the table of "cx host status": works, with the answer beside it
+        lines = [r for r in host._project_details([h], ['HOST', 'TYPE', 'OS', 'STATUS', 'ADDRESS'])['vm'] if r.get('type') == 'web']
+        assert (lines[0]['status'], lines[0]['extra']) == ('works', '(HTTP 401)')
+    finally:
+        stop_guarded(); stop_opened()
+
+
 def test_a_public_url_is_named_by_its_host_and_the_folders_before_its_file(module):
     """Three URLs of one site are three names in the table, not three times the host."""
     names = {'https://example.org/': 'example.org',

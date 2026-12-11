@@ -1,11 +1,58 @@
 authors: Grigori Fursin
 copyright: 2025-2026 Grigori Fursin and cTuning Labs. See the COPYRIGHT and LICENSE files in the project root for details.
+
+# RARLAB's command-line RAR. RAR is SHAREWARE (a trial; a WinRAR / RAR licence key of your own unlocks it - see
+# RARLAB's order page); the freeware extractor is tool/unrar, which takes its package from the block "release" below.
 names:
   - rar{{global.host.vars.file_ext_exe}}
 
-match_version: 
+match_version:
   - regex: '^[^\s]+'
     group: 0
 
 cmd_get_version: '{{tool_path}} -iver'
 
+# An installed WinRAR (with its own licence) is found first and used as it is: its folder is never written to
+extra_paths:
+  windows:
+    - "C:\\Program Files\\WinRAR"
+    - "C:\\Program Files (x86)\\WinRAR"
+
+# The version installed when none is asked for (a bump is this line + the SHA-256 pins below)
+default_version: '7.23'
+
+# The newest release named on RARLAB's download page ("RAR for Linux x64 7.23")
+cmd_get_versions: '{{global.curl.qpath}} -sL https://www.rarlab.com/download.htm'
+cmd_get_versions_uses:
+  - task: setup,a2f9b61079ce4333
+    name: curl,bfbb8526694d4f21
+cmd_get_versions_regex: 'RAR for Linux x64 (\d+\.\d+)<'
+
+# RARLAB's packages - they hold rar AND unrar (the Windows one: WinRAR's, of which only UnRAR.exe, Rar.exe and
+# License.txt are taken by 7-Zip; the package is never run). RARLAB publishes no checksums: the SHA-256 of each
+# file was recorded when it was pinned (2026-11-28) and is checked at every install. No package for Linux arm64.
+release:
+  urls:
+    - 'https://www.rarlab.com/rar/{file}'
+  files:
+    linux-amd64: 'rarlinux-x64-{rar_version}.tar.gz'
+    darwin-arm64: 'rarmacos-arm-{rar_version}.tar.gz'
+    darwin-amd64: 'rarmacos-x64-{rar_version}.tar.gz'
+    windows-amd64: 'winrar-x64-{rar_version}.exe'
+  sha256:
+    '7.23':
+      linux-amd64: 759b4b6aa0d9f77131882162951193f3a0e54bf60e1d8dc4255aa308accab588
+      darwin-arm64: 68b393c000758d477fde43c955ff7542f12f76f3f5e87cdda923152fc791bd4d
+      darwin-amd64: da1fb3c3d7748136c9b369b683d574b372cb1ed049a634a81f85d93918346d8f
+      windows-amd64: 8ff0daf3ed564cc743c0e23ff2e253997ffc74460f9673f0b6dd037b2db4ce7b
+
+# Windows: 7-Zip takes the files out of the WinRAR package
+install_uses:
+  windows:
+    - task: setup,a2f9b61079ce4333
+      name: 7z,c897d216e7d24eb8
+
+install_help_text: |
+  RARLAB publishes command-line RAR for Linux x64, macOS (arm64, x64) and, inside WinRAR, Windows x64 - not for
+  this system. A RAR of your distribution, if it has one, works too (e.g. "rar" from Ubuntu's multiverse);
+  for extracting only, tool/unrar or "unar". Another version: cx tool setup rar --version=X.Y --with.sha256=<SHA-256>.
