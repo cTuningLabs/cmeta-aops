@@ -2,6 +2,13 @@
 
 All notable changes to cMeta AOps are documented here, newest first.
 
+## DEV VERSION (0.88.0.1)
+- **`cx host archive` writes into `<drive>/cmeta-backup/<host>/`** (the owner: one way of writing names). A drive
+  that has only the folder of before, `cmeta_backup`, keeps it: its archives are listed, restored and added to where
+  they are; renamed by hand, nothing else changes (an archive and its `.json` do not name the folder). A drive with
+  both is refused by a run and a restore with what to do; `cx host archives` lists both. `_archive_dir` in
+  `category/host/api/v1.py`, `tests/cmeta_aops_basic_tests/test_host_archive.py`.
+
 ## 0.88.0
 - **A release archive unpacks on a Python without tarfile's data filter.** `_unpack_tree`
   (`category/tool/api/common_release.py`) applied a folder member's own mode there: a folder without x (TarInfo's

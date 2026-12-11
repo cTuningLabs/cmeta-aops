@@ -462,6 +462,38 @@ def chain_on_a_drive(tmp_path, alias, names, fmt='gnu-tar'):
     return folder
 
 
+def test_the_folder_of_a_drive_new_before_or_both(host, tmp_path, monkeypatch):
+    """cmeta-backup on a new drive; a drive with only cmeta_backup (before 2026-12-11) keeps it - listed and written
+    there; a drive with both: a run and a restore refused, the listing reads both."""
+    module = host.module
+    x1 = tmp_path / 'X1'
+    x1.mkdir()
+    assert module._archive_dir(str(x1)) == (str(x1 / 'cmeta-backup'), '')
+
+    # the folder of before alone: kept
+    names = ['vm-a-20261101-1000.tar.zst']
+    chain_on_a_drive(tmp_path, 'vm-a', names)
+    assert module._archive_dir(str(x1)) == (str(x1 / 'cmeta_backup'), '')
+
+    # both: an error that names them, never a guess
+    (x1 / 'cmeta-backup').mkdir()
+    top, err = module._archive_dir(str(x1))
+    assert top == '' and 'cmeta-backup' in err and 'cmeta_backup' in err
+
+    # the restore says it; the listing reads both folders
+    monkeypatch.setattr(host, '_drive_roots', lambda: {'X1': {'root': str(x1), 'size': 1, 'free': 1}})
+    monkeypatch.setattr(host, '_archive_state_folder', lambda: str(tmp_path / 'state'))
+    newer = tmp_path / 'X1' / 'cmeta-backup' / 'vm-a'
+    newer.mkdir()
+    (newer / 'vm-a-20261211-1000.tar.zst').write_bytes(b'z' * 100)
+    h = dict(HOST, desc={'archive': {'to': ['X1']}})
+    monkeypatch.setattr(host, '_select', lambda *a, **k: {'return': 0, 'hosts': [h]})
+    r = host.archives_({'control': {'con': False}})
+    assert r['return'] == 0, r
+    listed = [x['name'] for x in r['hosts'][0]['archives']['X1']]
+    assert listed == ['vm-a-20261211-1000.tar.zst', 'vm-a-20261101-1000.tar.zst'], listed
+
+
 def test_restore_takes_the_parts_of_a_chain(host, tmp_path, monkeypatch):
     names = ['vm-a-20261101-0800.tar.zst', 'vm-a-20261110-0800.tar.zst', 'vm-a-20261110-0800+20261111-0800.tar.zst',
              'vm-a-20261110-0800+20261112-0800.tar.zst', 'vm-a-20261110-0800.snar']
@@ -849,7 +881,7 @@ def test_a_protected_archive_from_the_stream_to_the_restore(host, tmp_path, keys
     monkeypatch.setattr(host, '_archive_state_folder', lambda: str(tmp_path / 'state'))
     os.makedirs(tmp_path / 'state')
     ctx = {'control': {'con': False}}
-    folder = {d: tmp_path / d / 'cmeta_backup' / 'vm-a' for d in drives}
+    folder = {d: tmp_path / d / 'cmeta-backup' / 'vm-a' for d in drives}
 
     # ---- a dry run names the key, asks nothing and sends nothing; a key nobody here could open is refused at once
     r = host.archive_(ctx, arg1='vm-a', dry_run=True)
@@ -915,7 +947,7 @@ def test_a_protected_archive_from_the_stream_to_the_restore(host, tmp_path, keys
                               passphrase_file=phrases['ben-key'])
     assert r['return'] == 0 and r['parts'] == [full, inc], r
     assert [b''.join(p.stdin.parts) for p in fed] == sent['data'] and all(p.stdin.closed for p in fed)
-    left = set(os.listdir(tmp_path / 'X1' / 'cmeta_backup' / 'vm-a')) | set(os.listdir(os.path.dirname(kept)))
+    left = set(os.listdir(tmp_path / 'X1' / 'cmeta-backup' / 'vm-a')) | set(os.listdir(os.path.dirname(kept)))
     assert left == {full, full + '.json', inc, inc + '.json', os.path.basename(kept)}, 'nothing plain was written here'
 
     # who I am on this machine opens it without being named (ana)

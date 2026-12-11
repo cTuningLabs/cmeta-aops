@@ -716,7 +716,8 @@ next ones a copy). The host's `archive:` block says what and where:
 - **One stream, nothing written on the host.** `sudo tar` reads the paths there (owners as numbers, modes, links;
   tar and not zip, which keeps none of them; ACLs and extended attributes are not kept) and `zstd -T0` compresses
   them with all the host's cores. The stream comes over ssh straight into
-  `<drive>/cmeta_backup/<host>/<host>-<YYYYMMDD-HHMM>.tar.zst.part`: the many small files of a home travel as one
+  `<drive>/cmeta-backup/<host>/<host>-<YYYYMMDD-HHMM>.tar.zst.part` (`cmeta_backup` before 2026-12-11: a drive that
+  has only that folder keeps it, a drive with both is refused): the many small files of a home travel as one
   stream instead of a round trip each, and a host with a full disk can still be archived.
 - **A line every 10 s.** The size is estimated first (`du` of the paths, less the excluded ones); tar's checkpoints
   say how much it has read, so each line gives the percentage, the speed of the last 30 s and the time left. A drive
