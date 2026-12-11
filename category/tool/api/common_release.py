@@ -308,6 +308,11 @@ def _unpack_tree(archive, member, directory):
                     # All paths/links are checked above, including on Python versions without data_filter.
                     if hasattr(tarfile, 'data_filter'):
                         source.extract(info, str(stage), filter='data')
+                    elif info.isdir():
+                        # as the data filter does, a folder's own mode is not applied: a folder without x
+                        # (0o644, TarInfo's default) made every file after it unwritable on a Python without
+                        # data_filter (macOS's Python 3.9 in CI, 2026-12-11)
+                        target.mkdir(parents=True, exist_ok=True)
                     else:
                         source.extract(info, str(stage))
         launcher = stage.joinpath(*selected)

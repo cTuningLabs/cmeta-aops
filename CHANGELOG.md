@@ -3,6 +3,10 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## 0.88.0
+- **A release archive unpacks on a Python without tarfile's data filter.** `_unpack_tree`
+  (`category/tool/api/common_release.py`) applied a folder member's own mode there: a folder without x (TarInfo's
+  default 0o644) made every file after it unwritable - the macOS Python 3.9 of CI. A folder is now made as the data
+  filter makes it, its mode not applied. `tests/cmeta_aops_basic_tests/test_tool_rar_unrar.py` plays such a Python.
 - **upgrade-os reads the DKMS modules before an apt upgrade, says why after a failed one, and removes their packages
   first when asked (`--remove_dkms`); `cx host upgrade --complete` runs it until no reboot is asked.** A module that
   DKMS cannot build for a new kernel stops that kernel's package and the whole upgrade (a release upgrade did not

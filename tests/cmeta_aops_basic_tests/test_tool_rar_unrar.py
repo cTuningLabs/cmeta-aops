@@ -147,6 +147,31 @@ def test_a_package_is_unpacked_and_the_binary_asked_for_is_found(release, monkey
     assert r["return"] == 0 and r["found_path"].endswith(os.path.join("content", "rar", "rar"))
 
 
+def test_a_python_without_the_data_filter_unpacks_the_same(release, monkeypatch, tmp_path):
+    # a Python without tarfile.data_filter (macOS's 3.9 in CI): the folder member of the package has TarInfo's
+    # default mode 0o644 (no x); applied to the folder, it made the files after it unwritable (2026-12-11).
+    # Such a Python is played here: the helper sees a tarfile without data_filter, and an extraction applies every
+    # mode, as Pythons before PEP 706 did (the module itself keeps its data_filter: tarfile uses it inside)
+    class WithoutDataFilter:
+        def __getattr__(self, name):
+            if name == "data_filter":
+                raise AttributeError(name)
+            return getattr(tarfile, name)
+
+    monkeypatch.setitem(release, "tarfile", WithoutDataFilter())
+    if hasattr(tarfile, "fully_trusted_filter"):
+        monkeypatch.setattr(tarfile.TarFile, "extraction_filter", staticmethod(tarfile.fully_trusted_filter))
+    data = package()
+    installing(release, monkeypatch, tmp_path, data)
+    r = release["install_rarlab"](Tool("unrar"), ctx("linux", "amd64"), {}, "unrar", block(data), "7.23")
+    assert r["return"] == 0, r
+    found = pathlib.Path(r["found_path"])
+    assert found == tmp_path / "content" / "rar" / "unrar" and found.is_file()
+    assert (tmp_path / "content" / "rar" / "license.txt").is_file()
+    if os.name != "nt":
+        assert found.stat().st_mode & stat.S_IXUSR
+
+
 def test_a_system_without_a_package_answers_16(release, monkeypatch, tmp_path):
     asked = installing(release, monkeypatch, tmp_path, package())
     r = release["install_rarlab"](Tool("unrar"), ctx("linux", "arm64"), {}, "unrar", block(package()), "7.23")
