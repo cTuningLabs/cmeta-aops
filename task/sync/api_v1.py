@@ -277,8 +277,10 @@ def reindex_targets(plan, tops):
             home = str(Path(*home))
             if not (Path(home) / 'repos.json').is_file():
                 continue
-        out.append({'side': key, 'remote': side['remote'], 'host': side.get('host', 'local'), 'home': home,
-                    'repos': repos})
+        target = {'side': key, 'remote': side['remote'], 'host': side.get('host', 'local'), 'home': home, 'repos': repos}
+        if side.get('cx'):
+            target['cx'] = side['cx']          # (the cx the endpoint names for its home, 2026-12-11)
+        out.append(target)
     return out
 
 
@@ -454,10 +456,20 @@ class CTask(InitCTask):
         return r
 
     def endpoint(self, ctx, spec, repos):
-        if not isinstance(spec, dict) or set(spec) - {'host', 'path', 'cref'}:
-            raise ValueError('endpoint must contain host and exactly one of path/cref')
+        if not isinstance(spec, dict) or set(spec) - {'host', 'path', 'cref', 'cx'}:
+            raise ValueError('endpoint must contain host and exactly one of path/cref (and, on a host, optionally cx)')
         host = spec.get('host', 'local')
         remote = host != 'local'
+        # cx (2026-12-11): the cx that serves the cMeta home of a remote endpoint, for the reindex after a run - a home
+        # whose Python is not its own .venv (a site's home with a Python beside it). Without it: the home's .venv/bin/cx,
+        # else the machine's cx, as before
+        cx = spec.get('cx')
+        if cx is not None:
+            cx = str(cx).replace('\\', '/')
+            if host == 'local':
+                raise ValueError('cx is for an endpoint on a host: here the sync reindexes with its own engine')
+            if not (cx.startswith('~/') or cx.startswith('/')) or '..' in cx.split('/') or '$' in cx or ' ' in cx:
+                raise ValueError('cx is a path on the host, ~/... or absolute, without .., variables or spaces')
         path, cref = spec.get('path'), spec.get('cref')
         if bool(path) == bool(cref):
             raise ValueError('endpoint needs exactly one of path/cref')
@@ -493,10 +505,13 @@ class CTask(InitCTask):
             if path == Path(path.anchor):
                 raise ValueError('select a directory below the filesystem root')
             resolved = str(path)
-        return dict(path=resolved, remote=remote, host=host,
-                    identity=transport.get('host_uid', 'local'),
-                    target=transport.get('target', ''), ssh=transport.get('cmd', ''),
-                    host_repos=transport.get('repos', ''))
+        out = dict(path=resolved, remote=remote, host=host,
+                   identity=transport.get('host_uid', 'local'),
+                   target=transport.get('target', ''), ssh=transport.get('cmd', ''),
+                   host_repos=transport.get('repos', ''))
+        if cx:
+            out['cx'] = cx
+        return out
 
     def definition(self, ctx, ref):
         ref = str(ref).split('::')[-1]
@@ -951,8 +966,14 @@ class CTask(InitCTask):
             ok, error, duplicates = [], '', []
             if t['remote']:
                 home = t['home'] if t['home'].startswith('/') else '$HOME/' + shlex.quote(t['home'])
-                script = ('H=' + home + '; test -f $H/repos.json || { echo NOHOME; exit 0; }; CX=$H/.venv/bin/cx; '
-                          'test -x $CX || CX=cx; for r in ' + ' '.join(shlex.quote(r) for r in t['repos']) +
+                if t.get('cx'):
+                    # the cx the endpoint names (2026-12-11): that one, or nothing - never another engine for this home
+                    named = t['cx'] if t['cx'].startswith('/') else '$HOME/' + shlex.quote(t['cx'][2:])
+                    pick = 'CX=' + named + '; test -x $CX || { echo NOCX; exit 0; }; '
+                else:
+                    pick = 'CX=$H/.venv/bin/cx; test -x $CX || CX=cx; '
+                script = ('H=' + home + '; test -f $H/repos.json || { echo NOHOME; exit 0; }; ' + pick +
+                          'for r in ' + ' '.join(shlex.quote(r) for r in t['repos']) +
                           '; do if CMETA_HOME=$H $CX repo reindex $r -q </dev/null >/dev/null 2>&1; '
                           'then echo REINDEXED $r; else echo FAILED $r; fi; done')
                 r = self.cm.access({'category': self.cmeta['uses_categories']['host'], 'command': 'run',
@@ -960,7 +981,9 @@ class CTask(InitCTask):
                                     'timeout': 900, 'con': False, 'quiet': True})
                 out = '' if r.get('return') else ''.join(str(o.get('stdout', '')) for o in (r.get('outputs') or {}).values())
                 ok = [x.split(' ', 1)[1].strip() for x in out.splitlines() if x.startswith('REINDEXED ')]
-                error = r.get('error', '') if r.get('return') else ('no cMeta home there' if 'NOHOME' in out else '')
+                error = r.get('error', '') if r.get('return') else ('no cMeta home there' if 'NOHOME' in out else
+                                                                    ('the cx this endpoint names is not there: %s' % t.get('cx')
+                                                                     if 'NOCX' in out else ''))
             elif os.path.normcase(os.path.realpath(t['home'])) == here:
                 for repo in t['repos']:
                     r = self.cm.access({'category': 'repo', 'command': 'reindex', 'arg1': repo, 'con': False, 'quiet': True})

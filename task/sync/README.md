@@ -96,6 +96,13 @@ transfers: 4
 * On an SSH endpoint, `~/directory` means a directory under the SSH login home.
   Absolute POSIX paths also work. Remote artifact references and shell variables
   are not resolved by this prototype.
+* After a run that changed a cMeta home's repositories, the sync reindexes them on
+  that side. On a host it takes the home's own `.venv/bin/cx`, else the machine's
+  `cx`. A home served by a Python of its own elsewhere (a site's home with its
+  Python beside it) names it: `cx: ~/SITE-venv/bin/cx` in the endpoint (since
+  2026-12-11). Then that cx alone reindexes the home - an index written by another
+  engine names that engine's internal categories, and a site that runs only its own
+  engine's code refuses them. A named cx that is not there is a warning of the run.
 * With `repos`, endpoint paths denote **CMETA homes**, and the transfer roots are
   their `repos/` directories. Use directory names in a list or `repos: '*'` for all
   repositories. Home-level indexes and `repos.json` are not transferred.

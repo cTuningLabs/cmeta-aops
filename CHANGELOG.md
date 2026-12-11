@@ -3,6 +3,13 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.87.0.1)
+- **Named syncs: an endpoint on a host may name the cx that serves its cMeta home (`cx:`).** After a run that
+  changed a home's repositories the sync reindexes them on that side; on a host it took the home's own
+  `.venv/bin/cx`, else the machine's `cx`. A home served by a Python of its own elsewhere - a site with its own
+  environment beside its home - now says `cx: <its path>` in the endpoint, and that cx alone reindexes the home:
+  an index written by another engine names that engine's internal categories, and a site that runs only its own
+  engine's code then refuses them at its next start. A named cx that is not there is a warning of the run, never
+  another engine. `task/sync` README and `tests/cmeta_aops_basic_tests/test_sync_run_summary.py`.
 - **Development logs: the category `devlog` is here - from a private repository, with its UID.** The long text of a
   commit or the description of a pull request is kept as an entry of a log - an artifact of this category, in a
   cMeta repository of its owner's choice - and git gets a short message: one line about the change and a reference
