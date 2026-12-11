@@ -14,6 +14,7 @@ cx task run upgrade-os --full --autoremove       # apt: dist-upgrade, then drop 
 cx task run upgrade-os --reboot                  # reboot at the end when the OS asks for it
 cx task run upgrade-os --dry_run                 # print the commands, run nothing
 cx task run upgrade-os --release --reboot        # Ubuntu: the next LTS (24.04 -> 26.04), then the reboot it asks for
+cx task run upgrade-os --release --old_kernels   # again after that reboot: the previous release's kernels purged
 ```
 
 ## What runs where
@@ -70,6 +71,19 @@ steps:
 It takes 15-30 minutes on a server (the upgrade itself 10-20). Never with `--check`; other systems are
 refused with what is built. The result adds `release_before`, `release_offered`, `release_after`, and
 `reboot_first` when step 2 stopped the run.
+
+## The previous release's kernels: --old_kernels
+
+A release upgrade leaves the previous release's kernel and its headers installed, while the compiler that
+built them goes with the upgrade (24.04's gcc-13 after 24.04 -> 26.04). DKMS builds a driver's module for
+every kernel whose headers are installed, fails on that one, and the driver's package fails with it.
+`--old_kernels` (apt only, asked for, never by default) adds the step `old kernels` before `configure`: the
+versioned kernel packages (`linux-image-*`, `-headers-*`, `-modules-*`, `-tools-*`, ...) that apt can no
+longer download from any source it has - found only in dpkg's own status by `apt-cache policy`, after the
+step `update` - are purged with `apt-get purge -y`, never a package of the running kernel. Nothing is
+removed when the running kernel is no package of this system. With `--release`, run the same command again
+after the reboot into the new release (the step comes before `release?`, so a run that is offered no
+further release still does it), then build the driver. Never with `--check`; other systems are refused.
 
 ## Root and sudo
 

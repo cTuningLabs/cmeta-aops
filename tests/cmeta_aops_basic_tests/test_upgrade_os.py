@@ -354,3 +354,99 @@ def test_release_refused(up, monkeypatch):
     ctx["tasks"]["global"]["host"]["os"]["uname"] = "darwin"
     r = task.run(ctx, release = True)
     assert r["return"] == 1 and "not darwin" in r["error"]
+
+
+
+def test_old_kernels_only_when_asked(up):
+    """--old_kernels (apt): the step "old kernels" after the file mounts are aside and before "configure", in the plain
+    plan and in the plan of --release (ahead of "release?"); never by default, never for another package manager."""
+    import shlex
+    plain = names(up["plan"]("linux", {"id": "ubuntu", "package_manager": "apt-get"}))
+    assert "old kernels" not in plain
+    assert "old kernels" not in names(up["plan_release"]({"id": "ubuntu", "package_manager": "apt-get"})[0])
+
+    steps = up["plan"]("linux", {"id": "ubuntu", "package_manager": "apt-get"}, old_kernels = True)
+    assert names(steps) == ["update", "mounts aside", "old kernels", "configure", "upgrade", "kept back?", "mounts back", "reboot?"]
+    step = next(s for s in steps if s[0] == "old kernels")
+    assert step[1] == "sh -c " + shlex.quote(up["OLD_KERNELS"]) and step[2] is True and step[3] == "system"
+    assert names(up["plan"]("linux", {"package_manager": "apt"}, old_kernels = True, root = True))[2] == "old kernels"
+    assert "old kernels" not in names(up["plan"]("linux", {"package_manager": "dnf"}, old_kernels = True))
+    assert names(up["plan"]("linux", {"package_manager": "apt-get"}, check = True, old_kernels = True)) == ["update", "check"]
+
+    steps, why = up["plan_release"]({"id": "ubuntu", "package_manager": "apt-get"}, old_kernels = True)
+    assert why is None
+    assert names(steps)[:6] == ["release before", "update", "mounts aside", "old kernels", "configure", "upgrade"]
+    assert names(steps).index("old kernels") < names(steps).index("release?")
+
+
+def test_old_kernels_refused_where_it_cannot_be_done(up, monkeypatch):
+    ran = []
+    task, ctx = release_task(up, monkeypatch, {}, ran)
+    r = task.run(ctx, old_kernels = True, check = True)
+    assert r["return"] == 1 and "not with --check" in r["error"]
+    r = task.run(ctx, old_kernels = True, system = "no")
+    assert r["return"] == 1 and "--system=no" in r["error"]
+    ctx["tasks"]["global"]["host"]["os_extra"] = {"id": "fedora", "package_manager": "dnf"}
+    r = task.run(ctx, old_kernels = "yes")
+    assert r["return"] == 1 and "apt only" in r["error"] and "fedora (dnf)" in r["error"] and ran == []
+
+    # asked on Ubuntu: the step runs between the file mounts and "configure"
+    ctx["tasks"]["global"]["host"]["os_extra"] = {"id": "ubuntu", "package_manager": "apt-get"}
+    r = task.run(ctx, old_kernels = "true")
+    assert r["return"] == 0
+    assert [s["name"] for s in r["steps"]][:4] == ["update", "mounts aside", "old kernels", "configure"]
+    assert r["steps"][2]["cmd"].startswith("sudo -n sh -c ")
+
+
+# Stand-ins for the commands the script asks (made-up kernels): what dpkg has installed, what apt can still download
+OLD_KERNELS_FAKES = {
+    "uname": "#!/bin/sh\necho 7.7.0-20-generic\n",
+    "dpkg-query": """#!/bin/sh
+for a in "$@"; do last="$a"; done
+if [ "$last" = 'linux-*' ]; then
+  printf '%s\\n' 'ii  linux-image-7.7.0-20-generic' 'ii  linux-headers-7.7.0-20' 'ii  linux-headers-7.7.0-20-generic' \\
+    'ii  linux-image-6.6.0-10-generic' 'ii  linux-headers-6.6.0-10' 'ii  linux-headers-6.6.0-10-generic' \\
+    'ii  linux-modules-6.6.0-10-generic' 'ii  linux-image-6.6.0-9-generic' 'rc  linux-image-6.5.0-1-generic' \\
+    'ii  linux-image-generic' 'ii  linux-firmware'
+elif [ -z "$NOT_PACKAGED" ]; then
+  echo 'ii '
+fi
+""",
+    "apt-cache": """#!/bin/sh
+echo "$2:"; echo "  Installed: 1.0"; echo "  Version table:"; echo " *** 1.0 100"
+case "$2" in *-6.6.0-10*) [ -n "$ALL_THERE" ] && echo "        500 http://archive.example.org/ubuntu next/main amd64 Packages";;
+                *) echo "        500 http://archive.example.org/ubuntu next/main amd64 Packages";; esac
+echo "        100 /var/lib/dpkg/status"
+""",
+    "apt-get": "#!/bin/sh\necho \"$DEBIAN_FRONTEND $*\" >> \"$PURGED\"\n",
+}
+
+
+def test_the_old_kernels_script_runs_in_sh(up):
+    """The script in plain sh with stand-ins: it purges only what apt can no longer download and never the running
+    kernel's packages; nothing when the running kernel is no package, or when every kernel can still be downloaded."""
+    import os, shutil, subprocess, tempfile, pathlib
+    if os.name == "nt" or not shutil.which("sh") or not shutil.which("awk") or not shutil.which("grep"):
+        pytest.skip("a POSIX sh with awk and grep")
+    with tempfile.TemporaryDirectory() as d:
+        for name, text in OLD_KERNELS_FAKES.items():
+            fake = pathlib.Path(d) / name
+            fake.write_text(text)
+            fake.chmod(0o755)
+        purged = pathlib.Path(d) / "purged"
+
+        def go(**extra):
+            env = {"PATH": f"{d}:/usr/bin:/bin", "PURGED": str(purged), **extra}
+            return subprocess.run(["sh", "-c", up["OLD_KERNELS"]], capture_output = True, text = True, env = env, timeout = 60)
+
+        p = go()
+        assert p.returncode == 0, p.stderr
+        assert purged.read_text().split() == ["noninteractive", "purge", "-y", "linux-image-6.6.0-10-generic", "linux-headers-6.6.0-10",
+                                              "linux-headers-6.6.0-10-generic", "linux-modules-6.6.0-10-generic"]
+        assert "never the running kernel's (7.7.0-20-generic)" in p.stdout
+
+        purged.unlink()
+        p = go(NOT_PACKAGED = "1")
+        assert p.returncode == 0 and "no kernel removed" in p.stdout and not purged.exists()
+        p = go(ALL_THERE = "1")
+        assert p.returncode == 0 and "no kernel to remove" in p.stdout and not purged.exists()

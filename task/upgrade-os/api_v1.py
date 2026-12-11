@@ -105,18 +105,43 @@ R=$(cat $S.rc 2> /dev/null || echo 1); rm -f $S.pid; exit $R'''
 RELEASE_NOW = '. /etc/os-release && echo "$PRETTY_NAME"'
 RELEASE_MODES = ('lts', 'normal')
 
+# --old_kernels (apt; asked for, never by default): the kernel packages apt can no longer download from any source it
+# has - after a release upgrade, those of the previous release - purged, never one of the running kernel (2026-12-10:
+# after 24.04 -> 26.04 the old kernel and its headers stayed, its compiler gcc-13 went with the upgrade, and DKMS
+# failed on it while it built a driver's module for every kernel with headers, so the driver's package failed). What
+# is old is read, not guessed: a versioned linux-* package that apt-cache policy finds only in dpkg's own status.
+# Nothing is removed when the running kernel is no package of this system (a kernel from elsewhere boots it: the
+# packaged ones may be its way back). It runs before "configure", so that a driver's package left half configured
+# by such a failure is configured again without that kernel.
+OLD_KERNELS = r'''K=$(uname -r); B=${K%-*}
+if ! dpkg-query -W -f='${db:Status-Abbrev}\n' "linux-image-$K" "linux-image-unsigned-$K" 2> /dev/null | grep -q '^ii'; then
+    echo "upgrade-os: no kernel removed - the running kernel ($K) is no package of this system, so a packaged one may be the way back"
+    exit 0
+fi
+OLD=""
+for p in $(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'linux-*' 2> /dev/null | awk '$1 == "ii" {print $2}' | grep -E '^linux-(image|image-unsigned|headers|modules|modules-extra|main-modules-[a-z0-9]+|tools|cloud-tools)-[0-9]' | grep -v -F -- "-$B"); do
+    apt-cache policy "$p" 2> /dev/null | grep -v /var/lib/dpkg/status | grep -qE '^ +[0-9]+ [a-z+]+:' || OLD="$OLD $p"
+done
+if [ -z "$OLD" ]; then
+    echo "upgrade-os: no kernel to remove - every installed kernel package can still be downloaded (the running one: $K)"
+    exit 0
+fi
+echo "upgrade-os: the kernel packages apt can no longer download (a previous release's), never the running kernel's ($K):$OLD"
+DEBIAN_FRONTEND=noninteractive apt-get purge -y $OLD'''
+
 
 def truthy(value):
     return value is True or str(value).strip().lower() in ('true', 'yes', '1', 'on')
 
 
 def plan(uname, os_extra, system = True, apps = True, firmware = False, windows_update = False, check = False,
-         full = False, autoremove = False, root = False, interactive = False):
+         full = False, autoremove = False, root = False, interactive = False, old_kernels = False):
     """
     The steps for this OS, in order: (name, command, needs_sudo, kind) - kind is "system", "apps",
     "firmware", "restore" (runs also after a failed step: the file mounts put back) or "reboot?" (a probe
     whose exit code says a reboot is due; its reboot_codes come along as the fifth element). Nothing runs
-    here. --check lists what would be upgraded instead of upgrading.
+    here. --check lists what would be upgraded instead of upgrading. old_kernels (apt): the step "old kernels"
+    (OLD_KERNELS) before "configure".
     """
     steps = []
     extra = os_extra or {}
@@ -138,6 +163,8 @@ def plan(uname, os_extra, system = True, apps = True, firmware = False, windows_
             else:
                 add('update', fmt(table['update']) if table.get('update') else None, True, 'system')
                 add('mounts aside', FILE_MOUNTS + ' aside', True, 'system')
+                if old_kernels and pm in ('apt-get', 'apt'):
+                    add('old kernels', 'sh -c ' + shlex.quote(OLD_KERNELS), True, 'system')
                 add('configure', table.get('configure'), True, 'system')
                 add('upgrade', fmt(table['upgrade']), True, 'system')
                 if not full and table.get('kept'):
@@ -179,11 +206,13 @@ def plan(uname, os_extra, system = True, apps = True, firmware = False, windows_
     return steps
 
 
-def plan_release(os_extra, mode = 'lts', root = False):
+def plan_release(os_extra, mode = 'lts', root = False, old_kernels = False):
     """
     The steps of --release (the next release of the OS), in the format of plan(): (name, command, needs_sudo, kind,
     codes). mode: "lts" (from an LTS, the next LTS - the default of an LTS) or "normal" (the next release, whatever it
-    is). -> (steps, None) or ([], why not). Ubuntu only for now: its own do-release-upgrade.
+    is). -> (steps, None) or ([], why not). Ubuntu only for now: its own do-release-upgrade. old_kernels: the step
+    "old kernels" before "configure" - ahead of "release?", so that the run after the reboot into the new release
+    (which is offered nothing more) still removes the previous release's kernels.
     """
     extra = os_extra or {}
     os_id = str(extra.get('id') or '').lower()
@@ -201,6 +230,8 @@ def plan_release(os_extra, mode = 'lts', root = False):
     add('release before', RELEASE_NOW, False, 'release-now')
     add('update', APT['update'].format(pm = pm), True, 'system')
     add('mounts aside', FILE_MOUNTS + ' aside', True, 'system')
+    if old_kernels:
+        add('old kernels', 'sh -c ' + shlex.quote(OLD_KERNELS), True, 'system')
     add('configure', APT['configure'], True, 'system')
     add('upgrade', APT['upgrade'].format(pm = pm, kind = APT['full']), True, 'system')
     add('reboot first?', f'test -f {APT["reboot_file"]}', False, 'reboot-first?', (0,))
@@ -268,6 +299,7 @@ class CTask(InitCTask):
             autoremove: bool = False,       # drop the packages nothing needs any more (apt, dnf, yum)
             reboot: bool = False,           # reboot at the end when the OS says it is due (shutdown -r now)
             release: str = None,            # the next release of the OS instead (Ubuntu: do-release-upgrade): --release = the next LTS, --release=normal the next one
+            old_kernels: bool = False,      # apt: first purge the kernel packages apt can no longer download (a previous release's), never the running kernel's
             dry_run: bool = False,          # print the commands, run nothing
             ignore_errors: bool = False,    # go on after a failed step (the result still says which failed)
             timeout: int = None,            # seconds per command
@@ -284,6 +316,8 @@ class CTask(InitCTask):
             cx task run upgrade-os --firmware --autoremove --reboot
             cx task run upgrade-os --dry_run
             cx task run upgrade-os --release --reboot      # Ubuntu: the next LTS (24.04 -> 26.04), then a reboot
+            cx task run upgrade-os --release --old_kernels # ... run again after that reboot: the previous release's
+                                                           # kernels go, before a driver's module is built (DKMS)
 
         Returns: os, package_manager, steps [{name, cmd, returncode}], reboot_required, and return 1
         when a step failed (unless --ignore_errors); --release also release_before / release_after, and
@@ -306,6 +340,18 @@ class CTask(InitCTask):
         system, apps, firmware = truthy(system), truthy(apps), truthy(firmware)
         windows_update, check, full = truthy(windows_update), truthy(check), truthy(full)
         autoremove, reboot, dry_run, ignore_errors = truthy(autoremove), truthy(reboot), truthy(dry_run), truthy(ignore_errors)
+        old_kernels = truthy(old_kernels)
+
+        # --old_kernels is asked for: where it cannot be done the run says so instead of upgrading without it
+        if old_kernels:
+            pm = extra.get('package_manager') or ''
+            if uname != 'linux' or pm not in ('apt-get', 'apt'):
+                return {'return': 1, 'error': f'upgrade-os --old_kernels: apt only for now (Debian, Ubuntu), not '
+                                              f'{extra.get("id") or uname}' + (f' ({pm})' if pm else '')}
+            if check:
+                return {'return': 1, 'error': 'upgrade-os --old_kernels: not with --check (it removes packages)'}
+            if not system:
+                return {'return': 1, 'error': 'upgrade-os --old_kernels: not with --system=no (it is a step of the system packages)'}
 
         if release not in (None, '', False) and str(release).strip().lower() not in ('false', 'no', 'off', '0'):
             mode = 'lts' if release is True or str(release).strip().lower() in ('true', 'yes', 'on', '1', 'lts') \
@@ -314,13 +360,14 @@ class CTask(InitCTask):
                 return {'return': 1, 'error': f'upgrade-os --release: Ubuntu only for now (do-release-upgrade), not {uname}'}
             if check:
                 return {'return': 1, 'error': 'upgrade-os --release: not with --check (do-release-upgrade -c is its own check)'}
-            steps, why = plan_release(extra, mode, root = root)
+            steps, why = plan_release(extra, mode, root = root, old_kernels = old_kernels)
             if why:
                 return {'return': 1, 'error': 'upgrade-os ' + why}
         else:
             release = None
             steps = plan(uname, extra, system = system, apps = apps, firmware = firmware, windows_update = windows_update,
-                         check = check, full = full, autoremove = autoremove, root = root, interactive = interactive)
+                         check = check, full = full, autoremove = autoremove, root = root, interactive = interactive,
+                         old_kernels = old_kernels)
         label = f"{extra.get('id') or uname}" + (f" ({extra.get('package_manager')})" if extra.get('package_manager') else '')
         result = {'return': 0, 'os': extra.get('id') or uname, 'uname': uname, 'package_manager': extra.get('package_manager'),
                   'steps': [], 'reboot_required': None, 'check': check, 'dry_run': dry_run}
