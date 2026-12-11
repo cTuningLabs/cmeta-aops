@@ -18,7 +18,7 @@ only.
   `cm.access({'category','command',...})` (Python). Extend via
   categories / tasks / `api_v1.py` hooks — not side entry points.
 - **This is an experimental prototyping repository** — artifact maturity varies and
-  many components are exploratory (see [Project status](README.md#project-status)).
+  many components are exploratory (see [Project status](docs/cmeta-aops/status-and-goals.md#project-status)).
   When something does not run, first work out whether it is a regression or an
   artifact that never worked on this platform.
 

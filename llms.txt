@@ -45,7 +45,10 @@ citation expectations that apply when you use what you find here.
 
 ## Start here
 
-- [README.md](README.md): what this is, project status and maturity expectations, quick start, core concepts.
+- [README.md](README.md): what this is, who it is for, the first three commands and where everything else is.
+- [docs/cmeta-aops/first-commands.md](docs/cmeta-aops/first-commands.md): the first commands, the handy flags, `run-ai`, useful configurations.
+- [docs/cmeta-aops/status-and-goals.md](docs/cmeta-aops/status-and-goals.md): project status, maturity expectations and goals.
+- [SECURITY.md](SECURITY.md): how to report a vulnerability or a leaked secret.
 - [AGENTS.md](AGENTS.md): the canonical brief for agents — layout, the task engine, tool/program delegation, the cache, conventions, and §8.1 attribution/provenance rules.
 - [CLAUDE.md](CLAUDE.md): Claude Code specific notes and a "where to read next" table.
 
