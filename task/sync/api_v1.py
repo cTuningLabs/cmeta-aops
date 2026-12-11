@@ -411,6 +411,33 @@ def follow_log(path, label=None):
 LEGACY_STATE_FILTERS = ['- **/sync--*/**', '- **/.cmeta-sync*', '- **/.cmeta-sync-backups/**']
 
 
+# cMeta's sensitivity labels (the engine's repos.py), lowest first. A pair labelled above general carries what a site
+# keeps for its people (2026-12-11): it is SENSITIVE - one way, never in another pair's also: chain, never into a cMeta
+# repository, said before every run and asked at the console (a quiet run goes only with --sensitive).
+SENSITIVITY_WORDS = ('public', 'general', 'confidential', 'highly-confidential', 'personal')
+
+
+def sensitivity_of(value):
+    """(the label, whether the pair is sensitive) of a definition's sensitivity: ('', False) without one. A word that
+    is not one of cMeta's five labels is refused, never ranked by a guess."""
+    if value is None:
+        return '', False
+    word = str(value).strip().lower()
+    if word not in SENSITIVITY_WORDS:
+        raise ValueError('sensitivity is one of ' + ', '.join(SENSITIVITY_WORDS) + " (cMeta's labels), not " + repr(value))
+    return word, SENSITIVITY_WORDS.index(word) >= 2
+
+
+def inside(path, folders):
+    """The first of folders that holds path (or is it), compared as this system compares names; else ''."""
+    p = os.path.normcase(os.path.realpath(str(path)))
+    for f in folders:
+        q = os.path.normcase(os.path.realpath(str(f)))
+        if os.path.splitdrive(p)[0] == os.path.splitdrive(q)[0] and os.path.commonpath([p, q]) == q:
+            return str(f)
+    return ''
+
+
 def identity_digests(plan):
     """
     What a pair is: its mode, the definition's own filters (not the task's built-in ones) and both endpoints.
@@ -523,7 +550,7 @@ class CTask(InitCTask):
         allowed = {'authors', 'description', 'mode', 'source', 'destination', 'repos',
                    'dirs', 'exclude', 'exclude_categories', 'resync_mode', 'max_delete',
                    'initial_mode', 'initial_max_delete', 'transfers', 'bwlimit', 'also',
-                   'remove_empty_dirs', 'reindex'}
+                   'remove_empty_dirs', 'reindex', 'sensitivity'}
         if not isinstance(d, dict) or set(d) - allowed:
             raise ValueError('unknown sync description fields: ' + str(set(d) - allowed))
         also = d.get('also', [])
@@ -609,7 +636,11 @@ class CTask(InitCTask):
         reindex = d.get('reindex', True)
         if not isinstance(reindex, bool):
             raise ValueError('reindex must be true or false')
+        sensitivity, sensitive = sensitivity_of(d.get('sensitivity'))
+        if sensitive:
+            self.sensitive_checks(mode, repos, sides[1], sensitivity)
         return dict(alias=alias, uid=uid, cache='local:sync--' + alias + '--' + uid,
+                    sensitivity=sensitivity, sensitive=sensitive,
                     state_ref='local:sync--' + alias + '--' + uid,
                     source=sides[0], destination=sides[1], mode=mode, filters=filters,
                     # the definition's own filters, after the task's built-in state_filters: what the identity of a
@@ -620,6 +651,66 @@ class CTask(InitCTask):
                     transfers=transfers, bwlimit=str(d.get('bwlimit', '')), also=also,
                     remove_empty_dirs=remove_empty_dirs, reindex=reindex, repos=repos)
 
+    def sensitive_checks(self, mode, repos, destination, sensitivity):
+        """What the definition of a sensitive pair must be (2026-12-11): one way, and a destination outside every cMeta
+        repository - a repository travels on (a sync of its own, a push), and what it holds goes with it. A local
+        destination: not a repository of this home nor inside one, and no folder above it is a repository (_cmr.yaml);
+        a destination on a host: not inside that host's repositories folder."""
+        said = 'a pair labelled "sensitivity: %s"' % sensitivity
+        if mode == 'bisync':
+            raise ValueError(said + ' goes one way (mode: copy or mirror): nothing is ever written back to its source')
+        if repos is not None:
+            raise ValueError(said + " never goes into a cMeta home's repositories (repos:): name a folder outside every repository")
+        path = str(destination['path'])
+        if destination['remote']:
+            # both as sftp takes them: relative to the login's home (the endpoint has dropped its ~/ already)
+            folder = str(destination.get('host_repos') or '').rstrip('/')
+            folder = folder[2:] if folder.startswith('~/') else folder
+            there = path.split(':', 2)[-1].rstrip('/')
+            if folder and (there == folder or there.startswith(folder + '/')):
+                raise ValueError(said + ' never goes into the repositories folder of %s (%s)' % (destination['host'], folder))
+            return
+        r = self.cm.access({'category': 'repo', 'command': 'list', 'con': False})
+        if r.get('return'):
+            raise ValueError("this home's repositories could not be listed to check the destination: " + str(r.get('error')))
+        plugged = [a['path'] for a in r.get('artifacts') or [] if a.get('path')]
+        plugged.append(str(Path(str(self.cm.home_path)) / 'repos'))
+        holder = inside(path, plugged)
+        if not holder:
+            holder = next((str(p) for p in Path(path).parents if (p / '_cmr.yaml').is_file()), '')
+        if holder:
+            raise ValueError(said + ' never goes into a cMeta repository - it would travel on with it: the destination '
+                             + path + ' is inside ' + holder)
+
+    def sensitive_agreed(self, ctx, plan, dry_run, sensitive):
+        """Before a sensitive pair runs (2026-12-11): what it carries, from where to where, one way - always said; then
+        the person at the console is asked (No by default). A quiet run, or one with nobody at the console, is refused
+        unless the command says --sensitive (a page asks its own question first, then says it). -> True to go on,
+        False when the person said no; ValueError when nobody can be asked."""
+        source, destination = plan['source'], plan['destination']
+        def where(s):
+            return (host_label(s['host']) + ':' + s['path'].split(':', 2)[-1]) if s['remote'] else s['path']
+        text = ('the sync %s carries data labelled "sensitivity: %s" - %s, one way, from %s to %s'
+                % (plan['alias'], plan['sensitivity'], 'a dry run (it lists what would move: the names of the files in '
+                   'its log)' if dry_run else plan['mode'], where(source), where(destination)))
+        if ctx['control'].get('con'):
+            print('cMeta warning: ' + text, flush=True)
+        if sensitive:
+            return True
+        ask = getattr(self.cm.utils.sys, 'console_input', None)
+        person = ask() if ask else (sys.stdin is not None and sys.stdin.isatty())
+        if ctx['control'].get('quiet', False) or not person:
+            raise ValueError(text + ': a run without a person to ask goes only with --sensitive')
+        try:
+            answer = input('cMeta info: run it now? [y/N] ').strip().lower()
+        except EOFError:
+            answer = ''
+        if answer in ('y', 'yes'):
+            return True
+        if ctx['control'].get('con'):
+            print('cMeta info: %s not run' % plan['alias'], flush=True)
+        return False
+
     def expanded_plans(self, ctx, refs, ancestors=()):
         # Resolve every linked definition before any transfer or state update.
         plans = []
@@ -627,6 +718,9 @@ class CTask(InitCTask):
             plan = self.definition(ctx, ref)
             if plan['uid'] in ancestors:
                 raise ValueError('cycle in linked sync definitions: ' + plan['alias'])
+            if plan.get('sensitive') and ancestors:
+                raise ValueError('the sync %s is labelled "sensitivity: %s" and never runs in another pair\'s also: chain - '
+                                 'run it by its own name' % (plan['alias'], plan['sensitivity']))
             if len(ancestors) >= 32:
                 raise ValueError('linked sync definitions exceed 32 levels')
             plans.append(plan)
@@ -1042,7 +1136,8 @@ class CTask(InitCTask):
             plan: bool = False, dry_run: bool = False, resync: bool = False,
             resync_mode: str = None, passes: int = 1, initialize: bool = False,
             require_initialized: bool = False, migrate_state: bool = False, live: bool = False,
-            remove_empty_dirs: bool = None, progress: bool = False, transfers: int = None):
+            remove_empty_dirs: bool = None, progress: bool = False, transfers: int = None,
+            sensitive: bool = False):
         """Run reusable sync artifacts; omit name to list them.
 
         cxt sync NAME [--plan | --dry-run] [-q]
@@ -1066,6 +1161,9 @@ class CTask(InitCTask):
         moved of those to move, %, speed, time left) and the errors; --live wins.
         --transfers=N copies N files at once in this run (each definition's
         "transfers", 4 by default): 8-16 for many small files.
+        A pair labelled sensitivity: confidential, highly-confidential or personal
+        is said before it runs and asked at the console (No by default); a quiet
+        run, or one without a person at the console, goes only with --sensitive.
         """
         try:
             if initialize and require_initialized:
@@ -1130,8 +1228,14 @@ class CTask(InitCTask):
                     if p.get('remove_empty_dirs'):
                         print('  remove included empty directories on both sides after successful bisync')
                     print('  state: result::' + p['state_ref'])
+                    if p.get('sensitivity'):
+                        print('  sensitivity: ' + p['sensitivity'] + ('; one way, said and asked before every run, never in '
+                                                                    'a chain' if p['sensitive'] else ''))
             if plan:
                 return {'return': 0, 'plans': plans}
+            for p in plans:
+                if p.get('sensitive') and not self.sensitive_agreed(ctx, p, dry_run, sensitive):
+                    return {'return': 0, 'cancelled': True, 'results': [], 'refused': p['alias']}
             results = []
             seen = set()
             for _ in range(int(passes)):

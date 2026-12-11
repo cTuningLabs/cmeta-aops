@@ -18,6 +18,16 @@ All notable changes to cMeta AOps are documented here, newest first.
 - **The clock guard lists the jump-host gate's lock age.** `category/host/files/gate.py` compares the wall clock with
   the time the file system wrote for another process's lock folder - allowed by the rule (a time written somewhere),
   missing from the guard's list since 2026-12-06 (`test_durations_use_the_monotonic_clock.py` failed on it).
+- **Named syncs: a pair may say what it carries (`sensitivity:`), and a sensitive one is said, asked and kept one
+  way.** The word takes cMeta's labels (public, general, confidential, highly-confidential, personal; another word is
+  refused). Above general the pair is sensitive - a copy of what a site keeps for its people to a machine where a
+  person works with it - and five rules hold: before every run, a dry run too, the sync says what the pair carries,
+  from where to where, one way; at a console it asks `[y/N]`, No by default, and a quiet run or one with nobody to
+  ask goes only with `--sensitive`; it never runs in another pair's `also:` chain; it is one way (copy or mirror);
+  its destination is never inside a cMeta repository (not `repos:`, not a repository of this home or inside one, no
+  `_cmr.yaml` above a local destination, not inside a host's repositories folder). A pair without the word is as
+  before, and the word is not part of a pair's identity (no resync). `task/sync` README and
+  `tests/cmeta_aops_basic_tests/test_sync_sensitive.py` (18).
 - **Named syncs: an endpoint on a host may name the cx that serves its cMeta home (`cx:`).** After a run that
   changed a home's repositories the sync reindexes them on that side; on a host it took the home's own
   `.venv/bin/cx`, else the machine's `cx`. A home served by a Python of its own elsewhere - a site with its own
