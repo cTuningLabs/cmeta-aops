@@ -1190,15 +1190,16 @@ class CTask(InitCTask):
         """The folders of before made entries of the test place (2026-12-12, the owner: "convert all existing cmeta-tests
         on all machines into this format"): <YYYYMMDD>-<topic> -> <YYYYMMDD>/<HHMM>.<topic>, a folder without a date to
         the day and time it was made, each with a record (status converted); an entry without a record gets one.
-        Nothing changed today or yesterday, no file, no link. Listed first; then asked (No by default) at a console,
-        or --yes; --dry_run lists only. A line each in cmeta-tests-converted.jsonl (--was=<old name> reads it)."""
+        Nothing changed today or yesterday (--recent: those too - no session works in them), no file, no link. Listed
+        first; then asked (No by default) at a console, or --yes; --dry_run lists only. A line each in
+        cmeta-tests-converted.jsonl (--was=<old name> reads it)."""
         T = tests_module()
         if not self.place:
             return self.cm.error('test-session: this machine declares no test place '
                                  '(cx config set task --meta.test_session.place=<folder>, or --place)')
         if not os.path.isdir(self.place):
             return {'return': 0, 'converted': [], 'plan': None}
-        cp = T.convert_plan(self.place)
+        cp = T.convert_plan(self.place, recent = bool(params.get('recent')))
         summary = {'moves': [{'from': m['from'], 'id': m['id']} for m in cp['moves']],
                    'records': [r['id'] for r in cp['records']], 'left': cp['left']}
         if con:

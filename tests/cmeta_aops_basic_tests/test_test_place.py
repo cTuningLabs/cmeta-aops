@@ -306,6 +306,16 @@ def test_the_folders_of_before_are_converted_and_found_by_their_old_names(sessio
     p = T.plan(str(place), 30)
     assert {e["id"] for e in p["remove"]} >= set(moves.values()) - {moves["pytest-aops-head"]}
 
+    # --recent: the folder changed today is taken too (the owner, 2026-12-12: "why not to do it sooner so that it's done?")
+    assert [m["from"] for m in T.convert_plan(str(place), recent=True)["moves"]] == ["20261211-continue"]
+    r = session(convert=True, recent=True, place=str(place), dry_run=True)
+    assert r["return"] == 0 and [m["from"] for m in r["plan"]["moves"]] == ["20261211-continue"] and busy.is_dir()
+    r = session(convert=True, recent=True, place=str(place), yes=True)
+    assert r["return"] == 0 and [c["from"] for c in r["converted"]] == ["20261211-continue"] and not busy.exists()
+    now_at = session(was="20261211-continue", place=str(place))
+    assert now_at["return"] == 0 and os.path.isfile(os.path.join(now_at["path"], "out.txt"))
+    assert re.fullmatch(r"20261211[\\/]\d{4}\.continue", os.path.relpath(now_at["path"], str(place)))
+
 
 def test_the_conversion_without_cmeta(repo_root, tmp_path):
     script = str(repo_root / "task" / "test-session" / "src" / "cmeta_tests.py")
@@ -329,3 +339,12 @@ def test_the_conversion_without_cmeta(repo_root, tmp_path):
     r = bare("where", "20261001-old-run")
     assert r.returncode == 0 and os.path.normpath(r.stdout.strip()) == os.path.normpath(str(place / "20261001" / new))
     assert bare("where", "never-was").returncode == 1
+
+    # a folder of today: left without --recent, moved with it
+    (place / "fresh-run").mkdir()
+    (place / "fresh-run" / "log.txt").write_text("x", encoding="utf-8")
+    r = bare("convert", "--yes")
+    assert r.returncode == 0 and (place / "fresh-run").is_dir() and "perhaps in use" in r.stdout
+    r = bare("convert", "--yes", "--recent")
+    assert r.returncode == 0 and not (place / "fresh-run").exists(), r.stderr
+    assert bare("where", "fresh-run").returncode == 0

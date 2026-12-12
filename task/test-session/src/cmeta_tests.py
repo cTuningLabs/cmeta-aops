@@ -26,7 +26,8 @@ of another shape becomes an entry - <YYYYMMDD>-<topic> goes to <YYYYMMDD>/<HHMM>
 making, 0000 when it was made on another day), a folder without a date to the day and time it was made - and gets a
 record with the status "converted"; an entry without a record gets one. Never a folder or file changed today or
 yesterday (a session may be using it), a file, or a link: those are listed and left. A move is a rename within the
-place: the folder whole, or not at all.
+place: the folder whole, or not at all. `--recent` (2026-12-12, the owner: "why not to do it sooner so that it's
+done?") takes the folders changed today or yesterday too - said by who knows that no session works in them.
 
 The task test-session (cMeta) uses this file; it needs nothing but Python 3.8 or newer, so that a machine without
 cMeta keeps its place the same way:
@@ -36,7 +37,7 @@ cMeta keeps its place the same way:
                                      [--validated="..."] [--went_wrong="..."]   (each may be given several times)
     python cmeta_tests.py --place=... list
     python cmeta_tests.py --place=... prune [--days=90] [--percent=30] [--dry_run] [--yes]
-    python cmeta_tests.py --place=... convert [--dry_run] [--yes]
+    python cmeta_tests.py --place=... convert [--dry_run] [--yes] [--recent]
     python cmeta_tests.py --place=... where <an old name or path>     where a converted folder is now
 """
 
@@ -472,9 +473,10 @@ def day_of(text):
         return None
 
 
-def convert_plan(place, t = None):
+def convert_plan(place, t = None, recent = False):
     """What a conversion would do: {'moves': [{'from', 'id', 'path', 'target', 'made'}], 'records': [{'id', 'path',
-    'made'}] (entries that get a record), 'left': [{'name', 'why'}]}. Nothing changed today or yesterday is touched."""
+    'made'}] (entries that get a record), 'left': [{'name', 'why'}]}. Nothing changed today or yesterday is touched -
+    unless `recent` says that those are taken too (no session works in them)."""
     t = t or now()
     today = t.date()
     moves, records, left, taken = [], [], [], set()
@@ -482,7 +484,7 @@ def convert_plan(place, t = None):
     for e in entries:
         if e['record'] is not None:
             continue
-        if (today - last_change(e['path']).date()).days <= 1:
+        if not recent and (today - last_change(e['path']).date()).days <= 1:
             left.append({'name': e['id'], 'why': 'changed today or yesterday: perhaps in use'})
         else:
             records.append({'id': e['id'], 'path': e['path'], 'made': time_of(e['id'])})
@@ -494,7 +496,7 @@ def convert_plan(place, t = None):
         if not os.path.isdir(path):
             left.append({'name': name, 'why': 'a file: left where it is'})
             continue
-        if (today - last_change(path).date()).days <= 1:
+        if not recent and (today - last_change(path).date()).days <= 1:
             left.append({'name': name, 'why': 'changed today or yesterday: perhaps in use'})
             continue
         made = made_at(path)
@@ -626,6 +628,7 @@ def main(argv = None):
     cv = sub.add_parser('convert')
     cv.add_argument('--dry_run', action = 'store_true')
     cv.add_argument('--yes', action = 'store_true')
+    cv.add_argument('--recent', action = 'store_true', help = 'the folders changed today or yesterday too (none is in use)')
     w = sub.add_parser('where')
     w.add_argument('old')
     args = a.parse_args(argv)
@@ -643,7 +646,7 @@ def main(argv = None):
         if not os.path.isdir(place):
             print('cmeta-tests: no test place %s' % place)
             return 0
-        cp = convert_plan(place)
+        cp = convert_plan(place, recent = args.recent)
         print('\n'.join(convert_lines(cp)))
         if args.dry_run or not (cp['moves'] or cp['records']):
             return 0
