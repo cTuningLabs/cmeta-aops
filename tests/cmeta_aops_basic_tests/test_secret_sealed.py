@@ -45,6 +45,12 @@ def _module():
 
 v1 = _module()
 
+# A value is sealed under a password with hashlib.scrypt, which a Python built on an SSL library without it lacks
+# (Apple's Python 3.9 of Xcode, LibreSSL 2.8: the category refuses there with a clear message). Those tests are
+# skipped on such a Python; everything that seals nothing runs everywhere.
+needs_scrypt = pytest.mark.skipif(not hasattr(hashlib, 'scrypt'),
+                                  reason='this Python has no hashlib.scrypt (it needs OpenSSL 1.1 or newer)')
+
 
 class _TTY:
     """A stdin that says a person is there (the prompts themselves are answered by the test)."""
@@ -109,6 +115,7 @@ def env_hash_cmd(name):
 
 
 ############################################################
+@needs_scrypt
 def test_seal_round_trip_and_refusals():
     for value in ('x', TOKEN, 'é' * 700, 'a' * 33):
         text = v1.seal(value, 'short pw', FAST)
@@ -156,6 +163,7 @@ def test_store_needs_a_person(cm, monkeypatch, tmp_path):
     assert not (vault / 'secret' / 'test-token' / 'files').exists()
 
 
+@needs_scrypt
 def test_store_check_and_run(cm, monkeypatch, tmp_path):
     c, vault = cm
     folder = vault / 'secret' / 'test-token'

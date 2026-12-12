@@ -12,6 +12,11 @@ All notable changes to cMeta AOps are documented here, newest first.
   This machine's part (`here`) goes into `<here_dir>/<YYYYMMDD>/<HHMM>.test-on-hosts-<id>`, `here_dir` falling back
   to `test_session.place` of the config `task`. `collect --files+=a --files+=b` takes the list (it was read as its
   own text and matched nothing). `task/test-on-hosts/`, `tests/cmeta_aops_basic_tests/test_test_on_hosts_rounds.py`.
+- **The tests that seal a secret under a password are skipped on a Python without `hashlib.scrypt`.** Such a Python
+  (Apple's Python 3.9 of Xcode, built on LibreSSL 2.8) cannot seal: the category `secret` refuses there with a clear
+  message and writes nothing, as before - five tests expected a sealed value and failed. They are marked
+  `needs_scrypt` now; the eight tests that seal nothing run there too. No code of the category changed.
+  `tests/cmeta_aops_basic_tests/test_secret_generate_print_key.py`, `test_secret_sealed.py`.
 
 ## 0.89.0
 - **The test place of a machine: one folder per test, the same on every machine, with a record that says what it
