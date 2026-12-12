@@ -17,6 +17,20 @@ folder per day and a subfolder per session, so a session adds no index entry; th
 A record holds the host, cMeta and the repositories (branch, commit, uncommitted changes), the
 agent with its model, reasoning effort and session, the command, the notes, the results and the
 costs: wall time, sandbox size, and the agent's tokens and cost when they are given.
+
+A machine that declares its test place (2026-12-12: --place, or the config's test_session.place) keeps
+every new session there instead, one folder that is the sandbox and holds the record, the same on
+every machine and readable without cMeta (src/cmeta_tests.py):
+
+    <place>/<YYYYMMDD>/<HHMM>.<type>/                  the files of the test
+    <place>/<YYYYMMDD>/<HHMM>.<type>/cmeta-test.json   the record: why, for what (the project, the work item,
+                                                       the AI conversation), how it went (validated,
+                                                       went wrong), whether it is kept, where it was recorded
+    <place>/<YYYYMMDD>/<HHMM>.<type>/cmeta-test.md     the same for a person
+
+kept for test_session.keep_days (90) and while the place holds less than test_session.max_drive_percent
+(30) of its drive (--prune lists, then asks); --record=<repository> copies a session into an experiment
+artifact of that repository (<YYYYMMDD>.test-session.<group>), where it stays.
 """
 
 import datetime
@@ -38,6 +52,19 @@ SESSION_ENV = 'CMETA_TEST_SESSION'     # the session of a shell: "cx program run
 OLD_PREFIX = 'cmeta-tests-'            # the folders before 0.42.0: <CMETA_HOME>/{tmp,log}/cmeta-tests-<YYYYMMDD>/
 MAX_KEEP_MIB = 1024                    # finish removes a larger sandbox (--keep keeps it)
 MAX_ATTACH_MIB = 20                    # a larger file is not copied into the log
+RECORD_MAX_MIB = 20                    # --record: a larger file of a session is named in its record, not copied
+RECORD_SKIP = ('.git', '__pycache__', 'node_modules', '.venv', 'venv', 'site-packages', '.pytest_cache')
+EXPERIMENT = 'experiment,e03520dfa0fc4fe8'   # the engine's category of experiments (dated aliases)
+
+
+def tests_module():
+    """src/cmeta_tests.py: the test place of a machine - the layout, the record, the retention (it also runs alone,
+    on a machine without cMeta)."""
+    src = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'src')
+    if src not in sys.path:
+        sys.path.insert(0, src)
+    import cmeta_tests
+    return cmeta_tests
 
 
 def now():
@@ -397,15 +424,37 @@ def render_md(rec):
     if rec.get('artifacts'):
         lines.append(f"- **cMeta:** `log::{rec['artifacts'].get('log')}` and `tmp::{rec['artifacts'].get('tmp')}`, "
                      f"subfolder `{rec['id']}`")
-    sandbox = f"- **Sandbox:** `{rec.get('sandbox')}`"
-    if rec.get('sandbox_removed'):
-        sandbox += f" (removed, {size_text(costs.get('sandbox_mib'))})" if costs.get('sandbox_mib') is not None else ' (removed)'
-    elif costs.get('sandbox_mib') is not None:
-        sandbox += f" ({size_text(costs['sandbox_mib'])}, kept)"
-    lines += [sandbox, '']
+    if rec.get('place'):
+        # the test place of the machine (2026-12-12): one folder, the files and the record
+        size = f" ({size_text(costs['sandbox_mib'])})" if costs.get('sandbox_mib') is not None else ''
+        lines += [f"- **Folder:** `{rec.get('sandbox')}`{size}"]
+    else:
+        sandbox = f"- **Sandbox:** `{rec.get('sandbox')}`"
+        if rec.get('sandbox_removed'):
+            sandbox += f" (removed, {size_text(costs.get('sandbox_mib'))})" if costs.get('sandbox_mib') is not None else ' (removed)'
+        elif costs.get('sandbox_mib') is not None:
+            sandbox += f" ({size_text(costs['sandbox_mib'])}, kept)"
+        lines += [sandbox]
+    run = (rec.get('for') or {}).get('ai_run') or {}
+    if run:
+        lines.append('- **For:** ' + ', '.join(f'{k} `{run[k]}`' for k in ('project', 'conversation', 'run') if run.get(k)))
+    for ref in (rec.get('for') or {}).get('refs') or []:
+        lines.append(f'- **For:** `{ref}`')
+    if rec.get('keep') not in (None, False, ''):
+        lines.append('- **Kept:** ' + ('for good' if rec['keep'] is True else f"until {rec['keep']}"))
+    if rec.get('recorded_to'):
+        lines.append(f"- **Recorded to:** `{rec['recorded_to'].get('cref') or rec['recorded_to'].get('path')}`")
+    lines.append('')
+
+    if rec.get('why'):
+        lines += ['## Why', '', rec['why'], '']
 
     if rec.get('summary'):
         lines += ['## Summary', '', rec['summary'], '']
+
+    for key, title in (('validated', 'Validated'), ('went_wrong', 'Went wrong')):
+        if rec.get(key):
+            lines += [f'## {title}', ''] + [f'- {x}' for x in rec[key]] + ['']
 
     if rec.get('results'):
         lines += ['## Results', '', '| Key | Value |', '|---|---|']
@@ -513,6 +562,35 @@ class CTask(InitCTask):
         self.artifact = str(params.get('artifact') or cfg.get('artifact') or ARTIFACT)
         self.con = con and not params.get('print')
 
+        # The test place of this machine (2026-12-12, the owner: one shape on every machine, <place>/YYYYMMDD/HHMM.<name>
+        # with a file that says what it is, kept 90 days or 30% of the drive): --place, else the config's
+        # test_session.place (cx config set task --meta.test_session.place=<folder>); none - the two artifacts, as before
+        T = tests_module()
+        place = params.get('place') if params.get('place') not in (None, '', True) else cfg.get('place')
+        self.place = os.path.abspath(os.path.expanduser(str(place))) if place not in (None, '', True) else None
+        self.keep_days = float(params.get('keep_days') or cfg.get('keep_days') or T.KEEP_DAYS)
+        self.percent = float(params.get('max_drive_percent') or cfg.get('max_drive_percent') or T.MAX_DRIVE_PERCENT)
+        if params.get('was') not in (None, '', True, False):
+            # where a folder of before is now (--was=<its old name or path>), from cmeta-tests-converted.jsonl
+            found = T.where_now(self.place, params['was']) if self.place else None
+            if not found:
+                return self.cm.error(f"test-session: {params['was']} was not converted in "
+                                     f"{self.place or 'a test place (this machine declares none)'}")
+            if con:
+                print (found)
+            return {'return': 0, 'path': found}
+        if params.get('convert'):
+            return self._convert_place(params, con)
+        if params.get('where'):
+            where = {'return': 0, 'place': self.place or '', 'keep_days': self.keep_days, 'max_drive_percent': self.percent}
+            if con:
+                print (where['place'] if params.get('print') == 'place' else
+                       f"the test place of this machine: {self.place} (entries kept {self.keep_days:g} days, the place "
+                       f"at most {self.percent:g}% of its drive)" if self.place else
+                       'this machine declares no test place: sessions go to tmp:: and log::' + self.artifact +
+                       ' (cx config set task --meta.test_session.place=<folder> declares one)')
+            return where
+
         # The two artifacts that hold the sessions: the records and the sandboxes
         self.base = {}
         for key in ('log', 'tmp'):
@@ -567,10 +645,16 @@ class CTask(InitCTask):
         return {'return': 0, 'path': r['path']}
 
     def _dirs(self, session_id):
+        """The record's folder and the sandbox of a session of the two artifacts."""
         date, _, name = session_id.partition('/')
         return os.path.join(self.base['log'], date, name), os.path.join(self.base['tmp'], date, name)
 
     def _files(self, rec):
+        if rec.get('place'):
+            # in the test place, one folder: the files of the test and its record (2026-12-12)
+            folder = tests_module().path_of(rec['place'], rec['id'])
+            return {'dir': folder, 'json': os.path.join(folder, tests_module().DESCRIPTOR),
+                    'md': os.path.join(folder, 'cmeta-test.md'), 'attachments': os.path.join(folder, 'attachments')}
         log_dir = self._dirs(rec['id'])[0]
         return {'dir': log_dir, 'json': os.path.join(log_dir, 'session.json'),
                 'md': os.path.join(log_dir, 'session.md'), 'attachments': os.path.join(log_dir, 'attachments')}
@@ -578,18 +662,32 @@ class CTask(InitCTask):
     def _save(self, rec):
         f = self._files(rec)
         os.makedirs(f['dir'], exist_ok = True)
-        with open(f['json'], 'w', encoding = 'utf-8') as out:
-            json.dump(rec, out, indent = 2)
+        if rec.get('place'):
+            tests_module().write(f['dir'], rec)              # written whole or not at all
+        else:
+            with open(f['json'], 'w', encoding = 'utf-8') as out:
+                json.dump(rec, out, indent = 2)
         with open(f['md'], 'w', encoding = 'utf-8') as out:
             out.write(render_md(rec))
 
     def _load(self, session_id):
+        """A session by its id: in this machine's test place, else in the two artifacts (the sessions of before)."""
         name = name_of(session_id)
         if not name:
             return None, self.cm.error(f'test-session: "{session_id}" is not a session id (YYYYMMDD/HHMM.type)')
+        if self.place:
+            T = tests_module()
+            folder = T.path_of(self.place, name)
+            rec = T.read(folder)
+            if rec is not None:
+                rec['id'] = name
+                rec['place'] = self.place
+                rec['sandbox'] = folder
+                return rec, None
         path = os.path.join(self._dirs(name)[0], 'session.json')
         if not os.path.isfile(path):
-            return None, self.cm.error(f'test-session: no session "{name}" in {self.base["log"]}')
+            where = f'{self.place} or {self.base["log"]}' if self.place else self.base['log']
+            return None, self.cm.error(f'test-session: no session "{name}" in {where}')
         with open(path, encoding = 'utf-8') as f:
             rec = json.load(f)
         rec['id'] = name
@@ -604,6 +702,39 @@ class CTask(InitCTask):
         """What --note, --results, --results_file, --costs, --tokens, --cost_usd and --attach add."""
         if params.get('note') not in (None, '', True):
             rec.setdefault('notes', []).append({'time': now().isoformat(timespec = 'seconds'), 'text': str(params['note'])})
+
+        # Why, for what, what held and what went wrong (2026-12-12): --why, --for=<cRef> (also +=), --validated+=...,
+        # --went_wrong+=...; the AI run comes by itself from CMETA_AI_RUN at the start
+        T = tests_module()
+        if params.get('why') not in (None, '', True):
+            rec['why'] = str(params['why'])
+        refs = T.listed(params.get('for'))
+        if refs:
+            known = rec.setdefault('for', {}).setdefault('refs', [])
+            known += [x for x in refs if x not in known]
+        for key in ('validated', 'went_wrong'):
+            items = T.listed(params.get(key))
+            if items:
+                rec[key] = list(rec.get(key) or []) + items
+        if params.get('record') not in (None, '', True, False):
+            rec['record_to'] = str(params['record'])       # copied into that repository when the session finishes
+        if params.get('group') not in (None, '', True, False):
+            rec['record_group'] = tag_of(params['group'])  # ... into the experiment of this group
+
+        # Kept in the test place past its retention: --keep (for good), --keep_until=YYYY-MM-DD, --keep_until=no (the mark
+        # taken off); a --keep not given changes nothing
+        if rec.get('place'):
+            until = params.get('keep_until')
+            if until not in (None, '', True):
+                if str(until).strip().lower() in ('no', 'none', 'false'):
+                    rec['keep'] = False
+                else:
+                    try:
+                        rec['keep'] = datetime.date.fromisoformat(str(until)).isoformat()
+                    except ValueError:
+                        return self.cm.error(f'test-session: --keep_until is a date YYYY-MM-DD or no, not "{until}"')
+            elif params.get('keep') is True:
+                rec['keep'] = True
 
         results = rec.setdefault('results', {})
         if params.get('results_file'):
@@ -654,14 +785,6 @@ class CTask(InitCTask):
 
     ############################################################
     def _start(self, params):
-        kind = tag_of(params.get('type') or 'test') or 'test'
-        t = now()
-        stem = f"{t.strftime('%Y%m%d/%H%M')}.{kind}"
-        name, n = stem, 2
-        while any(os.path.exists(d) for d in self._dirs(name)):
-            name = f'{stem}-{n}'
-            n += 1
-
         repos = []
         here = repo_root(__file__)
         extra = params.get('repos') or []
@@ -675,8 +798,29 @@ class CTask(InitCTask):
             if path not in [x['path'] for x in repos]:
                 repos.append(describe_repo(path))
 
-        log_dir, sandbox = self._dirs(name)
-        os.makedirs(sandbox, exist_ok = True)
+        T = tests_module()
+        kind = tag_of(params.get('type') or params.get('name') or 'test') or 'test'
+        t = now()
+        if self.place:
+            # The test place (2026-12-12): <place>/<YYYYMMDD>/<HHMM>.<type>/, a name no session of the two artifacts has
+            try:
+                os.makedirs(self.place, exist_ok = True)
+                T.ensure_readme(self.place, int(self.keep_days), int(self.percent))
+            except OSError as e:
+                return self.cm.error(f'test-session: the test place {self.place} cannot be used ({e})')
+            name, folder = T.new_entry(self.place, kind, t, taken = lambda i: any(os.path.exists(d) for d in self._dirs(i)))
+        else:
+            stem = f"{t.strftime('%Y%m%d/%H%M')}.{kind}"
+            name, n = stem, 2
+            while any(os.path.exists(d) for d in self._dirs(name)):
+                name = f'{stem}-{n}'
+                n += 1
+
+        if self.place:
+            sandbox = folder
+        else:
+            log_dir, sandbox = self._dirs(name)
+            os.makedirs(sandbox, exist_ok = True)
         rec = {
             'id': name,
             'type': kind,
@@ -695,19 +839,40 @@ class CTask(InitCTask):
             'notes': [],
             'results': {},
             'costs': {},
+            'why': '',
+            'for': {},
+            'validated': [],
+            'went_wrong': [],
         }
+        run = T.run_of()
+        if run:
+            rec['for']['ai_run'] = run            # the project, the conversation and the run of run-ai (CMETA_AI_RUN)
+        if self.place:
+            del rec['artifacts']
+            rec = dict({'format': T.FORMAT}, **rec)
+            rec['place'] = self.place
+            rec['keep'] = False
         r = self._add(rec, params)
         if r['return'] > 0:
+            if self.place:
+                T.remove_tree(sandbox)            # the entry made a moment ago, empty
             return r
         self._save(rec)
 
         if self.con:
             print ('')
             print (f'Test session {name} started')
-            print (f'  sandbox: {sandbox}')
-            print (f'  log:     {self._files(rec)["md"]}')
+            if self.place:
+                print (f'  folder:  {sandbox}')
+                print (f'  record:  {self._files(rec)["json"]}')
+            else:
+                print (f'  sandbox: {sandbox}')
+                print (f'  log:     {self._files(rec)["md"]}')
             print (f'  shell:   {export_line(name, params.get("shell"))}')
             print ('           (then every "cx program run" attaches its provenance record here and runs --provenance=strict)')
+            said = T.usage_said(self.place, self.keep_days) if self.place else ''
+            if said:
+                print (f'cMeta info: the test place needs a look - {said}: "cx task run test-session --prune" lists what would go')
         return self._result(rec)
 
     ############################################################
@@ -781,29 +946,133 @@ class CTask(InitCTask):
                 if cost is not None:
                     costs['agent_cost_usd_estimate'] = cost
 
-        # The sandbox goes when it is large (builds, downloads) unless --keep; the log stays
-        if params.get('keep'):
-            rec['keep_sandbox'] = True
-        if os.path.isdir(rec['sandbox']):
+        if rec.get('place'):
+            # In the test place the folder stays: the retention takes it when its time comes (--prune)
             costs['sandbox_mib'] = folder_mib(rec['sandbox'])
-            max_keep = float(params.get('max_keep_mib') or self.cfg.get('max_keep_mib') or MAX_KEEP_MIB)
-            if not rec.get('keep_sandbox') and costs['sandbox_mib'] > max_keep:
-                self._remove_sandbox(rec)
+            target = rec.get('record_to')
+            if target:
+                self._save(rec)
+                r = self._record(rec, target, params)
+                if r['return'] > 0:
+                    return r
+        else:
+            # The sandbox goes when it is large (builds, downloads) unless --keep; the log stays
+            if params.get('keep'):
+                rec['keep_sandbox'] = True
+            if os.path.isdir(rec['sandbox']):
+                costs['sandbox_mib'] = folder_mib(rec['sandbox'])
+                max_keep = float(params.get('max_keep_mib') or self.cfg.get('max_keep_mib') or MAX_KEEP_MIB)
+                if not rec.get('keep_sandbox') and costs['sandbox_mib'] > max_keep:
+                    self._remove_sandbox(rec)
 
         self._save(rec)
         if self.con:
             print ('')
             line = f"Test session {rec['id']} {rec['status']} after {duration_text(costs.get('wall_time_s'))}"
-            if 'sandbox_mib' in costs:
+            if rec.get('place'):
+                line += f"; {size_text(costs.get('sandbox_mib'))} in {rec['sandbox']}"
+            elif 'sandbox_mib' in costs:
                 line += f"; sandbox {size_text(costs['sandbox_mib'])} " + ('removed' if rec.get('sandbox_removed') else 'kept')
             print (line)
             print (f"  log: {self._files(rec)['md']}")
+            if rec.get('recorded_to'):
+                print (f"  recorded to: {rec['recorded_to'].get('cref')} ({rec['recorded_to'].get('path')})")
+                skipped = rec['recorded_to'].get('skipped') or []
+                if skipped:
+                    print (f"  not copied ({len(skipped)}, larger than the limit or of a tool's own folders): "
+                           + ', '.join(x['path'] for x in skipped[:5]) + (' ...' if len(skipped) > 5 else ''))
         return self._result(rec)
 
     ############################################################
-    def _sessions(self, date = None, kind = None, status = None, host = None):
-        """The records, read from the folders of the log artifact (no index entry per session)."""
+    def _record(self, rec, repo, params):
+        """A finished session of the test place, kept for good (2026-12-12, the owner: "we may force to record them
+        to a specific repo"): copied into the experiment artifact <YYYYMMDD>.test-session.<group> of that repository
+        (made on first use; --group, else the session's type), as the folder <HHMM>.<type> - its files but those of
+        RECORD_SKIP and those larger than --record_max_mib (20; 0: no limit), which its record names - with a
+        README.md made of the record when it has none."""
+        T = tests_module()
+        day, _, folder_name = rec['id'].partition('/')
+        group = tag_of(params.get('group') or rec.get('record_group') or rec.get('type') or 'test') or 'test'
+        alias = f'{day}.test-session.{group}'
+        ref = f'{repo}:{alias}'
+        r = self.cm.access({'category': EXPERIMENT, 'command': 'find', 'arg1': ref})
+        if r['return'] == 0 and r.get('artifacts'):
+            art = r['artifacts'][0]
+        else:
+            if r['return'] > 0 and r['return'] != 16:
+                return r
+            r = self.cm.access({'category': EXPERIMENT, 'command': 'create', 'arg1': ref, 'yaml': True,
+                                'tags': [TAG, 'experiment', group],
+                                'meta': {'desc': f'Test sessions of the group "{group}" recorded from the test places of '
+                                                 f'their machines (cmeta-aops task test-session --record): a folder '
+                                                 f'<HHMM>.<type> each, with its record cmeta-test.json and README.md.'}})
+            if r['return'] > 0:
+                return r
+            r = self.cm.access({'category': EXPERIMENT, 'command': 'find', 'arg1': ref})
+            if r['return'] > 0 or not r.get('artifacts'):
+                return r if r['return'] > 0 else self.cm.error(f'test-session: the experiment {ref} was made and is not found')
+            art = r['artifacts'][0]
+        path = art.get('path')
+        parts = art.get('cmeta_ref_parts') or {}
+        uid = parts.get('artifact_uid') or ''
+        alias_found = parts.get('artifact_alias') or alias
+        target = os.path.join(path, folder_name)
+        if os.path.exists(target):
+            return self.cm.error(f'test-session: {target} exists already - this session was recorded there before')
+
+        limit = float(params.get('record_max_mib') if params.get('record_max_mib') not in (None, '', True)
+                      else self.cfg.get('record_max_mib') or RECORD_MAX_MIB)
+        skipped = []
+        for root, dirs, files in os.walk(rec['sandbox']):
+            rel_root = os.path.relpath(root, rec['sandbox'])
+            for d in [d for d in dirs if d in RECORD_SKIP]:
+                dirs.remove(d)
+                rel = os.path.normpath(os.path.join(rel_root, d)).replace('\\', '/')
+                skipped.append({'path': rel + '/', 'bytes': T.size_of(os.path.join(root, d))})
+            for f in files:
+                src = os.path.join(root, f)
+                rel = os.path.normpath(os.path.join(rel_root, f)).replace('\\', '/')
+                size = T.size_of(src)
+                if limit > 0 and size > limit * 2**20:
+                    skipped.append({'path': rel, 'bytes': size})
+                    continue
+                os.makedirs(os.path.join(target, os.path.dirname(rel)), exist_ok = True)
+                shutil.copy2(T.long_path(src), T.long_path(os.path.join(target, rel)))
+
+        cref = '{{{experiment::%s,%s}}}/%s' % (alias_found, uid, folder_name) if uid else f'experiment::{alias_found}/{folder_name}'
+        rec['recorded_to'] = {'cref': cref, 'path': target, 'when': now().isoformat(timespec = 'seconds'),
+                              'skipped': skipped}
+        rec.pop('record_to', None)
+        rec.pop('record_group', None)
+        copy = dict(rec, sandbox = target)
+        T.write(target, copy)
+        with open(os.path.join(target, 'cmeta-test.md'), 'w', encoding = 'utf-8') as out:
+            out.write(render_md(copy))
+        if not os.path.exists(os.path.join(target, 'README.md')):
+            with open(os.path.join(target, 'README.md'), 'w', encoding = 'utf-8') as out:
+                out.write(render_md(copy))
+        return {'return': 0}
+
+    ############################################################
+    def _sessions(self, date = None, kind = None, status = None, host = None, place = True):
+        """The records, read from the folders of the test place (when the machine has one; place = False: not) and of
+        the log artifact (no index entry per session)."""
         sessions = []
+        if self.place and place:
+            for e in tests_module().scan(self.place)[0]:
+                rec = e['record']
+                if rec is None or (date and not e['id'].startswith(str(date) + '/')):
+                    continue
+                rec['id'] = e['id']
+                rec['place'] = self.place
+                rec['sandbox'] = e['path']
+                if kind and rec.get('type') != tag_of(kind):
+                    continue
+                if status and str(rec.get('status')).lower() != str(status).lower():
+                    continue
+                if host and tag_of((rec.get('host') or {}).get('name')) != tag_of(host):
+                    continue
+                sessions.append(rec)
         base = self.base['log']
         for day in sorted(os.listdir(base)) if os.path.isdir(base) else []:
             if not re.fullmatch(r'\d{8}', day) or (date and day != str(date)) or not os.path.isdir(os.path.join(base, day)):
@@ -833,10 +1102,11 @@ class CTask(InitCTask):
         if con:
             print ('')
             if not sessions:
-                print (f'No test sessions in {self.base["log"]}')
+                print (f'No test sessions in {self.place + " or " if self.place else ""}{self.base["log"]}')
             for rec in sessions:
                 costs = rec.get('costs', {})
-                sandbox = ('removed' if rec.get('sandbox_removed') else
+                sandbox = ('in the place' if rec.get('place') else
+                           'removed' if rec.get('sandbox_removed') else
                            size_text(costs['sandbox_mib']) if 'sandbox_mib' in costs else
                            'in use' if os.path.isdir(rec['sandbox']) else 'gone')
                 agent = rec.get('agent') or {}
@@ -847,11 +1117,13 @@ class CTask(InitCTask):
 
     ############################################################
     def _prune(self, params, con):
+        if self.place and not params.get('old'):
+            return self._prune_place(params, con)
         days = float(params.get('days') or 0)
         limit = now() - datetime.timedelta(days = days)
         only = name_of(params.get('id')) if params.get('id') else None
         pruned = []
-        for rec in self._sessions():
+        for rec in self._sessions(place = False):
             if only and rec['id'] != only:
                 continue
             finished = parse_time(rec.get('finished'))
@@ -869,6 +1141,96 @@ class CTask(InitCTask):
         if con:
             print (f'Removed {len(pruned)} sandbox(es); the records stay in {self.base["log"]}')
         return {'return': 0, 'pruned': pruned}
+
+    def _prune_place(self, params, con):
+        """The retention of the test place (2026-12-12, the owner: 90 days, 30% of each drive): what would go and why is
+        listed; then asked (No by default) at a console, or --yes; --dry_run lists only. An entry marked keep, of today
+        or yesterday, or running and younger than the days stays; a folder of another shape, or without its record, is
+        never removed. Each removed entry leaves a line in cmeta-tests-pruned.jsonl."""
+        T = tests_module()
+        if not os.path.isdir(self.place):
+            return {'return': 0, 'pruned': [], 'plan': None}
+        days = float(params['days']) if params.get('days') not in (None, '', True) else self.keep_days
+        p = T.plan(self.place, days if days != int(days) else int(days), self.percent if self.percent != int(self.percent) else int(self.percent))
+        T.save_usage(self.place, p)
+        summary = {'total': p['total'], 'limit': p['limit'], 'drive': p['drive'], 'after': p['after'],
+                   'remove': [{'id': e['id'], 'bytes': e['bytes'], 'why': e['why']} for e in p['remove']],
+                   'others': [{'name': e['name'], 'bytes': e['bytes']} for e in p['others']]}
+        if con:
+            print ('')
+            print ('\n'.join(T.plan_lines(p)))
+        if params.get('dry_run') or not p['remove']:
+            return {'return': 0, 'pruned': [], 'plan': summary}
+
+        if not params.get('yes'):
+            asks = getattr(self.cm.utils.sys, 'console_input', None)
+            if not (con and asks and asks()):
+                return self.cm.error('test-session: nothing removed - a removal is asked at a console, or given --yes')
+            try:
+                answer = input('\033[31mRemove these %d entries of the test place? [y/N]\033[0m ' % len(p['remove']))
+            except EOFError:
+                answer = ''
+            if answer.strip().lower() not in ('y', 'yes'):
+                if con:
+                    print ('Nothing removed.')
+                return {'return': 0, 'pruned': [], 'plan': summary}
+
+        def remover(path):
+            self._remove_sandbox({'sandbox': path, 'costs': {}})
+            return not os.path.exists(path)
+
+        done = T.prune(p, remover)
+        if con:
+            print (f"Removed {sum(d['removed'] for d in done)} of {len(done)} ({T.gb(sum(d['bytes'] for d in done if d['removed']))}); "
+                   f"a line each in {os.path.join(self.place, T.LEDGER)}")
+        return {'return': 0, 'pruned': [d['id'] for d in done if d['removed']], 'not_removed': [d['id'] for d in done if not d['removed']],
+                'plan': summary}
+
+    def _convert_place(self, params, con):
+        """The folders of before made entries of the test place (2026-12-12, the owner: "convert all existing cmeta-tests
+        on all machines into this format"): <YYYYMMDD>-<topic> -> <YYYYMMDD>/<HHMM>.<topic>, a folder without a date to
+        the day and time it was made, each with a record (status converted); an entry without a record gets one.
+        Nothing changed today or yesterday, no file, no link. Listed first; then asked (No by default) at a console,
+        or --yes; --dry_run lists only. A line each in cmeta-tests-converted.jsonl (--was=<old name> reads it)."""
+        T = tests_module()
+        if not self.place:
+            return self.cm.error('test-session: this machine declares no test place '
+                                 '(cx config set task --meta.test_session.place=<folder>, or --place)')
+        if not os.path.isdir(self.place):
+            return {'return': 0, 'converted': [], 'plan': None}
+        cp = T.convert_plan(self.place)
+        summary = {'moves': [{'from': m['from'], 'id': m['id']} for m in cp['moves']],
+                   'records': [r['id'] for r in cp['records']], 'left': cp['left']}
+        if con:
+            print ('')
+            print ('\n'.join(T.convert_lines(cp)))
+        if params.get('dry_run') or not (cp['moves'] or cp['records']):
+            return {'return': 0, 'converted': [], 'plan': summary}
+
+        if not params.get('yes'):
+            asks = getattr(self.cm.utils.sys, 'console_input', None)
+            if not (con and asks and asks()):
+                return self.cm.error('test-session: nothing moved - a conversion is asked at a console, or given --yes')
+            try:
+                answer = input('\033[31mMove these %d folders into the shape of the test place? [y/N]\033[0m '
+                               % (len(cp['moves']) + len(cp['records'])))
+            except EOFError:
+                answer = ''
+            if answer.strip().lower() not in ('y', 'yes'):
+                if con:
+                    print ('Nothing moved.')
+                return {'return': 0, 'converted': [], 'plan': summary}
+
+        T.ensure_readme(self.place, int(self.keep_days), int(self.percent))
+        done = T.convert(cp)
+        bad = [d for d in done if not d['moved'] and d['why'] != 'a record added']
+        if con:
+            for d in bad:
+                print (f"cMeta warning: {d['from']} was not moved ({d['why']})")
+            print (f"Moved {sum(d['moved'] for d in done)}, records added {sum(d['why'] == 'a record added' for d in done)}, "
+                   f"not moved {len(bad)}; a line each in {os.path.join(self.place, T.CONVERTED)}")
+        return {'return': 0, 'converted': [{'from': d['from'], 'id': d['id']} for d in done if d['moved'] or d['why'] == 'a record added'],
+                'not_moved': [{'from': d['from'], 'why': d['why']} for d in bad], 'plan': summary}
 
     ############################################################
     def _migrate(self, params, con):

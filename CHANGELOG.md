@@ -3,6 +3,24 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.88.0.1)
+- **The test place of a machine: one folder per test, the same on every machine, with a record that says what it
+  is.** With `test_session.place` set in the config `task` (or `--place`), `test-session --start` makes
+  `<place>/<YYYYMMDD>/<HHMM>.<type>/`, which is the sandbox and holds the record `cmeta-test.json`
+  (`"format": "cmeta-test/1"`: what a record held before, and `why`, `for` - the AI run of `CMETA_AI_RUN` and
+  `--for` cRefs -, `validated` and `went_wrong` lists, `status`, `keep`, `recorded_to`) and `cmeta-test.md`. The
+  folder stays at the finish; `--prune` keeps `test_session.keep_days` (90) and at most
+  `test_session.max_drive_percent` (30) of the drive - never an entry marked keep, of today or yesterday, running, of
+  another shape or without its record - listing first, then asking (No by default; `--yes`, `--dry_run`), a line per
+  removed entry in `cmeta-tests-pruned.jsonl`. `--record=<repository>` copies a finished session into the experiment
+  `<YYYYMMDD>.test-session.<group>` there (large files and tools' folders named, not copied). `--where` says the
+  place; `src/cmeta_tests.py` does the same without cMeta. A machine without a place works as before; sessions of the
+  two artifacts are still found, listed and pruned (`--prune --old`). run-ai tells every harness the machine's place.
+  `--convert` makes the folders of before entries (`<YYYYMMDD>-<topic>` -> `<YYYYMMDD>/<HHMM>.<topic>`, a folder
+  without a date to the day and time it was made, each with a record of the status `converted`; an entry without a
+  record gets one; never what changed today or yesterday, a file or a link), a line each in
+  `cmeta-tests-converted.jsonl`; `--was=<an old name>` says where such a folder is now.
+  `task/test-session/`, `task/run-ai/api_v1.py`, `.claude/skills/use-test-places/SKILL.md`,
+  `tests/cmeta_aops_basic_tests/test_test_place.py`, a test in `test_run_ai_engine.py`.
 - **lock-file: several files at once, the default key, `--key` alone, a line per file; the tasks unlock-file and
   list-keys.** A name with `*`, `?` or `[` is a pattern when no file has that name (Windows: the task expands it;
   elsewhere the shell does) - everything is checked before the first file is touched and an unlock asks ONE

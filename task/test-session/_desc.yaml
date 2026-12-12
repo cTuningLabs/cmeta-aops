@@ -33,6 +33,23 @@ copyright: 2025-2026 Grigori Fursin and cTuning Labs. See the COPYRIGHT and LICE
 # shell's current one (CMETA_TEST_SESSION, in the syntax of --shell=bash|cmd|powershell): every
 # "cx program run" then attaches its provenance record to the session and runs --provenance=strict.
 # Defaults: cx config set task --meta.test_session.max_keep_mib=4096 (also .repo and .artifact).
+#
+# The test place of a machine (2026-12-12): with test_session.place set (or --place), a new session is
+# one folder <place>/<YYYYMMDD>/<HHMM>.<type>/ - the sandbox, holding its record cmeta-test.json (and
+# cmeta-test.md) - the same on every machine, kept and read without cMeta too (src/cmeta_tests.py):
+#
+#   cx config set task --meta.test_session.place=X:/cmeta-tests       (once per machine; --where says it)
+#   cx task run test-session --start --type=<name> --why="..." [--for=<cRef>] [--record=<repository>]
+#   cx task run test-session --id=<id> --validated+="..." --went_wrong+="..." [--keep | --keep_until=YYYY-MM-DD]
+#   cx task run test-session --finish --id=<id> --status=passed|failed|partial|abandoned [--record=<repository>]
+#   cx task run test-session --prune [--dry_run] [--yes]     # 90 days, 30% of the drive: lists, then asks
+#   cx task run test-session --convert [--dry_run] [--yes]   # folders of before made entries (not today's)
+#   cx task run test-session --was=<an old folder name>       # where a converted folder is now
+#
+# The record names the AI run it was made in (CMETA_AI_RUN of run-ai: the project, the conversation).
+# --record=<repository> copies a finished session into the experiment <YYYYMMDD>.test-session.<group>
+# there (--group, else its type; files over --record_max_mib=20 are named, not copied), for good.
+# Sessions of the two artifacts are still found, listed and pruned (--prune --old).
 ###################################################################################################
 cache: False
 
@@ -51,6 +68,11 @@ cli_params:
   all: bool
   remove_old: bool
   skip_usage: bool
+  where: bool
+  dry_run: bool
+  'yes': bool                  # quoted: a bare yes is a boolean in YAML
+  old: bool
+  convert: bool
 
 # The keys of the config artifact "task" this task reads (all under test_session).
 
@@ -63,6 +85,24 @@ configs:
       test_session.artifact:
         desc: 'the name of the log and tmp artifacts that hold them; --artifact wins'
         default: cmeta-aops-test-sessions
+      test_session.place:
+        desc: 'the test place of this machine (2026-12-12): every new session is a folder <place>/<YYYYMMDD>/<HHMM>.<type>
+          with its record cmeta-test.json - X:/cmeta-tests, ~/cmeta-tests ...; not set - the two artifacts of before;
+          --place wins'
+      test_session.keep_days:
+        desc: 'the test place: --prune removes an entry older than this many days (not one marked keep); --days wins'
+        type: number
+        default: '90'
+      test_session.max_drive_percent:
+        desc: 'the test place: --prune removes the oldest finished entries while the place holds more than this
+          percent of its drive'
+        type: number
+        default: '30'
+      test_session.record_max_mib:
+        desc: '--record: a file of a session larger than this (MiB) is named in the record, not copied; 0 - no limit;
+          --record_max_mib wins'
+        type: number
+        default: '20'
       test_session.max_keep_mib:
         desc: 'finish removes a sandbox larger than this (MiB) unless --keep; --max_keep_mib wins'
         type: number
