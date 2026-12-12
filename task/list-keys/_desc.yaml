@@ -1,0 +1,13 @@
+authors: Grigori Fursin
+
+# The short way to list the protection keys of this machine (2026-12-12, the owner: "a nice short-cut"):
+#
+#   cxt list-keys                             the same as: cxt lock-file --action=keys
+#
+# The default key first (who I am on this machine: unlock-file opens with it, lock-file locks for it when no --key
+# is given; how to define it when it is not), then one line per key: a person's or a team's, whether it unlocks
+# here, whom a file locked for a team's key opens for. Everything is lock-file's (task::lock-file,03f2a668e7a44155);
+# the keys themselves are cMeta's own (the category protection.key: cx protection.key status).
+
+# Reads only, keeps nothing: never memoize on disk
+cache: False

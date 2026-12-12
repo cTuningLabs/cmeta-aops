@@ -1339,9 +1339,19 @@ class CTask(InitCTask):
                 lines.append('')
         return '\n'.join(lines) + '\n'
 
+    def _test_place(self):
+        """This machine's test place and its days (the task test-session --where, 2026-12-12): {'place', 'keep_days'}, or
+        {} when the machine declares none or the task cannot say."""
+        try:
+            r = self.cm.access({'category': 'task,c36be4b9314a45e0', 'command': 'run', 'arg1': 'test-session,33b25e8340de4d8e',
+                                'where': True, 'con': False, 'quiet': True})
+        except Exception:
+            return {}
+        return r if r.get('return') == 0 and r.get('place') else {}
+
     @staticmethod
     def _orientation(ai_root, conv, conv_how, log_dir, own_skills, sources=(), guard='ask', own_workspace='', write='ask',
-                     conflicts=(), elsewhere=()):
+                     conflicts=(), elsewhere=(), test_place=None):
         """What every harness is told first: where this project keeps its memory, skills and conversations, and which
         conversation this run is - so that "what was our last conversation?" is answered from !AI/log and not from the
         harness's own history (~/.claude/projects, CODEX_HOME, ...) - and how a change to a used artifact is proposed
@@ -1424,6 +1434,16 @@ class CTask(InitCTask):
         lines.append('- What the user asks you to produce - a document, a message, a report, code or data meant as part of this '
                      'artifact - goes into the artifact\'s own folder (%s) or a sub-folder there, beside its other files, not into '
                      '%s, unless the user names another place.' % (os.path.dirname(ai_root).replace('\\', '/'), AI_DIR))
+        if test_place and test_place.get('place'):
+            # the machine's test place (2026-12-12, the owner: every harness keeps its tests the same way, a folder per
+            # test with a record that names this run, so they are found and aggregated across machines)
+            lines.append('- Tests, builds, benchmarks and scratch of this run go to this machine\'s test place %s: one folder per '
+                         'test, %s/<YYYYMMDD>/<HHMM>.<name>/, made by `cxt test-session --start --type=<name> --why="..." '
+                         '--print=sandbox` - its record cmeta-test.json names this project and conversation by itself. While it '
+                         'runs: `cxt test-session --id=<YYYYMMDD/HHMM.name> --validated+="..." --went_wrong+="..."`; at its end: '
+                         '`cxt test-session --finish --id=... --status=passed|failed|partial|abandoned`. The place keeps an entry '
+                         '%s days at most; a result to keep for good is recorded with --record=<repository> (an experiment '
+                         'artifact there).' % ((test_place['place'].replace('\\', '/'),) * 2 + ('%g' % float(test_place.get('keep_days') or 90),)))
         lines.append('- The %s folder travels between machines. A location inside a cMeta artifact - in a memory, a skill, a record or '
                      'a reply - is written as {{{<category>::<artifact alias>,<artifact UID>}}}/<relative path, forward slashes>: the '
                      'braces stand for that artifact\'s folder on whichever machine reads it ("cx utils find_by_cid" resolves them; a '
@@ -2652,6 +2672,9 @@ class CTask(InitCTask):
         guarded = self._stage_sources(sources, ai_root)
 
         # a budget, on request: over the token limit, the context sources are left out from the last - the lowest
+        # this machine's test place, said to the harness (the task test-session; none - no line)
+        test_place = self._test_place()
+
         # priority: this machine's mapping, the repository's default, the deeper levels - until the estimate fits
         if sources and (_truthy(trim_context) or _truthy(self._run_ai_config().get(CONFIG_TRIM_KEY))):
             limit_now, limit_now_from = self._token_limit(max_context_tokens)
@@ -2665,7 +2688,7 @@ class CTask(InitCTask):
                 return self._estimate([
                     ('orientation', self._orientation(ai_root, conv, conv_how, log_dir, own_skills, kept, guard_mode,
                                                       own_workspace='~/.openclaw/workspace' if hk == 'openclaw' else '', write=write_mode,
-                                                      conflicts=conflicts, elsewhere=elsewhere), ''),
+                                                      conflicts=conflicts, elsewhere=elsewhere, test_place=test_place), ''),
                     ('memory index', index_now, ''), ('skills', ' '.join('%s %s' % (n, d) for n, d, fp in own_skills), ''),
                     ('context sources', self._render_context(kept, True, guard_mode == 'keep') if kept else '', ''),
                     ('hand-over', handover, ''), ('prompt', prompt or '', '')])[1]
@@ -2684,7 +2707,7 @@ class CTask(InitCTask):
         # its persona files there (AGENTS.md, SOUL.md, ...)
         orientation = self._orientation(ai_root, conv, conv_how, log_dir, own_skills, sources, guard_mode,
                                         own_workspace='~/.openclaw/workspace' if hk == 'openclaw' else '', write=write_mode,
-                                        conflicts=conflicts, elsewhere=elsewhere)
+                                        conflicts=conflicts, elsewhere=elsewhere, test_place=test_place)
         context_text = ''
 
         # with --no_log the files of the run go to the temp directory under names nobody can guess, and are removed after it

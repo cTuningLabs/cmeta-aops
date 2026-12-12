@@ -159,10 +159,12 @@ MAX_TRANSFERS = 64
 PROGRESS_EVERY = '10s'
 STATS_START = re.compile(r'^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d (?:INFO|NOTICE)\s*:\s*$')
 
-# cx host archive (2026-11-11): a whole host as one dated tar.zst in <drive>/cmeta_backup/<host>/ - what it holds by
+# cx host archive (2026-11-11): a whole host as one dated tar.zst in <drive>/cmeta-backup/<host>/ - what it holds by
 # default, the runs kept on this machine (the drives come and go), a progress line every 10 s; tar's checkpoint every
 # 1000 records of 10 KiB tells how much it has read; the marker before the stream drops what a login script may print
-ARCHIVE_DIR = 'cmeta_backup'
+ARCHIVE_DIR = 'cmeta-backup'
+# the folder's name before 2026-12-11 (the owner: "cmeta-backup to be consistent"): a drive that has only it keeps it
+ARCHIVE_DIR_BEFORE = 'cmeta_backup'
 ARCHIVE_STATE = 'local:host-archives'
 GATE_STATE = 'local:host-gate'     # the starts of the new connections through each jump host with a gate (files/gate.py)
 GATE_MAX_WAIT = 300               # seconds a connection waits at most for its gate (access: gate: max_wait:)
@@ -237,6 +239,19 @@ def _every_seconds(text):
     if not m:
         return 7 * 86400
     return int(m.group(1)) * {'d': 86400, 'h': 3600, 'm': 60, '': 86400}[m.group(2)]
+
+
+def _archive_dir(root):
+    """The folder of the archives on a drive -> (folder, error): <root>/cmeta-backup, or <root>/cmeta_backup (the name
+    before 2026-12-11) where only that one is there - the archives a drive holds stay listed, restored and added to.
+    A drive with both is an error: which one holds what is never guessed."""
+    new, old = os.path.join(root, ARCHIVE_DIR), os.path.join(root, ARCHIVE_DIR_BEFORE)
+    if not os.path.isdir(old):
+        return new, ''
+    if os.path.isdir(new):
+        return '', (f'{root} has both {ARCHIVE_DIR} and {ARCHIVE_DIR_BEFORE} - move what {ARCHIVE_DIR_BEFORE} holds into '
+                    f'{ARCHIVE_DIR} and remove it (or rename it to {ARCHIVE_DIR} when {ARCHIVE_DIR} is empty)')
+    return old, ''
 
 
 # Incremental archives (2026-11-11), GNU tar's own: a CHAIN is a full archive <alias>-<chain>.tar.zst followed by its
@@ -3729,7 +3744,8 @@ class Category(InitCategory):
         if not arg1:
             return self.cm.error('which host? cx host restore <host> [--source=<backup folder>] [--into=<folder>] [--dry_run]')
 
-        r = self._get_host(ctx, arg1, project=project)
+        r = self._archive_host(ctx, arg1, project=project) if archive not in (None, False, '') else \
+            self._get_host(ctx, arg1, project=project)
         if self.cm.catch_error(r): return r
         h = r['host']
         if archive not in (None, False, ''):
@@ -3971,7 +3987,7 @@ class Category(InitCategory):
     # into dated backup zip and send it over ... it can be huge so maybe there is a way to zip on the fly while sending
     # to avoid sending tons of files ... when we receive it, if it's non incremental, we delete old archive and keep new
     # one"): tar run by sudo on the host - owners, modes and links kept, as a full restore needs - compressed by zstd
-    # there and sent over ssh as one stream, written straight to <drive>/cmeta_backup/<host>/<host>-<stamp>.tar.zst on
+    # there and sent over ssh as one stream, written straight to <drive>/cmeta-backup/<host>/<host>-<stamp>.tar.zst on
     # the first drive of the host's "archive:" block, checked, copied to the next drives, and the older archives removed
     # once the new one is checked (keep: 1, incremental off). Progress every 10 s with the time left.
     def archive_(
@@ -4004,7 +4020,7 @@ class Category(InitCategory):
               protect: my-admins-key    # locked for the holders of this key as it arrives (cx protection.key)
 
         On the host, sudo tar reads the paths (owners, modes, links kept) and zstd compresses them; the stream comes
-        over ssh into <drive>\\cmeta_backup\\<host>\\<host>-<YYYYMMDD-HHMM>.tar.zst - no file is made on the host. The
+        over ssh into <drive>\\cmeta-backup\\<host>\\<host>-<YYYYMMDD-HHMM>.tar.zst - no file is made on the host. The
         archive is checked (read through to its end, its entries counted), described in a .json beside it, copied to the
         next drives (checked by their sha256) and the older archives of the host are removed from each drive that holds
         the new one. A line every 10 s: what was read of the estimated size, the speed, the time left.
@@ -4030,7 +4046,7 @@ class Category(InitCategory):
         con = ctx['control'].get('con', False)
         if not arg1:
             return self.cm.error('which host? cx host archive <host> [--dry_run] [--to=BACKUP1,BACKUP2] [--copy_only]')
-        r = self._get_host(ctx, arg1, project=project)
+        r = self._archive_host(ctx, arg1, project=project)
         if self.cm.catch_error(r): return r
         h = r['host']
         if h['type'] != 'ssh':
@@ -4049,7 +4065,7 @@ class Category(InitCategory):
             words += [w for w, on in (('--dry_run', dry_run), ('--copy_only', copy_only), ('--full', full)) if on]
             if con:
                 print(f'=== {h["alias"]} archives itself onto its own drives: {" ".join(words)}', flush=True)
-            return self.run_(ctx, arg1=h['alias'], arg2=' '.join(words + ['-q']), timeout=None)
+            return self.run_(ctx, arg1=h.get('archive_of') or h['alias'], arg2=' '.join(words + ['-q']), timeout=None)
         if not block['to']:
             return self.cm.error(f'{h["alias"]}: no drive to write to - "archive: to: [<drive label>, ...]" in its _desc.yaml, or --to')
         drives = self._drive_roots()
@@ -4059,7 +4075,12 @@ class Category(InitCategory):
             return self.cm.error(f'{h["alias"]}: none of its drives is attached here ({", ".join(block["to"])}) - '
                                  f'drives here: {", ".join(sorted(drives)) or "none with a label"}')
         alias = h['alias']
-        folders = {d: os.path.join(drives[d]['root'], ARCHIVE_DIR, alias) for d in present}
+        folders = {}
+        for d in present:
+            top, err = _archive_dir(drives[d]['root'])
+            if err:
+                return self.cm.error(f'{alias}: drive {d}: {err}')
+            folders[d] = os.path.join(top, alias)
 
         if con:
             print(f'=== {alias} ({self._address_text(h)}): {", ".join(block["paths"])}'
@@ -4118,7 +4139,8 @@ class Category(InitCategory):
         except (ValueError, TypeError):
             age = None
         if py:
-            walk = self._archive_walk_py(block, con, skip=[os.path.join(drives[d]['root'], ARCHIVE_DIR) for d in drives])
+            walk = self._archive_walk_py(block, con, skip=[os.path.join(drives[d]['root'], n) for d in drives
+                                                                  for n in (ARCHIVE_DIR, ARCHIVE_DIR_BEFORE)])
             est = {'return': 0, 'bytes': walk['bytes'], 'missing': walk['missing']}
             self._archive_record_estimate(alias, est, block, self._archive_expect(alias, est['bytes']))
         elif age is not None and 0 <= age <= 7 * 86400:
@@ -4387,12 +4409,17 @@ class Category(InitCategory):
         con = ctx['control'].get('con', False)
         r = self._select(ctx, arg1 or '*', None, None, None)
         if self.cm.catch_error(r): return r
+        # each host with the parts of its archive after it (<host>-<part>); a part named alone is that part
+        selected = [x for h0 in r['hosts'] for x in [h0] + self._archive_parts(h0)]
+        if arg1 and not r['hosts']:
+            one = self._archive_host(ctx, arg1)
+            selected = [one['host']] if one.get('return', 1) == 0 else []
         drives = self._drive_roots()
         runs = self._archive_runs()
         estimates = self._archive_estimates()
         fleet, fleet_changed = self._archive_fleet(), False
         hosts = []
-        for h in r['hosts']:
+        for h in selected:
             arch = h['desc'].get('archive')
             if not isinstance(arch, dict):
                 continue
@@ -4422,12 +4449,16 @@ class Category(InitCategory):
                 continue
             found = {}
             for d, info in drives.items():
-                folder = os.path.join(info['root'], ARCHIVE_DIR, h['alias'])
+                # both names read (cmeta-backup, cmeta_backup before 2026-12-11): a listing decides nothing
+                names = []
+                for top in (ARCHIVE_DIR, ARCHIVE_DIR_BEFORE):
+                    folder = os.path.join(info['root'], top, h['alias'])
+                    names += [(folder, n) for n in (os.listdir(folder) if os.path.isdir(folder) else [])]
                 items = []
                 # newest first: by chain, then by when (an increment after its full archive)
-                parts = sorted(((_archive_name_parts(h['alias'], n), n) for n in (os.listdir(folder) if os.path.isdir(folder) else [])),
+                parts = sorted(((_archive_name_parts(h['alias'], n), folder, n) for folder, n in names),
                                key=lambda x: (x[0][1], x[0][2], x[0][0] == 'increment') if x[0] else ('', '', False), reverse=True)
-                for kind_chain, n in parts:
+                for kind_chain, folder, n in parts:
                     if not kind_chain or kind_chain[0] == 'snar':
                         continue
                     p = os.path.join(folder, n)
@@ -4496,6 +4527,39 @@ class Category(InitCategory):
             return {}
 
     # ------------------------------------------------------------ archive helpers
+    ARCHIVE_PART_INHERITS = ('to', 'protect', 'keep', 'every', 'level', 'on_host')
+
+    def _archive_parts(self, h):
+        """The parts of a host's archive (2026-12-12, the owner: a site's state "along" the whole machine, each locked
+        and in the favourites of /backups): "archive: parts: {<part>: {paths: [...], every: 1d, keep: 7}}". Each is a
+        host of its own for the archives - <host>-<part>: its folder and files on the drives, its runs, its row - with
+        the host's connection and, for what the part does not say, the host's block (to, protect, keep, every, level,
+        on_host). A part without paths is no part (never the whole machine by a default)."""
+        a = h['desc'].get('archive') if isinstance(h['desc'].get('archive'), dict) else {}
+        parts = a.get('parts') if isinstance(a.get('parts'), dict) else {}
+        out = []
+        for name, p in parts.items():
+            name = str(name or '').strip()
+            if not name or not isinstance(p, dict) or not p.get('paths') or h.get('archive_part'):
+                continue
+            block = {k: v for k, v in a.items() if k in self.ARCHIVE_PART_INHERITS}
+            block.update({k: v for k, v in p.items() if k != 'parts'})
+            block.setdefault('exclude', [])
+            out.append(dict(h, alias=f'{h["alias"]}-{name}', desc=dict(h['desc'], archive=block),
+                            archive_of=h['alias'], archive_part=name))
+        return out
+
+    def _archive_host(self, ctx, name, project=None):
+        """The host named, or the part of a host's archive named exactly <host>-<part> (never a guess: one host's
+        name, else one part's)."""
+        r = self._get_host(ctx, name, project=project)
+        if r.get('return', 1) == 0 or not name or any(c in str(name) for c in '*?'):
+            return r
+        s = self._select(ctx, '*', None, None, None)
+        found = [p for h in ((s.get('hosts') or []) if s.get('return', 1) == 0 else []) for p in self._archive_parts(h)
+                 if p['alias'] == name]
+        return {'return': 0, 'host': found[0]} if len(found) == 1 else r
+
     def _archive_block(self, h, to=None, paths=None, exclude=None, keep=None, incremental=None, protect=None):
         """The "archive:" block of a host with its defaults, and the command line's words over it."""
         a = h['desc'].get('archive') if isinstance(h['desc'].get('archive'), dict) else {}
@@ -4588,7 +4652,7 @@ class Category(InitCategory):
         """GNU tar and zstd on the machine that runs tar, set up by cMeta there: "cx task run setup gnu-tar" and "zstd"
         (found, else installed; -q: without asking) -> {return, TAR, ZSTD, text, warning}. A host without cMeta, or
         whose cmeta-aops has no such tool yet: the tool from its PATH, with a warning; neither: an error."""
-        alias = h['alias']
+        alias = h.get('archive_of') or h['alias']        # a part of a host's archive runs on its host
         uses = self.cmeta.get('uses_artifacts') or {}
         got, why = {}, {}
         if self._here(h):
@@ -5388,7 +5452,10 @@ class Category(InitCategory):
         for d in order:
             if d not in drives:
                 continue
-            folder = os.path.join(drives[d]['root'], ARCHIVE_DIR, alias)
+            top, err = _archive_dir(drives[d]['root'])
+            if err:
+                return self.cm.error(f'{alias}: drive {d}: {err}')
+            folder = os.path.join(top, alias)
             chains = [c for c in _archive_chains(folder, alias) if c['full']]
             if named:
                 chains = [c for c in chains if named in [c['full']] + c['increments']]

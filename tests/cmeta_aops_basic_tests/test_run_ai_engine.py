@@ -1325,3 +1325,21 @@ def test_a_bare_harness_with_nobody_to_ask_takes_what_a_run_without_it_takes(fre
     assert any("a bare --harness with nobody to ask" in n for n in r["notes"])
     r = fresh.run(harness = True, cx = True, dry_run = True)
     assert r["return"] == 1 and "not together with a bare --harness" in r["error"]
+
+
+def test_the_orientation_names_the_machines_test_place(fresh, tmp_path):
+    # 2026-12-12: a machine that declares its test place (the task test-session) has it said to every harness, with
+    # the commands that make an entry whose record names the run; a machine that declares none - no line
+    lab = fresh
+    assert lab.run(prompt = "one")["return"] == 0
+    assert "test place" not in read(lab.scratch / "prompt.txt")
+    place = str(tmp_path / "cmeta-tests")
+    meta = {"test_session": {"place": place, "keep_days": 45}}
+    assert lab.cm.access({"category": "config", "command": "set", "arg1": "task", "meta": meta})["return"] == 0
+    try:
+        assert lab.run(prompt = "two")["return"] == 0
+        prompt = read(lab.scratch / "prompt.txt")
+        assert "this machine's test place %s: one folder per test, %s/<YYYYMMDD>/<HHMM>.<name>/" % ((place.replace("\\", "/"),) * 2) in prompt
+        assert "cxt test-session --start --type=<name>" in prompt and "45 days at most" in prompt and "--record=<repository>" in prompt
+    finally:
+        lab.cm.access({"category": "config", "command": "set", "arg1": "task", "unset": True, "meta": meta})

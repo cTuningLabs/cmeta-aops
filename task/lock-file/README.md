@@ -5,10 +5,78 @@ drive, or a backup folder that travels with a sync, is read by nobody but the pe
 
 ```
 cx task run lock-file --action=keys                      the keys something can be locked for on this machine
+cxt list-keys                                            the same, the short way (the task list-keys, 2026-12-12)
 cx task run lock-file <file or folder> --key=<key>       lock it: <name>.locked beside it (a folder: <name>.tar.locked)
+cx task run lock-file <file or folder>                   lock it for the default key: who I am on this machine
+cx task run lock-file <file or folder> --key             choose the key at the console: 0) the default key, then the others
 cx task run lock-file <name>.locked                      what it holds, for whom, whether a key here opens it
 cx task run lock-file <name>.locked --action=unlock      unlock it with my own key (its passphrase is asked, hidden)
+cxt unlock-file <name>.locked                            the same, the short way (the task unlock-file, 2026-12-11)
+cxt lock-file D:\backups\*.tar.zst --key=<key>           several files: a wildcard, or the names one after the other
+cxt unlock-file D:\backups\*.locked                      several locked files, ONE passphrase for all of them
 ```
+
+`cxt lock-file ...` is the same as `cx task run lock-file ...`. What the task says is its own answer, in plain lines
+- no `cMeta info:` in front (2026-12-12); a warning begins with `WARNING:`.
+
+**The default key** (2026-12-12) is who I am on this machine: a person's key whose private half is here. An unlock
+opens with it, and a lock with no `--key` is for it - such a file always opens here; a team's key is always named.
+A lock for the default key says so first:
+
+```
+WARNING: the key my-laptop-key,0123456789abcdef is used by default (who I am on this machine, said by the key protection_identity of the default config): --key=<key> locks for another one, --key alone lists the keys to choose from
+```
+
+**`--key` alone** offers the keys a file can be locked for, at the console: `0)` the default key when there is one,
+then the others sorted by name, each as `cxt list-keys` says it; Enter takes 0, else a number or a key's name. Without
+a console (a script, `-q`) it is refused and the choices are printed.
+
+```
+Which key should it be locked for?
+
+  0) my-laptop-key,0123456789abcdef : person "A. Person" (private half here: it unlocks on this machine)  <- the default key
+  1) my-server-key,1123456789abcdef : person "A. Person" (public half only: a file can be locked for it here, and unlocked where its private half is)
+  2) my-team-key,2123456789abcdef : team "My team" (a file locked for it opens for: my-laptop-key, my-server-key)
+
+Select a key [0]:
+```
+
+**Where the default key comes from:** `--identity=<person key>` says it for one command, else the variable `CMETA_PROTECTION_IDENTITY`, else the key
+`protection_identity` of the default config, which `cx protection.key identity <person key>` writes (the same as
+`cx config set default --meta.protection_identity=<person key>`). `cxt list-keys` says it first, or how to define
+it, then one line per key:
+
+```
+Protection keys registered in cMeta on this machine (category protection.key):
+
+Default key: my-laptop-key,0123456789abcdef
+  who I am here (said by the key protection_identity of the default config):
+  cxt unlock-file opens with it, and cxt lock-file locks for it when no --key is given
+  another one: cx protection.key identity <person key>
+
+All keys (3):
+* my-laptop-key,0123456789abcdef : person "A. Person" (private half here: it unlocks on this machine)  <- the default key
+* my-server-key,1123456789abcdef : person "A. Person" (public half only: a file can be locked for it here, and unlocked where its private half is)
+* my-team-key,2123456789abcdef : team "My team" (a file locked for it opens for: my-laptop-key, my-server-key)
+```
+
+**Each file is one line** (2026-12-12): for its first 3 seconds nothing; then, at a console, a bar redrawn in place
+that names the file - `unlocking "x.tar.zst.locked" [######------]  42%  4.2 GB of 9.9 GB  95.1 MB/s  ETA 1m00s`
+(a lock goes through `packing "x"` for a folder, `locking "x"` and `reading back "x.locked"` on the same line) - and
+at its end the file's last word in its place: `unlocked "x.tar.zst.locked": D:\backups\x.tar.zst (9.9 GB, in 1m40s)`.
+A short file shows its last word only. In a log the bar is a line every 10 seconds. An unlock measures what it
+reads of the locked file, so a file locked as a stream (the size of its content is not known: every archive of `cx
+host archive`) shows it too.
+
+**Several files** (2026-12-12): a name with `*`, `?` or `[` is a pattern when no file has that name. On Windows the
+task expands it; a shell of Linux or macOS expands it before, and the names arrive one after the other - both work.
+For a lock a pattern takes the files that are not locked already; for an unlock or a look, the locked ones; the
+others are left out and counted. Everything is checked before the first file is touched: each is there, no output is
+there (`--overwrite` replaces), no two would make the same output, and for an unlock each is locked for my key -
+else nothing is done and **no passphrase is asked**. An unlock then asks the passphrase once for all of them. A
+failure of one file does not stop the others; the answer lists those that failed and is an error. `--to` names one
+file, so it is refused for several. Several names that are locked files and others, without `--action`, are refused
+too: say what to do.
 
 ## Why it needs no passphrase to lock
 
@@ -23,6 +91,7 @@ unlock    my private half (my passphrase) opens my copy of K; K opens the conten
 ```
 
 - `--key=<a person's key>`: that person opens it.
+- no `--key`: the default key (who I am on this machine) opens it.
 - `--key=<a team's key>`: every holder of the team's key opens it, each with their own key. The team's key itself
   is not opened and not used: it only says who the holders are. A holder whose public half is not on this machine
   is named in the answer and cannot open the file.

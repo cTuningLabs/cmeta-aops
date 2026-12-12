@@ -124,9 +124,79 @@ ssh <host> 'bash -lc "cx task run test-session --start --type=vllm-build --agent
 For the agent's costs, open a local session for the same work too; at the end attach the
 remote `session.md` to it, so one local log holds the whole story.
 
+## The test place of a machine (2026-12-12)
+
+A machine may declare one folder for all its tests: then every new session is a folder there, the
+same on every machine, that holds the test's files and its record. It grows as it needs, outside the
+repositories, and it is kept and read without cMeta too.
+
+```
+<place>/<YYYYMMDD>/<HHMM>.<type>/                   the files of the test (the sandbox)
+<place>/<YYYYMMDD>/<HHMM>.<type>/cmeta-test.json    its record: why, for what, how it went, kept or not
+<place>/<YYYYMMDD>/<HHMM>.<type>/cmeta-test.md      the same for a person
+<place>/README.md                                   what the place is (written once)
+<place>/cmeta-tests-pruned.jsonl                    a line for each entry the retention removed
+```
+
+```bash
+cx config set task --meta.test_session.place=X:/cmeta-tests    # once per machine (~/cmeta-tests ...)
+cx task run test-session --where                                 # this machine's place and its limits
+
+cx task run test-session --start --type=sign-in-page --why="the one form of D345" [--for=<cRef>] [--record=<repo>]
+cx task run test-session --id=<id> --validated+="1273 passed on Windows" --went_wrong+="the phone's checkbox wrapped"
+cx task run test-session --id=<id> --keep                        # kept for good (--keep_until=2027-01-31; =no takes it off)
+cx task run test-session --finish --id=<id> --status=passed|failed|partial|abandoned [--record=<repository>]
+
+cx task run test-session --prune --dry_run                       # what the retention would remove, and why
+cx task run test-session --prune                                 # the same, then asks (No by default); --yes for a script
+
+cx task run test-session --convert --dry_run                     # the folders of before that would become entries
+cx task run test-session --convert                               # the same, then asks (No by default); --yes for a script
+cx task run test-session --was=20261207-g5k-a100                 # where a converted folder is now
+```
+
+- **The record** (`cmeta-test.json`, `"format": "cmeta-test/1"`) holds what a record of the two
+  artifacts holds (the host, cMeta, the repositories, the agent, the notes, the results, the costs)
+  and `why`, `for` (`ai_run`: the project, the conversation and the run of run-ai, taken from
+  `CMETA_AI_RUN` by itself; `refs`: what `--for` names), `validated` and `went_wrong` (lists: each
+  `+=` adds one), `status`, `keep` (false, true, or a date) and `recorded_to`.
+- **The retention** (`--prune`): an entry goes when it is older than `test_session.keep_days` (90),
+  then, the oldest finished first, while the place holds more than `test_session.max_drive_percent`
+  (30) of its drive. Never an entry marked keep, one of today or yesterday, or one that is running
+  and younger than the days; a folder of another shape and an entry without `cmeta-test.json` are
+  listed and never removed. Nothing runs in the background: a new session says when the place needs
+  a look.
+- **Kept for good** (`--record=<repository>`, at the start or the finish): the finished session is
+  copied into the experiment artifact `<YYYYMMDD>.test-session.<group>` of that repository (`--group`,
+  else its type; made on first use) as the folder `<HHMM>.<type>`, with a `README.md` made of the
+  record when it has none. A tool's own folders (`.git`, `node_modules`, venvs ...) and files larger
+  than `test_session.record_max_mib` (20; 0 - no limit) are named in the record, not copied.
+- **The sessions of before** - in the two artifacts - are still found by their id, listed, and
+  pruned with `--prune --old`; a machine without a place keeps working as before.
+- **The folders of before in the place** (`--convert`): `<YYYYMMDD>-<topic>` becomes `<YYYYMMDD>/<HHMM>.<topic>` (the
+  time the folder was made; `0000` when it was made on another day), a folder without a date goes to the day and time
+  it was made, and each gets a record of the status `converted` (one it held already keeps what it says); an entry
+  without a record gets one. Never a folder that changed today or yesterday (down to three levels: a session may be
+  using it), a file or a link - those are listed and left; a move is a rename within the place, the folder whole or
+  not at all. `cmeta-tests-converted.jsonl` keeps a line for each, and `--was=<an old name or path>` answers a note
+  that names the old place. The retention treats a converted entry as any other.
+- **Without cMeta:** `src/cmeta_tests.py` needs nothing but Python 3.8 or newer:
+
+```bash
+python cmeta_tests.py --place=~/cmeta-tests new <name> --why="..."      # prints the folder
+python cmeta_tests.py --place=~/cmeta-tests finish <YYYYMMDD/HHMM.name> --status=failed --went_wrong="..."
+python cmeta_tests.py --place=~/cmeta-tests list
+python cmeta_tests.py --place=~/cmeta-tests prune [--days=90] [--percent=30] [--dry_run] [--yes]
+python cmeta_tests.py --place=~/cmeta-tests convert [--dry_run] [--yes]
+python cmeta_tests.py --place=~/cmeta-tests where <an old name>
+```
+
 ## Configuration
 
 ```bash
+cx config set task --meta.test_session.place=X:/cmeta-tests   # this machine's test place (above)
+cx config set task --meta.test_session.keep_days=90           # the test place: entries go after 90 days ...
+cx config set task --meta.test_session.max_drive_percent=30   # ... and while it holds more than 30% of its drive
 cx config set task --meta.test_session.max_keep_mib=4096   # finish keeps sandboxes up to 4 GiB
 cx config set task --meta.test_session.repo=<alias>        # another repository than local
 cx config show task

@@ -1,0 +1,17 @@
+artifact: 800769d9a82a4872
+category: task,c36be4b9314a45e0
+authors: Grigori Fursin
+creation_timestamp: '2026-12-11T22:56:28.960512+00:00'
+generator:
+  method: agent
+  agent: Claude Code 2.1.341
+  via: cmeta 0.46.0
+  by: Grigori Fursin
+note: 'The short way to unlock a locked file: cxt unlock-file <name>.locked is cxt lock-file <name>.locked --action=unlock.'
+tags:
+- lock
+- unlock
+- protection
+- backup
+uses_categories:
+  task: task,c36be4b9314a45e0

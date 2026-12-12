@@ -3,10 +3,17 @@ authors: Grigori Fursin
 # A file or a folder locked for the holders of a key, and unlocked again - for backups first.
 #
 #   cx task run lock-file --action=keys                      the keys something can be locked for on this machine
+#                                                            (the short way: cxt list-keys; 2026-12-12)
 #   cx task run lock-file <file or folder> --key=<key>       lock: <name>.locked beside it (a folder: <name>.tar.locked);
 #                                                            the plain one goes after the locked file was read back whole
+#   cx task run lock-file <file or folder>                   lock for the default key: who I am on this machine
+#                                                            (cx protection.key identity <person key> says it; 2026-12-12)
+#   cx task run lock-file <file or folder> --key             choose the key at the console: 0) the default key,
+#                                                            then the others sorted by name (2026-12-12)
 #   cx task run lock-file <name>.locked                      what it holds, for whom, whether a key here opens it
 #   cx task run lock-file <name>.locked --action=unlock      unlock with my own key: its passphrase is asked, hidden
+#   cxt lock-file D:\backups\*.zst --key=<key>              several files: a wildcard, or the names one after the other
+#                                                            (an unlock of several asks the passphrase once; 2026-12-12)
 #
 # LOCK asks nothing. A key is made for the one file; the content is sealed with it in the form of `cx protection`;
 # that key is sealed once for the public half of each person who may open the file - the person whose key is
@@ -29,5 +36,8 @@ params_map:
 cli_params:
   action:
     values: [lock, unlock, status, keys]
+  # --key alone: the keys of this machine to choose from at the console (2026-12-12)
+  key:
+    bare: choose from the keys of this machine
   keep: bool
   overwrite: bool

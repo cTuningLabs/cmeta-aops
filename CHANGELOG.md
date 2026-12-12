@@ -2,6 +2,56 @@
 
 All notable changes to cMeta AOps are documented here, newest first.
 
+## 0.89.0
+- **The test place of a machine: one folder per test, the same on every machine, with a record that says what it
+  is.** With `test_session.place` set in the config `task` (or `--place`), `test-session --start` makes
+  `<place>/<YYYYMMDD>/<HHMM>.<type>/`, which is the sandbox and holds the record `cmeta-test.json`
+  (`"format": "cmeta-test/1"`: what a record held before, and `why`, `for` - the AI run of `CMETA_AI_RUN` and
+  `--for` cRefs -, `validated` and `went_wrong` lists, `status`, `keep`, `recorded_to`) and `cmeta-test.md`. The
+  folder stays at the finish; `--prune` keeps `test_session.keep_days` (90) and at most
+  `test_session.max_drive_percent` (30) of the drive - never an entry marked keep, of today or yesterday, running, of
+  another shape or without its record - listing first, then asking (No by default; `--yes`, `--dry_run`), a line per
+  removed entry in `cmeta-tests-pruned.jsonl`. `--record=<repository>` copies a finished session into the experiment
+  `<YYYYMMDD>.test-session.<group>` there (large files and tools' folders named, not copied). `--where` says the
+  place; `src/cmeta_tests.py` does the same without cMeta. A machine without a place works as before; sessions of the
+  two artifacts are still found, listed and pruned (`--prune --old`). run-ai tells every harness the machine's place.
+  `--convert` makes the folders of before entries (`<YYYYMMDD>-<topic>` -> `<YYYYMMDD>/<HHMM>.<topic>`, a folder
+  without a date to the day and time it was made, each with a record of the status `converted`; an entry without a
+  record gets one; never what changed today or yesterday, a file or a link), a line each in
+  `cmeta-tests-converted.jsonl`; `--was=<an old name>` says where such a folder is now.
+  `task/test-session/`, `task/run-ai/api_v1.py`, `.claude/skills/use-test-places/SKILL.md`,
+  `tests/cmeta_aops_basic_tests/test_test_place.py`, a test in `test_run_ai_engine.py`.
+- **lock-file: several files at once, the default key, `--key` alone, a line per file; the tasks unlock-file and
+  list-keys.** A name with `*`, `?` or `[` is a pattern when no file has that name (Windows: the task expands it;
+  elsewhere the shell does) - everything is checked before the first file is touched and an unlock asks ONE
+  passphrase for all of them; a failure of one does not stop the others. A lock without `--key` is for the default
+  key - who I am on this machine (`--identity`, `CMETA_PROTECTION_IDENTITY`, or `protection_identity` of the default
+  config, written by `cx protection.key identity`) - and says so with a `WARNING:` line; `--key` alone offers the keys
+  at the console (`0)` the default one). Each file is one line: after 3 s a bar redrawn in place (an unlock measures
+  what it reads, so a stream shows it too), then the file's last word. The task's own lines carry no `cMeta info:`
+  prefix. `cxt unlock-file <files>` is `lock-file --action=unlock`, `cxt list-keys` is `lock-file --action=keys` (the
+  default key first, then one line per key). `task/lock-file/` (README, `_desc.yaml`, `api_v1.py`,
+  `src/cmeta_lock_file.py`, tests), `task/unlock-file/`, `task/list-keys/`.
+- **`cx host archive`: the parts of a host's archive.** `archive: parts: {<part>: {paths: [...], every: 1d, keep: 7}}`
+  in a host record makes `<host>-<part>` an archive of its own - its folder and files on the drives, its runs, its row
+  on /backups - with the host's connection and, for what the part does not say, the host's block (`to`, `protect`,
+  `keep`, `every`, `level`, `on_host`); a part without paths is no part. A part is named exactly, never guessed.
+  `category/host/api/v1.py`, `tests/cmeta_aops_basic_tests/test_host_archive.py`.
+- **`cxt sync` and its list leave out the syncs of an archive repository** (`archive: true` in its `_cmr.yaml`): a
+  retired sync is still run by its exact name. `task/sync/api_v1.py`.
+- **`{{sys.executable}}` - the Python cMeta runs on - in a task's `uses`, and taken as it is.** A task may now say
+  `tool_path: '{{sys.executable}}'` beside `name: python`: the task engine passes the word on as the command line
+  does (it stopped with 'Missing key "sys.executable"'), and in a `set_env` it is that Python's path. The python
+  tool takes that very Python, in a venv or not; a venv is made ON it only when the request asks for one
+  (`with.venv`) - before, the default venv rejected a Python that is no venv and made one on another (a uv-managed)
+  Python. A plain request is unchanged. `category/task/api/v2.py`, `tool/python/api_v1.py` and its README,
+  `tests/cmeta_aops_basic_tests/test_python_this_python.py`.
+- **`cx host archive` writes into `<drive>/cmeta-backup/<host>/`** (the owner: one way of writing names). A drive
+  that has only the folder of before, `cmeta_backup`, keeps it: its archives are listed, restored and added to where
+  they are; renamed by hand, nothing else changes (an archive and its `.json` do not name the folder). A drive with
+  both is refused by a run and a restore with what to do; `cx host archives` lists both. `_archive_dir` in
+  `category/host/api/v1.py`, `tests/cmeta_aops_basic_tests/test_host_archive.py`.
+
 ## 0.88.0
 - **A release archive unpacks on a Python without tarfile's data filter.** `_unpack_tree`
   (`category/tool/api/common_release.py`) applied a folder member's own mode there: a folder without x (TarInfo's

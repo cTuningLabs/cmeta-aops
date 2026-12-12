@@ -6,6 +6,7 @@ See the COPYRIGHT and LICENSE files in the project root for details.
 """
 
 import os
+import sys
 import time
 import copy
 import fnmatch
@@ -3091,6 +3092,14 @@ class Category(InitCategory):
             ctx_tasks_with_extra_values['task_artifact_alias'] = task_artifact_alias
             ctx_tasks_with_extra_values['task_artifact_uid'] = task_artifact_uid
 
+            # {{sys.executable}} - the Python cMeta runs on, a word of the setup task and the python tool (that very
+            # Python: no detection, no venv made on it) - passes on as it is in a `uses` entry, as it does from the
+            # command line (2026-12-11; before, the expansion stopped: 'Missing key "sys.executable"'). In a
+            # `set_env` it is that Python's path. A storage key named sys keeps its own meaning.
+            sys_word = 'sys' not in ctx_tasks_with_extra_values
+            if sys_word:
+                ctx_tasks_with_extra_values['sys'] = {'executable': '{{sys.executable}}'}
+
             for k in ['file_ext_bat', 'cmd_new_line', 'os_sep', 'os_pathsep']:
                 x = ctx['tasks']['global'].get('host',{}).get('vars',{}).get(k)
                 if x: 
@@ -3099,7 +3108,8 @@ class Category(InitCategory):
             # Check if set env (in aggregated) used by further tasks
             set_env = ii.pop('set_env', {})
             if set_env:
-                r = self.cm.utils.common.expand_strings_in_dict(set_env, ctx_tasks_with_extra_values)
+                r = self.cm.utils.common.expand_strings_in_dict(set_env, dict(ctx_tasks_with_extra_values, sys = {'executable': sys.executable})
+                                                                if sys_word else ctx_tasks_with_extra_values)
                 if self.cm.catch_error(r): return r
 
                 _aggregated = ctx_tasks.setdefault('aggregated', {})

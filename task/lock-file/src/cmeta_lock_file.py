@@ -29,6 +29,7 @@ import json
 import os
 import shutil
 import struct
+import sys
 import tarfile
 import threading
 import time
@@ -64,6 +65,95 @@ def time_text(seconds):
     s = int(max(0, seconds))
     h, m, s = s // 3600, (s % 3600) // 60, s % 60
     return ('%dh%02dm%02ds' % (h, m, s)) if h else (('%dm%02ds' % (m, s)) if m else '%ds' % s)
+
+
+class Progress:
+    """How far a long step is (2026-12-11, the owner: "if the time > 3 sec, start showing a nice progress bar and
+    ETA"). Nothing for its first 3 seconds. Then, at a console (`bar`), one line redrawn in place twice a second: a
+    bar, the share, the bytes, the speed and the time left; elsewhere (a log, a pipe, a page) a line by `say` every
+    10 seconds. Without a total it says the bytes and the speed.
+
+    One file is one line (2026-12-12, the owner): the label names the file ('unlocking "x.locked"'); phase() moves
+    to the next step of the same file on the same line (packing, locking, reading back); end(final) puts the file's
+    last word in place of the bar - written even when the steps were too short for a bar. end() without a final
+    word closes the line it drew with its last state (a failure)."""
+
+    DELAY, REDRAW, EVERY, WIDTH = 3.0, 0.5, 10.0, 24
+
+    def __init__(self, label, total, say = None, bar = False, now = time.monotonic, out = None):
+        self.label, self.total, self.say, self.now = label, int(total or 0), say or (lambda text: None), now
+        self.out = out if out is not None else sys.stdout
+        self.bar = bool(bar)
+        self.first = self.started = self.last = now()
+        self.done, self.drawn, self.width, self.closed = 0, False, 0, False
+
+    def phase(self, label, total):
+        """The next step of the same file, on the same line: its own share, speed and time left. The 3 seconds of
+        silence count from the file's first step."""
+        self.label, self.total, self.done = label, int(total or 0), 0
+        self.started = self.now()
+
+    def text(self, elapsed, bar = False):
+        speed = self.done / max(elapsed, 0.001)
+        if self.total:
+            share = min(self.done / self.total, 1.0)
+            left = (self.total - self.done) / speed if speed > 0 else 0
+            shown = ('[%s%s] ' % ('#' * int(share * self.WIDTH), '-' * (self.WIDTH - int(share * self.WIDTH)))) if bar else ''
+            return '%s %s%3d%%  %s of %s  %s/s  ETA %s' % (self.label, shown, int(100 * share), size_text(self.done),
+                                                       size_text(self.total), size_text(speed), time_text(left))
+        return '%s %s  %s/s  %s' % (self.label, size_text(self.done), size_text(speed), time_text(elapsed))
+
+    def add(self, n):
+        self.done += n
+        t = self.now()
+        elapsed = t - self.started
+        if t - self.first < self.DELAY or self.closed:
+            return
+        if self.bar:
+            if not self.drawn or t - self.last >= self.REDRAW:
+                self.last = t
+                self.draw(elapsed)
+        elif t - self.last >= self.EVERY:
+            self.last = t
+            self.say(self.text(elapsed))
+
+    def draw(self, elapsed, line = None):
+        # plain, as the other lines of the task (2026-12-12, the owner: "cMeta info:" is not informative and distracts)
+        line = self.text(elapsed, bar = True) if line is None else line
+        try:
+            self.out.write('\r' + line + ' ' * max(0, self.width - len(line)))
+            self.out.flush()
+        except (OSError, ValueError):
+            self.bar = False
+            return False
+        self.width, self.drawn = len(line), True
+        return True
+
+    def end(self, final = None):
+        """Closes the file's line, once. With `final`: that word in place of the bar at a console (also when no bar
+        was drawn), else a line by `say`. Without: the last state of the bar it drew and a new line; nothing when it
+        drew none."""
+        if self.closed:
+            return
+        self.closed = True
+        if final is None:
+            if not self.drawn:
+                return
+            shown = self.draw(self.now() - self.started)
+        elif self.bar:
+            shown = self.draw(0, final)
+            if not shown:
+                self.say(final)
+        else:
+            self.say(final)
+            return
+        if shown:
+            try:
+                self.out.write('\n')
+                self.out.flush()
+            except (OSError, ValueError):
+                pass
+        self.drawn = False
 
 
 def uid_of(name):
@@ -113,12 +203,17 @@ class Engine:
         self.cm = cm
         self._module = None
 
-    def keys(self):
-        """(the keys of this machine as `cx protection.key status` lists them, who I am here)."""
+    def status(self):
+        """The answer of `cx protection.key status`: keys, identity (who I am here), identity_from (what says it)."""
         r = self.cm.access({'category': KEYS, 'command': 'status', 'con': False})
         if not isinstance(r, dict) or r.get('return', 1) > 0:
             raise Failed('the keys of this machine cannot be listed (%s): cMeta 0.46 or newer is needed'
                          % ((r or {}).get('error') if isinstance(r, dict) else 'no answer'))
+        return r
+
+    def keys(self):
+        """(the keys of this machine as `cx protection.key status` lists them, who I am here)."""
+        r = self.status()
         return list(r.get('keys') or []), str(r.get('identity') or '')
 
     def sealing(self):
@@ -147,7 +242,15 @@ class Engine:
             p['passphrase_file'] = passphrase_file
         if passphrase_env:
             p['passphrase_env'] = passphrase_env
-        r = self.cm.access(p)
+        # the passphrase asked at the console stands apart: an empty line before and after it (2026-12-12, the owner)
+        asking = bool(ask) and not passphrase_file and not passphrase_env
+        if asking:
+            print('', flush = True)
+        try:
+            r = self.cm.access(p)
+        finally:
+            if asking:
+                print('', flush = True)
         if not isinstance(r, dict) or r.get('return', 1) > 0 or not got.get('private'):
             raise Failed('the key %s does not open here: %s' % (person, (r or {}).get('error') or 'no private half came back'))
         return got['private']
@@ -457,11 +560,21 @@ class Opener:
 ############################################################################################################
 # lock
 
-def lock(cm, source, key, to = None, keep = False, overwrite = False, say = None, now = time.monotonic):
+def lock_target(source, to = None):
+    """The locked file a lock of `source` makes: <name>.locked beside it (a folder: <name>.tar.locked), or `to`."""
+    source = os.path.abspath(source)
+    name = os.path.basename(source.rstrip('/\\')) + ('.tar' if os.path.isdir(source) else '')
+    return os.path.abspath(to) if to else os.path.join(os.path.dirname(source.rstrip('/\\')), name + EXTENSION)
+
+
+def lock(cm, source, key, to = None, keep = False, overwrite = False, say = None, now = time.monotonic, bar = False,
+         locked = None):
     """Lock a file or a folder for the holders of a key. Returns what was made; raises Failed.
 
     The plain file (or folder) is removed only after the locked file was read back whole and found to hold the
-    same bytes - unless `keep`. Nothing is asked: no passphrase is needed to lock."""
+    same bytes - unless `keep`. Nothing is asked: no passphrase is needed to lock. The file is one line: after 3 s
+    a bar at a console (`bar`) or a line by `say` every 10 s, then its last word ('locked "x": ...'). `locked`: a
+    Locked of the same key for many files (lock_many), its holders worked out once."""
     say = say or (lambda text: None)
     source = os.path.abspath(source)
     if not os.path.exists(source):
@@ -469,26 +582,31 @@ def lock(cm, source, key, to = None, keep = False, overwrite = False, say = None
     if source.lower().endswith(EXTENSION):
         raise Failed('%s is locked already' % source)
 
-    locked = Locked(cm, key)
+    locked = locked or Locked(cm, key)
     missing = locked.missing
 
     folder = os.path.isdir(source)
-    name = os.path.basename(source.rstrip('/\\')) + ('.tar' if folder else '')
-    target = os.path.abspath(to) if to else os.path.join(os.path.dirname(source.rstrip('/\\')), name + EXTENSION)
+    shown = os.path.basename(source.rstrip('/\\'))
+    name = shown + ('.tar' if folder else '')
+    target = lock_target(source, to)
     if os.path.exists(target) and not overwrite:
         raise Failed('%s is there already (--overwrite replaces it)' % target)
 
     packed = None
     tmp = '%s.tmp-%s' % (target, os.urandom(4).hex())
+    started = now()
+    progress = Progress('locking "%s"' % shown, 0, say, bar, now)
     try:
         content = source
         if folder:
             # the folder as one tar beside the output, for the time of the sealing
             packed = '%s.tar-%s' % (target, os.urandom(4).hex())
-            say('packing the folder (%s)' % source)
+            progress.phase('packing "%s"' % shown, 0)
+
             def plain(member):
                 if not (member.isfile() or member.isdir()):
                     raise Failed('the folder holds something that is neither a file nor a folder (%s): not locked' % member.name)
+                progress.add(member.size if member.isfile() else 0)
                 return member
 
             with tarfile.open(packed, 'w') as tar:
@@ -499,18 +617,13 @@ def lock(cm, source, key, to = None, keep = False, overwrite = False, say = None
         locked.begin({'name': name, 'kind': 'folder' if folder else 'file', 'bytes': size})
         description = locked.description
 
-        digest, started, last = hashlib.sha256(), now(), [now()]
-        done = [0]
+        digest = hashlib.sha256()
+        progress.phase('locking "%s"' % shown, size)
 
         def read(n, f = None):
             piece = f.read(n)
             digest.update(piece)
-            done[0] += len(piece)
-            if now() - last[0] >= 10 and size:
-                last[0] = now()
-                speed = done[0] / max(now() - started, 0.001)
-                say('%d%% sealed: %s of %s, %s/s, about %s left' % (100 * done[0] // size, size_text(done[0]), size_text(size),
-                                                                  size_text(speed), time_text((size - done[0]) / max(speed, 1))))
+            progress.add(len(piece))
             return piece
 
         with open(content, 'rb') as fin, open(tmp, 'xb') as fout:
@@ -521,20 +634,27 @@ def lock(cm, source, key, to = None, keep = False, overwrite = False, say = None
             raise Failed('the content changed while it was sealed (%d bytes read, %d expected): nothing was locked' % (total, size))
 
         # read back whole before anything plain goes: the same bytes must come out
-        say('reading the locked file back')
         check = hashlib.sha256()
+        progress.phase('reading back "%s"' % os.path.basename(target), size)
+
+        def checked(piece):
+            check.update(piece)
+            progress.add(len(piece))
+
         with open(tmp, 'rb') as f:
-            back = locked.read_back(f, check.update)
+            back = locked.read_back(f, checked)
         locked.forget()
         if back != size or check.digest() != digest.digest():
             raise Failed('the locked file did not read back as the content: nothing was locked, nothing was removed')
 
         os.replace(tmp, target)
+        progress.end('locked "%s": %s (%s, in %s)' % (shown, target, size_text(os.path.getsize(target)), time_text(now() - started)))
     except Failed:
         raise
     except Exception as e:
         raise Failed('not locked: %s' % e)
     finally:
+        progress.end()
         locked.forget()
         for leftover in (tmp, packed):
             if leftover and os.path.exists(leftover):
@@ -581,9 +701,22 @@ def describe(cm, path):
 ############################################################################################################
 # unlock
 
+def unlock_target(path, d, to = None):
+    """What an unlock of the locked file `path` (its description `d`) makes: the name inside, beside it, or `to`."""
+    content = d.get('content') or {}
+    inside = os.path.basename(str(content.get('name') or 'content'))
+    folder = content.get('kind') == 'folder'
+    return os.path.abspath(to) if to else os.path.join(os.path.dirname(os.path.abspath(path)),
+                                                       inside[:-4] if folder and inside.endswith('.tar') else inside)
+
+
 def unlock(cm, path, identity = None, to = None, overwrite = False, passphrase_file = None, passphrase_env = None,
-           ask = False, say = None, now = time.monotonic):
-    """Unlock a locked file with a person's own key. Returns what was made; raises Failed. The locked file stays."""
+           ask = False, say = None, now = time.monotonic, bar = False, opener = None):
+    """Unlock a locked file with a person's own key. Returns what was made; raises Failed. The locked file stays.
+    The file is one line: after 3 s how far it is - by what is read of the locked file, so a file locked as a
+    stream (the size of its content unknown) shows it too: a bar at a console (`bar`), else a line by `say` every
+    10 s - then its last word ('unlocked "x.locked": ...'). `opener`: an Opener already open (unlock_many: one
+    passphrase for many files); it is left open."""
     say = say or (lambda text: None)
     path = os.path.abspath(path)
     if not os.path.isfile(path):
@@ -591,47 +724,46 @@ def unlock(cm, path, identity = None, to = None, overwrite = False, passphrase_f
     with open(path, 'rb') as f:
         d, start = read_description(f)
 
-    opener = Opener(cm, identity)
+    mine = opener is None
+    opener = opener or Opener(cm, identity)
     person = opener.person
     opener.holds(d)
 
-    content = d.get('content') or {}
-    inside = os.path.basename(str(content.get('name') or 'content'))
-    folder = content.get('kind') == 'folder'
-    made = os.path.abspath(to) if to else os.path.join(os.path.dirname(path), inside[:-4] if folder and inside.endswith('.tar') else inside)
+    folder = (d.get('content') or {}).get('kind') == 'folder'
+    made = unlock_target(path, d, to)
     if os.path.exists(made) and not overwrite:
         raise Failed('%s is there already (--overwrite replaces it)' % made)
 
-    opener.open(passphrase_file, passphrase_env, ask)
+    if mine:
+        opener.open(passphrase_file, passphrase_env, ask)
     P, sodium = opener.P, opener.sodium
     try:
         file_key = opener.key_of(d)
     finally:
-        opener.forget()
+        if mine:
+            opener.forget()
 
-    size = int(content.get('bytes') or 0)
-    started, last, done = now(), [now()], [0]
+    shown = os.path.basename(path)
+    started = now()
+    progress = Progress('unlocking "%s"' % shown, os.path.getsize(path) - start, say, bar, now)
 
-    def write(piece, f = None):
-        f.write(piece)
-        done[0] += len(piece)
-        if now() - last[0] >= 10 and size:
-            last[0] = now()
-            speed = done[0] / max(now() - started, 0.001)
-            say('%d%% opened: %s of %s, %s/s, about %s left' % (100 * done[0] // size, size_text(done[0]), size_text(size),
-                                                              size_text(speed), time_text((size - done[0]) / max(speed, 1))))
+    def read(n, f = None):
+        piece = f.read(n)
+        progress.add(len(piece))
+        return piece
 
     tmp = '%s.tmp-%s' % (made, os.urandom(4).hex())
     try:
         with open(path, 'rb') as fin, open(tmp, 'xb') as fout:
             fin.seek(start)
-            total = P.open_stream(fin.read, lambda piece: write(piece, fout), file_key, None, sodium)
+            total = P.open_stream(lambda n: read(n, fin), fout.write, file_key, None, sodium)
             fout.flush()
             os.fsync(fout.fileno())
         file_key = None
 
         if folder:
             # the tar is unpacked beside, then moved to its name: a failure leaves no half folder under that name
+            progress.phase('unpacking "%s"' % os.path.basename(made), total)
             staging = '%s.dir-%s' % (made, os.urandom(4).hex())
             try:
                 os.makedirs(staging)
@@ -639,6 +771,7 @@ def unlock(cm, path, identity = None, to = None, overwrite = False, passphrase_f
                     careful = {'filter': 'data'} if hasattr(tarfile, 'data_filter') else {}
                     for m in safe_members(tar, staging):
                         tar.extract(m, staging, set_attrs = bool(careful), **careful)
+                        progress.add(m.size if m.isfile() else 0)
                 tops = os.listdir(staging)
                 if len(tops) != 1:
                     raise Failed('the folder inside is not one folder (%d entries at its top): not unpacked' % len(tops))
@@ -649,12 +782,102 @@ def unlock(cm, path, identity = None, to = None, overwrite = False, passphrase_f
                 shutil.rmtree(staging, ignore_errors = True)
         else:
             os.replace(tmp, made)
+        progress.end('unlocked "%s": %s (%s, in %s)' % (shown, made, size_text(total), time_text(now() - started)))
     except Failed:
         raise
     except Exception as e:
         raise Failed('not unlocked: %s' % e)
     finally:
+        progress.end()
         if os.path.exists(tmp):
             os.remove(tmp)
 
     return {'unlocked': made, 'kind': 'folder' if folder else 'file', 'bytes': total, 'with': person['name'], 'seconds': now() - started}
+
+
+############################################################################################################
+# many files: everything checked before the first one, one key (lock) or one passphrase (unlock) for all
+
+def _same_place(paths):
+    """The outputs that two inputs would both make (compared as this system compares names)."""
+    seen, twice = {}, []
+    for p in paths:
+        k = os.path.normcase(os.path.abspath(p))
+        if k in seen and p not in twice:
+            twice.append(p)
+        seen[k] = p
+    return twice
+
+
+def lock_many(cm, sources, key, keep = False, overwrite = False, say = None, now = time.monotonic, bar = False):
+    """Lock several files or folders for the holders of one key, each into its own <name>.locked beside it.
+
+    Checked before the first is locked: each is there and not locked already, no output is there (unless
+    `overwrite`), no two make the same output. Then each is locked as lock() does - one line each - and a failure
+    of one does not stop the others: they are listed at the end. Returns {'locked': [lock()'s answers], 'failed':
+    [{'file', 'error'}], 'holders', 'not_sealed_for'}; raises Failed when the check refuses."""
+    sources = [os.path.abspath(s) for s in sources]
+    problems = []
+    for s in sources:
+        if not os.path.exists(s):
+            problems.append('no such file or folder: %s' % s)
+        elif s.lower().endswith(EXTENSION):
+            problems.append('%s is locked already' % s)
+        elif os.path.exists(lock_target(s)) and not overwrite:
+            problems.append('%s is there already (--overwrite replaces it)' % lock_target(s))
+    for t in _same_place([lock_target(s) for s in sources]):
+        problems.append('two of them would be locked into %s' % t)
+    if problems:
+        raise Failed('nothing was locked: %s' % '; '.join(problems))
+
+    locked = Locked(cm, key)
+    done, failed = [], []
+    for s in sources:
+        try:
+            done.append(lock(cm, s, key, keep = keep, overwrite = overwrite, say = say, now = now, bar = bar, locked = locked))
+        except Failed as e:
+            failed.append({'file': s, 'error': str(e).rstrip('. !')})
+    return {'locked': done, 'failed': failed, 'holders': [h['name'] for h in locked.holders], 'not_sealed_for': list(locked.missing)}
+
+
+def unlock_many(cm, paths, identity = None, overwrite = False, passphrase_file = None, passphrase_env = None,
+                ask = False, say = None, now = time.monotonic, bar = False):
+    """Unlock several locked files with a person's own key and ONE passphrase, each beside itself.
+
+    Checked before the passphrase is asked: each is a locked file, locked for this person, its output is not there
+    (unless `overwrite`), no two make the same output. Then the key is opened once, each file is unlocked as
+    unlock() does - one line each - and the key is forgotten. A failure of one does not stop the others: they are
+    listed at the end. Returns {'unlocked': [unlock()'s answers], 'failed': [{'file', 'error'}], 'with'}; raises
+    Failed when the check refuses."""
+    paths = [os.path.abspath(p) for p in paths]
+    opener = Opener(cm, identity)
+    problems, made = [], []
+    for p in paths:
+        try:
+            if not os.path.isfile(p):
+                raise Failed('no such file: %s' % p)
+            with open(p, 'rb') as f:
+                d, _ = read_description(f)
+            opener.holds(d)
+            m = unlock_target(p, d)
+            if os.path.exists(m) and not overwrite:
+                raise Failed('%s is there already (--overwrite replaces it)' % m)
+            made.append(m)
+        except Failed as e:
+            problems.append('%s: %s' % (os.path.basename(p), str(e).rstrip('. !')))
+    for t in _same_place(made):
+        problems.append('two of them would be unlocked into %s' % t)
+    if problems:
+        raise Failed('nothing was unlocked, no passphrase was asked: %s' % '; '.join(problems))
+
+    opener.open(passphrase_file, passphrase_env, ask)
+    done, failed = [], []
+    try:
+        for p in paths:
+            try:
+                done.append(unlock(cm, p, overwrite = overwrite, say = say, now = now, bar = bar, opener = opener))
+            except Failed as e:
+                failed.append({'file': p, 'error': str(e).rstrip('. !')})
+    finally:
+        opener.forget()
+    return {'unlocked': done, 'failed': failed, 'with': opener.person['name']}

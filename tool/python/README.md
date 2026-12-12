@@ -97,7 +97,7 @@ environment .conda-env made by conda 26.7.2` and lists `runtime.python.conda_pac
 | `--with.venv_here` | off | the `.venv` of the current folder |
 | `--with.here` | off | a Python found in a venv under the current folder |
 | `--with.activate` | off | add the venv's environment (`PATH`, `PYTHONPATH`) to the tasks that follow |
-| `--tool_path` | | this Python, no detection (`{{sys.executable}}` = the Python cMeta runs on); not a venv's: a venv is made on it (`python_base`) |
+| `--tool_path` | | this Python, no detection; not a venv's: a venv is made on it (`python_base`). `{{sys.executable}}` = the Python cMeta runs on, taken as it is - in a venv or not, also in a task's `uses` (`tool_path: '{{sys.executable}}'` beside `name: python`); a venv on it only with `--with.venv` (2026-12-11) |
 | `--with.conda` | | a conda environment (`.conda-env`, by the conda of `tool/conda`) instead of a uv venv; `--with.conda_packages=a,b`, `--with.channel=<c>` go into `conda create`; never with `--tool_path` |
 | `--paths` | | folders to search instead of `PATH` |
 
