@@ -12,10 +12,12 @@ import datetime
 import fnmatch
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
 import tarfile
+import urllib.parse
 
 from task_c36be4b9314a45e0.api.ctask import InitCTask, recorded_process_alive
 
@@ -125,14 +127,36 @@ def host_refs(hosts, cm):
 
 def here_dir(cm):
     """
-    Where this machine's part of a round runs: <here_dir>/test-on-hosts-<id>, as ~/cmeta-tests/test-on-hosts-<id> on
-    a remote host. The key "here_dir" of the config artifact task-test-on-hosts, else ~/cmeta-tests. A short path
-    on purpose: inside the sandbox of a test session the round's home was too deep for MSVC on Windows (object files
-    beyond 260 characters, 2026-10-17) - cx config set task-test-on-hosts --meta.here_dir=D:\\cmeta-tests
+    Where this machine's part of a round runs: <here_dir>/<YYYYMMDD>/<HHMM>.test-on-hosts-<id> (an entry of the test
+    place, 2026-12-12), as ~/cmeta-tests/<YYYYMMDD>/<HHMM>.test-on-hosts-<id> on a remote host. The key "here_dir" of
+    the config artifact task-test-on-hosts, else this machine's test place (test_session.place of the config "task"),
+    else ~/cmeta-tests. A short path on purpose: inside the sandbox of a test session the round's home was too deep for
+    MSVC on Windows (object files beyond 260 characters, 2026-10-17) - cx config set task-test-on-hosts
+    --meta.here_dir=D:\\cmeta-tests
     """
     folder = config_value(cm, 'here_dir')
+    if not folder:
+        r = cm.access({'category': CONFIG_CATEGORY, 'command': 'read', 'arg1': 'task', 'con': False})
+        place = ((r.get('config_cmeta') or {}).get('test_session') or {}) if r.get('return', 1) == 0 else {}
+        folder = place.get('place') if isinstance(place, dict) else None
     return os.path.abspath(os.path.expanduser(str(folder).strip())) if folder else \
         os.path.join(os.path.expanduser('~'), REMOTE_BASE)
+
+
+def round_entry(rid, when = None):
+    """The entry of a round in a test place (the shape of the task test-session, 2026-12-12): <YYYYMMDD>/<HHMM>.test-on-hosts-<id>."""
+    when = when or datetime.datetime.now()
+    return f'{when:%Y%m%d}/{when:%H%M}.test-on-hosts-{rid}'
+
+
+def ai_run():
+    """The AI run a round is launched in (CMETA_AI_RUN of run-ai: project=<cRef>;conversation=<id>;run=<stamp>), or {}."""
+    out = {}
+    for part in os.environ.get('CMETA_AI_RUN', '').split(';'):
+        key, sep, val = part.partition('=')
+        if sep and key.strip():
+            out[key.strip()] = urllib.parse.unquote(val)
+    return out
 
 
 def posix_remove(remote):
@@ -161,7 +185,7 @@ class CTask(InitCTask):
             hosts: str = None,            # host aliases separated by "," ("here": this machine; "docker:ubuntu", "podman", "wsl:debian" = an instance of that template here); default: the test hosts
             tree: str = None,             # launch: the repository folder to test (default: the clone of ctuninglabs@cmeta-aops)
             id: str = None,               # the name of the round (default at launch: the time; then required)
-            files: str = None,            # collect: only these files of a host's work folder ("*.jsonl,steps.txt")
+            files: str = None,            # collect: only these files of a host's work folder ("*.jsonl,steps.txt" or --files+=)
             to: str = None,               # collect: the folder the results go into (default: <round folder>/collected)
     ):
         """
@@ -185,7 +209,6 @@ class CTask(InitCTask):
         if not local:
             return self.cm.error(f'test-on-hosts: no folder for the round here - the artifact tmp::{TMP_ARTIFACT} of the '
                                  f'local repository cannot be made (or start a test session: cx task run test-session --start)')
-        remote = f'{REMOTE_BASE}/test-on-hosts-{rid}'
 
         # peek, collect and remove without --hosts: the hosts the launch resolved (round.json), so that a ref of an
         # instance is not made again and a ref that failed at the launch is not tried again
@@ -199,9 +222,16 @@ class CTask(InitCTask):
             except (OSError, ValueError):
                 saved = {}
 
-        # This machine's part of the round: <here_dir>/test-on-hosts-<id> (see here_dir), recorded at the launch; a
-        # round launched before 2026-10-17 has it in its local folder
-        self.here_root = os.path.join(here_dir(self.cm), f'test-on-hosts-{rid}') if action == 'launch' else \
+        # The round's entry on every host (2026-12-12): <place>/<YYYYMMDD>/<HHMM>.test-on-hosts-<id> with its record
+        # cmeta-test.json, as every test of the test place (task test-session); round.json says it for peek, collect and
+        # remove - a round launched before has ~/cmeta-tests/test-on-hosts-<id>
+        self.entry = round_entry(rid) if action == 'launch' else None
+        remote = f'{REMOTE_BASE}/{self.entry}' if action == 'launch' else \
+            (saved.get('remote') or f'{REMOTE_BASE}/test-on-hosts-{rid}')
+
+        # This machine's part of the round: <here_dir>/<entry> (see here_dir), recorded at the launch; a round launched
+        # before 2026-10-17 has it in its local folder
+        self.here_root = os.path.join(here_dir(self.cm), *self.entry.split('/')) if action == 'launch' else \
             (saved.get('here_root') or os.path.join(local, HERE))
 
         # what the launch said per host ("started on ...: pid N", "start failed: ..."): peek and collect read it
@@ -326,6 +356,19 @@ class CTask(InitCTask):
         runner = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'runner.py')
         remote_hosts = [h for h in host_list if h != HERE]
 
+        # The record of the round's entry on each host (cmeta-test.json of the test place, 2026-12-12): what the round
+        # runs, from where, for which AI run; the place's retention keeps it its days
+        entry = getattr(self, 'entry', None) or remote.split('/', 1)[-1]
+        now = datetime.datetime.now().astimezone()
+        test_record = os.path.join(local, 'cmeta-test.json')
+        rec = {'format': 'cmeta-test/1', 'id': entry, 'type': 'test-on-hosts', 'title': f'test-on-hosts round {rid}',
+               'why': 'the commands of the round: ' + '; '.join(commands)[:400], 'status': 'running',
+               'started': now.isoformat(timespec = 'seconds'), 'for': {'ai_run': ai_run()} if ai_run() else {},
+               'validated': [], 'went_wrong': [], 'keep': False,
+               'round': {'id': rid, 'launched_from': platform.node(), 'commands': commands}}
+        with open(test_record, 'w', encoding = 'utf-8', newline = '\n') as f:
+            json.dump(rec, f, indent = 2, ensure_ascii = False)
+
         if con:
             print ('')
             print (f'cMeta info: round {rid}: {len(commands)} command{"s" if len(commands) != 1 else ""} on '
@@ -401,7 +444,7 @@ class CTask(InitCTask):
 
         for h in remote_hosts:
             inside = inside_of[h]
-            files = [runner] if inside else [tarball, runner]
+            files = ([runner] if inside else [tarball, runner]) + [test_record]
             if windows[h]:
                 files.append(commands_json)
             for path in files:
@@ -424,6 +467,7 @@ class CTask(InitCTask):
         if HERE in host_list:
             root = self.here_root_of(local)
             os.makedirs(root, exist_ok = True)
+            shutil.copyfile(test_record, os.path.join(root, 'cmeta-test.json'))
             flags = {'creationflags': subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == 'nt' \
                     else {'start_new_session': True}
             with open(os.path.join(root, 'run.out'), 'w') as out:
@@ -436,7 +480,7 @@ class CTask(InitCTask):
         # The round as launched, for peek / collect / remove without --hosts
         record = {'id': rid, 'hosts': host_list, 'instances': self.instances, 'failed_refs': self.failed_refs,
                   'commands': commands, 'tree': tree, 'started': started,
-                  'here_root': self.here_root_of(local) if HERE in host_list else None,
+                  'here_root': self.here_root_of(local) if HERE in host_list else None, 'remote': remote,
                   'launched': datetime.datetime.now().astimezone().isoformat(timespec = 'seconds')}
         with open(os.path.join(local, ROUND_FILE), 'w', encoding = 'utf-8') as f:
             json.dump(record, f, indent = 2)
@@ -557,7 +601,10 @@ class CTask(InitCTask):
     ############################################################
     def collect(self, con, rid, local, remote, host_list, files, to):
         target = os.path.abspath(to or os.path.join(local, 'collected'))
-        patterns = [p.strip() for p in str(files or '').split(',') if p.strip()]
+        # "a,b" or a list (--files+=a --files+=b, the way lists are given): a list was read as its own text and
+        # matched nothing (2026-12-12)
+        items = files if isinstance(files, (list, tuple)) else str(files or '').split(',')
+        patterns = [str(p).strip() for p in items if str(p).strip()]
         collected = {}
 
         for h in host_list:

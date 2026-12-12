@@ -47,7 +47,11 @@ The parameters:
 
 How it runs:
 
-- The tree is packed once (without `.git` and caches). It is pushed with `runner.py` to `~/cmeta-tests/test-on-hosts-<id>/`
+- A round is an entry of each machine's test place (2026-12-12, the shape of the task test-session):
+  `~/cmeta-tests/<YYYYMMDD>/<HHMM>.test-on-hosts-<id>/` with its record `cmeta-test.json` (the round's commands, the
+  machine it was launched from, the AI run of `CMETA_AI_RUN`; the status stays `running` - the place's retention
+  keeps it its days); `round.json` says the entry, and a round launched before keeps `~/cmeta-tests/test-on-hosts-<id>/`.
+- The tree is packed once (without `.git` and caches). It is pushed with `runner.py` to the round's entry
   of each host and started there with `nohup <python> runner.py`, so a dropped ssh connection does not stop it. The
   Python is the host's `python3`, else the one its `cx` runs on (`cx --version`): a bare container has no system
   Python. A container or WSL distribution that declares no `access.user` takes the files under its own user's home
@@ -57,8 +61,9 @@ How it runs:
   the Python its `cx` runs on, and its commands go in `commands.json` next to the runner, out of reach of cmd.exe's
   quoting. Peek and remove are PowerShell there too.
 - `here` runs the same runner on this machine, detached, with the tree folder as it is, in
-  `<here_dir>/test-on-hosts-<id>/`: the key `here_dir` of the config artifact `task-test-on-hosts`, else
-  `~/cmeta-tests` as on a remote host (`cx config set task-test-on-hosts --meta.here_dir=D:\cmeta-tests`). Keep it
+  `<here_dir>/<YYYYMMDD>/<HHMM>.test-on-hosts-<id>/`: the key `here_dir` of the config artifact `task-test-on-hosts`,
+  else this machine's test place (`test_session.place` of the config `task`), else `~/cmeta-tests` as on a remote
+  host (`cx config set task-test-on-hosts --meta.here_dir=D:\cmeta-tests`). Keep it
   short on Windows: MSVC writes no file beyond 260 characters, and a round's home inside a test session's sandbox
   was too deep for a CMake build. The launch records the folder in `round.json`.
 - The runner gives each host a throwaway home (`<root>/home`) and plugs the tree into it. It runs each command in

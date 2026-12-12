@@ -2,6 +2,17 @@
 
 All notable changes to cMeta AOps are documented here, newest first.
 
+## DEV VERSION (0.89.0.1)
+- **test-on-hosts: a round is an entry of each host's test place.** A new round runs in
+  `~/cmeta-tests/<YYYYMMDD>/<HHMM>.test-on-hosts-<id>/` on a host (before: `~/cmeta-tests/test-on-hosts-<id>/`) with
+  the record `cmeta-test.json` of the task test-session (`"type": "test-on-hosts"`, the commands as `why`, the AI run
+  of `CMETA_AI_RUN`, a `round` block; its status stays `running` - `steps.txt` says how the round ended), so
+  `cxt test-session --prune` and `--list` see it like every other test;
+  `round.json` keeps the folder (`remote`), so peek, collect and remove find a round launched before where it is.
+  This machine's part (`here`) goes into `<here_dir>/<YYYYMMDD>/<HHMM>.test-on-hosts-<id>`, `here_dir` falling back
+  to `test_session.place` of the config `task`. `collect --files+=a --files+=b` takes the list (it was read as its
+  own text and matched nothing). `task/test-on-hosts/`, `tests/cmeta_aops_basic_tests/test_test_on_hosts_rounds.py`.
+
 ## 0.89.0
 - **The test place of a machine: one folder per test, the same on every machine, with a record that says what it
   is.** With `test_session.place` set in the config `task` (or `--place`), `test-session --start` makes
