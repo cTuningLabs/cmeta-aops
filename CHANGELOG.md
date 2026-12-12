@@ -3,6 +3,24 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.88.0.1)
+- **lock-file: several files at once, the default key, `--key` alone, a line per file; the tasks unlock-file and
+  list-keys.** A name with `*`, `?` or `[` is a pattern when no file has that name (Windows: the task expands it;
+  elsewhere the shell does) - everything is checked before the first file is touched and an unlock asks ONE
+  passphrase for all of them; a failure of one does not stop the others. A lock without `--key` is for the default
+  key - who I am on this machine (`--identity`, `CMETA_PROTECTION_IDENTITY`, or `protection_identity` of the default
+  config, written by `cx protection.key identity`) - and says so with a `WARNING:` line; `--key` alone offers the keys
+  at the console (`0)` the default one). Each file is one line: after 3 s a bar redrawn in place (an unlock measures
+  what it reads, so a stream shows it too), then the file's last word. The task's own lines carry no `cMeta info:`
+  prefix. `cxt unlock-file <files>` is `lock-file --action=unlock`, `cxt list-keys` is `lock-file --action=keys` (the
+  default key first, then one line per key). `task/lock-file/` (README, `_desc.yaml`, `api_v1.py`,
+  `src/cmeta_lock_file.py`, tests), `task/unlock-file/`, `task/list-keys/`.
+- **`cx host archive`: the parts of a host's archive.** `archive: parts: {<part>: {paths: [...], every: 1d, keep: 7}}`
+  in a host record makes `<host>-<part>` an archive of its own - its folder and files on the drives, its runs, its row
+  on /backups - with the host's connection and, for what the part does not say, the host's block (`to`, `protect`,
+  `keep`, `every`, `level`, `on_host`); a part without paths is no part. A part is named exactly, never guessed.
+  `category/host/api/v1.py`, `tests/cmeta_aops_basic_tests/test_host_archive.py`.
+- **`cxt sync` and its list leave out the syncs of an archive repository** (`archive: true` in its `_cmr.yaml`): a
+  retired sync is still run by its exact name. `task/sync/api_v1.py`.
 - **`{{sys.executable}}` - the Python cMeta runs on - in a task's `uses`, and taken as it is.** A task may now say
   `tool_path: '{{sys.executable}}'` beside `name: python`: the task engine passes the word on as the command line
   does (it stopped with 'Missing key "sys.executable"'), and in a `set_env` it is that Python's path. The python

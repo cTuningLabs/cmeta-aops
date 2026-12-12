@@ -595,3 +595,402 @@ def test_the_pipe_between_two_threads():
 
     assert L.whole(dribble(b'abcdefghij' * 1000))(7777) == (b'abcdefghij' * 1000)[:7777]
     assert L.whole(lambda n: b'')(10) == b''
+
+
+############################################################ how far a long step is (2026-12-11)
+
+class Clock:
+    """A clock that moves by `step` seconds each time it is read."""
+    def __init__(self, step):
+        self.t, self.step = 1000.0, step
+
+    def __call__(self):
+        self.t += self.step
+        return self.t
+
+
+class Console:
+    """What a console is shown: the text written, as a list."""
+    def __init__(self):
+        self.parts = []
+
+    def write(self, text):
+        self.parts.append(text)
+
+    def flush(self):
+        pass
+
+    def text(self):
+        return ''.join(self.parts)
+
+
+def test_progress_says_nothing_for_three_seconds_then_a_bar_with_eta():
+    said, out = [], Console()
+    p = L.Progress('unlocking', 1000 * 1000, said.append, bar = True, now = Clock(0.5), out = out)
+    p.add(100 * 1000)                                    # 0.5 s after the start: nothing yet
+    assert out.parts == [] and said == []
+    for _ in range(9):
+        p.add(100 * 1000)
+    p.end()
+    shown = out.text()
+    assert shown.startswith('\runlocking [') and shown.endswith('\n') and said == []
+    last = shown.rstrip('\n').split('\r')[-1]
+    assert '100%' in last and '1.0 MB of 1.0 MB' in last and 'ETA 0s' in last and '#' * L.Progress.WIDTH in last
+    assert any('ETA' in part and '%' in part for part in shown.split('\r')[1:-1])
+
+
+def test_progress_in_a_log_is_a_line_every_ten_seconds_and_without_a_total_the_bytes():
+    said, out = [], Console()
+    p = L.Progress('sealing', 0, said.append, bar = False, now = Clock(1.0), out = out)
+    for _ in range(25):
+        p.add(1000 * 1000)
+    p.end()
+    assert out.parts == [] and len(said) == 2                    # at 10 and 20 s, never before 3 s
+    assert all(s.startswith('sealing ') and 'MB/s' in s and '%' not in s for s in said)
+
+
+def test_progress_of_a_short_step_says_nothing(home):
+    said, out = [], Console()
+    p = L.Progress('unlocking', 10, said.append, bar = True, now = Clock(0.01), out = out)
+    p.add(10)
+    p.end()
+    assert out.parts == [] and said == []
+
+
+def test_unlock_of_a_stream_shows_how_far_it_is(home):
+    """A file locked as a stream does not know the size of its content (every archive of cx host archive): the
+    unlock measures what it reads of the locked file, and its bar ends at 100%."""
+    data = body(3 * PIECE + 12345)
+    path, locked = locked_stream(home, data)
+    locked.forget()
+    out, said = Console(), []
+
+    real = sys.stdout
+    sys.stdout = out
+    try:
+        r = unlock(home, path, 'ben-key', to = path + '.bar', say = said.append, bar = True, now = Clock(1.0))
+    finally:
+        sys.stdout = real
+    assert open(path + '.bar', 'rb').read() == data and r['bytes'] == len(data)
+    shown = out.text()
+    assert shown.count('\n') == 1, 'one file, one line: its bar, then its last word in the same place'
+    parts = shown.rstrip('\n').split('\r')[1:]
+    name = os.path.basename(path)
+    bars = [x for x in parts if x.startswith('unlocking "%s" [' % name)]
+    assert bars and all('ETA' in x for x in bars) and any('100%' in x for x in bars)
+    assert parts[-1].startswith('unlocked "%s": %s (' % (name, path + '.bar'))
+
+
+def test_the_steps_of_one_file_share_one_line():
+    """Locking, then reading back: one line, its label naming the file, ended by the file's last word (2026-12-12,
+    the owner: "1 file - 1 line with progress bar")."""
+    said, out = [], Console()
+    p = L.Progress('locking "a.zst"', 1000 * 1000, said.append, bar = True, now = Clock(0.5), out = out)
+    for _ in range(10):
+        p.add(100 * 1000)
+    p.phase('reading back "a.zst.locked"', 1000 * 1000)
+    for _ in range(10):
+        p.add(100 * 1000)
+    p.end('locked "a.zst": somewhere (1.0 MB, in 10s)')
+    p.end()                                              # a second end (the finally of a lock) changes nothing
+    shown = out.text()
+    assert shown.count('\n') == 1 and shown.endswith('\n') and said == []
+    assert '\rlocking "a.zst" [' in shown and '\rreading back "a.zst.locked" [' in shown
+    assert shown.rstrip('\n').split('\r')[-1].rstrip() == 'locked "a.zst": somewhere (1.0 MB, in 10s)'
+
+
+def test_the_last_word_of_a_short_file_is_its_one_line():
+    said, out = [], Console()
+    p = L.Progress('unlocking "b.locked"', 10, said.append, bar = True, now = Clock(0.01), out = out)
+    p.add(10)
+    p.end('unlocked "b.locked": here')
+    assert out.text() == '\runlocked "b.locked": here\n' and said == []
+
+    said, out = [], Console()
+    p = L.Progress('unlocking "b.locked"', 10, said.append, bar = False, now = Clock(0.01), out = out)
+    p.add(10)
+    p.end('unlocked "b.locked": here')
+    assert out.parts == [] and said == ['unlocked "b.locked": here'], 'in a log: the last word by say'
+
+
+def plug_tasks(h):
+    """This repository plugged into the home of the tests (once), so that cx finds lock-file and unlock-file."""
+    if not getattr(h, 'tasks_plugged', False):
+        code, out = h.cx('repo', 'plug', str(TASK.parents[1]))
+        assert code == 0, out[-600:]
+        h.tasks_plugged = True
+
+
+def test_the_short_way_unlock_file(home):
+    """cxt unlock-file <file> is lock-file <file> --action=unlock (the task unlock-file beside this one): with the
+    repository plugged into the home of the tests, a file locked for ben opens through it, and a missing file is said."""
+    plug_tasks(home)
+    path = home.file(b'opened the short way\n' * 1000)
+    code, out = home.cx('task', 'run', 'lock-file', path, '--key=ben-key', '-q')
+    assert code == 0, out[-600:]
+    code, out = home.cx('task', 'run', 'unlock-file', path + '.locked', '--identity=ben-key',
+                        '--passphrase_file=' + home.phrase('ben-key'), '--to=' + path + '.short', '-q')
+    assert code == 0, out[-600:]
+    assert open(path + '.short', 'rb').read() == b'opened the short way\n' * 1000 and os.path.isfile(path + '.locked')
+    code, out = home.cx('task', 'run', 'unlock-file', '-q')
+    assert code != 0 and 'which file?' in out
+
+
+############################################################ several files (2026-12-12)
+
+def test_several_files_by_a_wildcard_locked_then_unlocked_by_their_names(home):
+    """cxt lock-file <folder>/*.part.zst: every match locked, each one line with its name, the plain ones removed, a
+    file the pattern does not match untouched. Then the names one after the other - what a shell of Linux or macOS
+    hands on for *.locked - unlocked through unlock-file with one passphrase."""
+    plug_tasks(home)
+    texts = {'a.part.zst': b'one\n' * 1000, 'b.part.zst': b'two\n' * 2000, 'c.part.zst': b'three\n' * 3000}
+    folder = os.path.dirname(home.file(texts['a.part.zst'], 'a.part.zst'))
+    for n, t in texts.items():
+        with open(os.path.join(folder, n), 'wb') as f:
+            f.write(t)
+    with open(os.path.join(folder, 'other.txt'), 'wb') as f:
+        f.write(b'not matched')
+
+    code, out = home.cx('task', 'run', 'lock-file', os.path.join(folder, '*.part.zst'), '--key=ben-key', '-q')
+    assert code == 0, out[-800:]
+    for n in texts:
+        assert os.path.isfile(os.path.join(folder, n + '.locked')) and not os.path.exists(os.path.join(folder, n))
+        assert ('locked "%s": %s' % (n, os.path.join(folder, n + '.locked'))) in out
+    assert '3 plain ones are removed' in out and open(os.path.join(folder, 'other.txt'), 'rb').read() == b'not matched'
+
+    # the same pattern again: the locked ones are left out, and nothing else matches
+    code, out = home.cx('task', 'run', 'lock-file', os.path.join(folder, '*.part.zst*'), '--key=ben-key', '-q')
+    assert code != 0 and 'matches no file that is not locked already' in out
+    code, out = home.cx('task', 'run', 'lock-file', os.path.join(folder, '*.nothing'), '--key=ben-key', '-q')
+    assert code != 0 and 'nothing matches' in out
+
+    names = [os.path.join(folder, n + '.locked') for n in sorted(texts)]
+    code, out = home.cx('task', 'run', 'unlock-file', *names, '--identity=ben-key', '--passphrase_file=' + home.phrase('ben-key'), '-q')
+    assert code == 0, out[-800:]
+    for n, t in texts.items():
+        assert open(os.path.join(folder, n), 'rb').read() == t and ('unlocked "%s.locked": ' % n) in out
+        assert os.path.isfile(os.path.join(folder, n + '.locked')), 'the locked files stay'
+
+    # several names that are locked files and others, with no action: what to do is asked for
+    code, out = home.cx('task', 'run', 'lock-file', names[0], os.path.join(folder, 'other.txt'), '-q')
+    assert code != 0 and 'say what to do' in out
+
+
+def test_unlock_many_checks_every_file_first_and_opens_the_key_once(home):
+    a = L.lock(home.cm, home.file(b'A' * 5000, 'x.bin'), 'ben-key')['locked']
+    b = L.lock(home.cm, home.file(b'B' * 5000, 'x.bin'), 'ben-key')['locked']
+    c = L.lock(home.cm, home.file(b'C' * 5000, 'y.bin'), 'ana-key')['locked']
+    plain = lambda p: p[:-len(L.EXTENSION)]
+
+    calls, real = [], L.Engine.private_half
+
+    def counted(self, *args, **kwargs):
+        calls.append(1)
+        return real(self, *args, **kwargs)
+
+    L.Engine.private_half = counted
+    try:
+        # one of them is not locked for ben: refused before any passphrase is asked, nothing written
+        with pytest.raises(L.Failed) as e:
+            L.unlock_many(home.cm, [a, b, c], identity = 'ben-key', passphrase_file = home.phrase('ben-key'))
+        assert 'no passphrase was asked' in str(e.value) and 'y.bin.locked' in str(e.value) and calls == []
+        assert not os.path.exists(plain(a)) and not os.path.exists(plain(b))
+
+        r = L.unlock_many(home.cm, [a, b], identity = 'ben-key', passphrase_file = home.phrase('ben-key'))
+        assert len(calls) == 1, 'one passphrase for all of them'
+        assert r['failed'] == [] and [x['unlocked'] for x in r['unlocked']] == [plain(a), plain(b)] and r['with'].startswith('ben-key,')
+        assert open(plain(a), 'rb').read() == b'A' * 5000 and open(plain(b), 'rb').read() == b'B' * 5000
+
+        # their outputs are there now: refused, before anything is asked, unless --overwrite
+        with pytest.raises(L.Failed) as e:
+            L.unlock_many(home.cm, [a, b], identity = 'ben-key', passphrase_file = home.phrase('ben-key'))
+        assert 'is there already' in str(e.value) and len(calls) == 1
+        r = L.unlock_many(home.cm, [a, b], identity = 'ben-key', passphrase_file = home.phrase('ben-key'), overwrite = True)
+        assert len(calls) == 2 and len(r['unlocked']) == 2
+    finally:
+        L.Engine.private_half = real
+
+
+def test_lock_many_checks_every_name_first(home):
+    first = home.file(b'first', 'z.bin')
+    there = home.file(b'second', 'same.bin')
+    with open(there + L.EXTENSION, 'wb') as f:
+        f.write(b'an output that is there')
+    with pytest.raises(L.Failed) as e:
+        L.lock_many(home.cm, [first, there], 'ana-key')
+    assert 'is there already' in str(e.value) and 'nothing was locked' in str(e.value)
+    assert os.path.isfile(first) and not os.path.exists(first + L.EXTENSION), 'refused before the first one'
+    assert open(there + L.EXTENSION, 'rb').read() == b'an output that is there'
+
+    # a folder q and a file q.tar would both be locked into q.tar.locked
+    base = os.path.dirname(home.file(b'a tar', 'q.tar'))
+    os.makedirs(os.path.join(base, 'q'))
+    with open(os.path.join(base, 'q', 'in.txt'), 'wb') as f:
+        f.write(b'in')
+    with pytest.raises(L.Failed) as e:
+        L.lock_many(home.cm, [os.path.join(base, 'q.tar'), os.path.join(base, 'q')], 'ana-key')
+    assert 'two of them would be locked into' in str(e.value)
+    assert os.path.isfile(os.path.join(base, 'q.tar')) and os.path.isdir(os.path.join(base, 'q'))
+
+    r = L.lock_many(home.cm, [first, os.path.join(base, 'q')], 'ana-key')
+    assert r['failed'] == [] and len(r['locked']) == 2 and r['holders'][0].startswith('ana-key,')
+    assert os.path.isfile(first + L.EXTENSION) and os.path.isfile(os.path.join(base, 'q.tar.locked'))
+
+
+############################################################ the keys and the default key (2026-12-12)
+
+PURE = ('_alias', '_names', '_default_row', '_key_text', 'keys_listing', 'key_choices', 'choice_lines', 'pick_key')
+
+
+def pure():
+    """The functions of api_v1.py that need nothing but their arguments (that file needs the task category to be
+    imported whole): the lines of cxt list-keys and the choice of --key alone, with no cMeta home."""
+    import ast
+    tree = ast.parse((TASK / 'api_v1.py').read_text(encoding = 'utf-8'))
+    fn = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in PURE]
+    assert sorted(n.name for n in fn) == sorted(PURE)
+    space = {}
+    exec(compile(ast.Module(body = fn, type_ignores = []), str(TASK / 'api_v1.py'), 'exec'), space)
+    return space
+
+
+def listing():
+    return pure()['keys_listing']
+
+
+KEYS = [{'name': 'ana-key,1111111111111111', 'kind': 'person', 'who': 'Ana', 'opens_for': ['ana-key,1111111111111111'], 'private_here': True},
+        {'name': 'away-key,2222222222222222', 'kind': 'person', 'who': '', 'opens_for': ['away-key,2222222222222222'], 'private_here': False},
+        {'name': 'a-team-key,3333333333333333', 'kind': 'team', 'who': 'A team', 'not_here': ['gone-key,4444444444444444'],
+         'opens_for': ['ana-key,1111111111111111', 'away-key,2222222222222222']}]
+
+
+def test_the_listing_says_the_default_key_then_one_line_per_key():
+    lines = listing()(KEYS, 'ana-key,1111111111111111', 'the key protection_identity of the default config')
+    assert lines[0].startswith('Protection keys registered in cMeta') and not any('cMeta info' in x for x in lines)
+    assert lines[2] == 'Default key: ana-key,1111111111111111'
+    assert 'said by the key protection_identity of the default config' in lines[3] and 'no --key' in lines[4]
+    assert 'All keys (3):' in lines
+    rows = [x for x in lines if x.startswith('* ')]
+    assert rows == ['* ana-key,1111111111111111 : person "Ana" (private half here: it unlocks on this machine)  <- the default key',
+                    '* away-key,2222222222222222 : person (public half only: a file can be locked for it here, and unlocked where its private half is)',
+                    '* a-team-key,3333333333333333 : team "A team" (a file locked for it opens for: ana-key, away-key; '
+                    'NOT for (their public half is not on this machine): gone-key,4444444444444444)']
+
+    # the default key named by its alias, or by its UID, is found the same way
+    for me in ('ana-key', '1111111111111111'):
+        lines = listing()(KEYS, me, 'the variable CMETA_PROTECTION_IDENTITY')
+        assert lines[2] == 'Default key: ana-key,1111111111111111' and lines[[x.startswith('* ana') for x in lines].index(True)].endswith('<- the default key')
+
+
+def test_the_listing_says_how_to_define_a_default_key_and_what_is_wrong_with_one():
+    lines = listing()(KEYS, '', '')
+    assert lines[2] == 'Default key: not defined on this machine'
+    assert '    cx protection.key identity ana-key,1111111111111111' in lines, 'the one key that unlocks here is named'
+    assert '  (the same as: cx config set default --meta.protection_identity=<person key>)' in lines
+    assert not any('<- the default key' in x for x in lines)
+
+    two = KEYS + [{'name': 'ben-key,5555555555555555', 'kind': 'person', 'who': 'Ben', 'opens_for': ['ben-key,5555555555555555'], 'private_here': True}]
+    assert '    cx protection.key identity <person key>' in listing()(two, '', '')
+
+    assert any('NOT a key of this machine' in x for x in listing()(KEYS, 'nobody-key', 'cMeta'))
+    assert any('private half is NOT here' in x for x in listing()(KEYS, 'away-key', 'cMeta'))
+    assert any('NOT a person' in x for x in listing()(KEYS, 'a-team-key', 'cMeta'))
+
+    lines = listing()([], '', '')
+    assert lines[-1].startswith('No key on this machine: cx protection.key person') and '    cx protection.key identity <person key>' in lines
+
+
+def test_cxt_list_keys_and_a_lock_with_no_key_is_for_the_default_key(home):
+    """cxt list-keys (the task beside this one) lists the keys of the home of the tests under its default key (ana,
+    made with --default); a lock with no --key is for that key, or for --identity when it is given."""
+    plug_tasks(home)
+    code, out = home.cx('task', 'run', 'list-keys')
+    assert code == 0, out[-800:]
+    assert 'Protection keys registered in cMeta' in out and 'Default key: ana-key,' in out and 'All keys (5):' in out
+    assert 'TASK: lock-file' not in out, 'no second header: lock-file is asked quietly'
+    listed = out[out.index('Protection keys registered'):]
+    assert 'cMeta info' not in listed
+    assert '"Ana (made up)" (private half here: it unlocks on this machine)  <- the default key' in listed
+    assert 'team "An example team" (a file locked for it opens for: ana-key, ben-key)' in listed
+    code, out = home.cx('task', 'run', 'list-keys', 'a-file')
+    assert code != 0 and 'takes no file' in out
+
+    path = home.file(b'locked for the default key\n' * 100)
+    code, out = home.cx('task', 'run', 'lock-file', path)
+    assert code == 0, out[-800:]
+    assert 'WARNING: the key ana-key,' in out and 'is used by default' in out and '--key alone lists the keys' in out
+    assert 'cMeta info' not in out and 'cMeta warning' not in out
+    assert description(path + '.locked')[0]['for']['key'].startswith('ana-key,')
+
+    path = home.file(b'locked for the one named by --identity\n' * 100)
+    code, out = home.cx('task', 'run', 'lock-file', path, '--identity=ben-key', '-q')
+    assert code == 0, out[-800:]
+    assert description(path + '.locked')[0]['for']['key'].startswith('ben-key')
+
+    # a key that is named still wins
+    path = home.file(b'locked for the team\n' * 100)
+    code, out = home.cx('task', 'run', 'lock-file', path, '--key=example-team-key', '-q')
+    assert code == 0, out[-800:]
+    assert description(path + '.locked')[0]['for']['key'].startswith('example-team-key')
+
+
+def test_key_alone_offers_the_default_key_as_0_then_the_others_sorted():
+    """--key with no value: 0) the default key, when there is one, then the keys a file can be locked for, sorted by
+    name, each as list-keys says it; a key nothing can be locked for is not offered."""
+    f = pure()
+    keys = KEYS + [{'name': 'Ben-key,5555555555555555', 'kind': 'person', 'who': 'Ben', 'opens_for': ['Ben-key,5555555555555555'], 'private_here': True},
+                   {'name': 'no-public-key,6666666666666666', 'kind': 'person', 'who': '', 'opens_for': [], 'private_here': False}]
+    choices = f['key_choices'](keys, 'away-key')
+    assert [(n, k['name'].split(',')[0]) for n, k in choices] == [(0, 'away-key'), (1, 'a-team-key'), (2, 'ana-key'), (3, 'Ben-key')]
+    lines = f['choice_lines'](keys, choices)
+    assert lines[0] == 'Which key should it be locked for?'
+    assert lines[2] == '  0) away-key,2222222222222222 : person (public half only: a file can be locked for it here, and unlocked where its private half is)  <- the default key'
+    assert lines[3].startswith('  1) a-team-key,3333333333333333 : team "A team" (a file locked for it opens for: ana-key, away-key;')
+    assert not any('no-public-key' in x for x in lines)
+
+    # no default key: the list begins at 1
+    assert [n for n, _ in f['key_choices'](keys, '')] == [1, 2, 3, 4]
+
+
+def test_key_alone_takes_enter_a_number_or_a_name_and_asks_again_otherwise():
+    f = pure()
+    choices = f['key_choices'](KEYS, 'ana-key,1111111111111111')
+
+    def run(*typed):
+        said, prompts, it = [], [], iter(typed)
+
+        def ask(prompt):
+            prompts.append(prompt)
+            try:
+                return next(it)
+            except StopIteration:
+                raise EOFError
+        return f['pick_key'](KEYS, choices, ask, said.append), said, prompts
+
+    (name, error), said, prompts = run('')
+    assert (name, error) == ('ana-key,1111111111111111', '') and prompts == ['Select a key [0]: '], 'Enter takes 0, the default key'
+    assert said[0] == 'Which key should it be locked for?'
+    assert run('2')[0] == ('away-key,2222222222222222', '')
+    assert run('a-team-key')[0] == ('a-team-key,3333333333333333', ''), 'a key by its alias'
+    (name, error), said, prompts = run('9', 'nobody', ' 1 ')
+    assert name == 'a-team-key,3333333333333333' and len(prompts) == 3
+    assert said[-2:] == ['  "9" is not one of them: a number from the list (Enter for 0), or a key\'s name',
+                         '  "nobody" is not one of them: a number from the list (Enter for 0), or a key\'s name']
+    (name, error), said, prompts = run('7')
+    assert name == '' and 'the input ended' in error and 'nothing was locked' in error
+
+    # no default key: Enter chooses nothing, the prompt says the numbers
+    none = f['key_choices'](KEYS, '')
+    said, typed = [], iter(['', '1'])
+    assert f['pick_key'](KEYS, none, lambda p: (said.append(p), next(typed))[1], said.append) == ('a-team-key,3333333333333333', '')
+    assert 'Select a key [1-3]: ' in said and any('"" is not one of them' in x for x in said)
+    assert f['pick_key'](KEYS, [], lambda p: '', said.append)[1].startswith('no key on this machine')
+
+
+def test_key_alone_without_a_console_is_refused_with_the_choices(home):
+    plug_tasks(home)
+    path = home.file(b'never locked: no key was chosen\n' * 100)
+    code, out = home.cx('task', 'run', 'lock-file', path, '--key')
+    assert code != 0 and '--key with no value asks at a console' in out, out[-800:]
+    assert '  0) ana-key,' in out and '<- the default key' in out and '  1) away-key,' in out
+    assert os.path.isfile(path) and not os.path.exists(path + '.locked')

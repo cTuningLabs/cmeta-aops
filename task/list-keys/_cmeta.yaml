@@ -1,0 +1,16 @@
+artifact: 4e725fd9201e4453
+category: task,c36be4b9314a45e0
+authors: Grigori Fursin
+creation_timestamp: '2026-12-12T09:50:28.323804+00:00'
+generator:
+  method: agent
+  agent: Claude Code 2.1.341
+  via: cmeta 0.46.0
+  by: Grigori Fursin
+note: 'The short way to list the protection keys of this machine: cxt list-keys is cxt lock-file --action=keys.'
+tags:
+- keys
+- lock
+- protection
+uses_categories:
+  task: task,c36be4b9314a45e0

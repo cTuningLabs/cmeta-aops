@@ -1,0 +1,20 @@
+authors: Grigori Fursin
+
+# The short way to unlock a locked file (2026-12-11, the owner: "a short-cut command" beside lock-file):
+#
+#   cxt unlock-file <name>.locked             the same as: cxt lock-file <name>.locked --action=unlock
+#   cxt unlock-file *.locked                  several (a wildcard, or the names one after the other): one
+#                                             passphrase for all of them (2026-12-12)
+#
+# Everything is lock-file's (task::lock-file,03f2a668e7a44155): the passphrase of my key asked at the console, hidden;
+# how far it is after 3 s; the plain file written beside the locked one, which stays. --identity, --to, --overwrite,
+# --passphrase_file and --passphrase_env are passed on as they are.
+
+# Changes files on request, keeps nothing: never memoize on disk
+cache: False
+
+params_map:
+  arg2: target
+
+cli_params:
+  overwrite: bool

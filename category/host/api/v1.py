@@ -3744,7 +3744,8 @@ class Category(InitCategory):
         if not arg1:
             return self.cm.error('which host? cx host restore <host> [--source=<backup folder>] [--into=<folder>] [--dry_run]')
 
-        r = self._get_host(ctx, arg1, project=project)
+        r = self._archive_host(ctx, arg1, project=project) if archive not in (None, False, '') else \
+            self._get_host(ctx, arg1, project=project)
         if self.cm.catch_error(r): return r
         h = r['host']
         if archive not in (None, False, ''):
@@ -4045,7 +4046,7 @@ class Category(InitCategory):
         con = ctx['control'].get('con', False)
         if not arg1:
             return self.cm.error('which host? cx host archive <host> [--dry_run] [--to=BACKUP1,BACKUP2] [--copy_only]')
-        r = self._get_host(ctx, arg1, project=project)
+        r = self._archive_host(ctx, arg1, project=project)
         if self.cm.catch_error(r): return r
         h = r['host']
         if h['type'] != 'ssh':
@@ -4064,7 +4065,7 @@ class Category(InitCategory):
             words += [w for w, on in (('--dry_run', dry_run), ('--copy_only', copy_only), ('--full', full)) if on]
             if con:
                 print(f'=== {h["alias"]} archives itself onto its own drives: {" ".join(words)}', flush=True)
-            return self.run_(ctx, arg1=h['alias'], arg2=' '.join(words + ['-q']), timeout=None)
+            return self.run_(ctx, arg1=h.get('archive_of') or h['alias'], arg2=' '.join(words + ['-q']), timeout=None)
         if not block['to']:
             return self.cm.error(f'{h["alias"]}: no drive to write to - "archive: to: [<drive label>, ...]" in its _desc.yaml, or --to')
         drives = self._drive_roots()
@@ -4408,12 +4409,17 @@ class Category(InitCategory):
         con = ctx['control'].get('con', False)
         r = self._select(ctx, arg1 or '*', None, None, None)
         if self.cm.catch_error(r): return r
+        # each host with the parts of its archive after it (<host>-<part>); a part named alone is that part
+        selected = [x for h0 in r['hosts'] for x in [h0] + self._archive_parts(h0)]
+        if arg1 and not r['hosts']:
+            one = self._archive_host(ctx, arg1)
+            selected = [one['host']] if one.get('return', 1) == 0 else []
         drives = self._drive_roots()
         runs = self._archive_runs()
         estimates = self._archive_estimates()
         fleet, fleet_changed = self._archive_fleet(), False
         hosts = []
-        for h in r['hosts']:
+        for h in selected:
             arch = h['desc'].get('archive')
             if not isinstance(arch, dict):
                 continue
@@ -4521,6 +4527,39 @@ class Category(InitCategory):
             return {}
 
     # ------------------------------------------------------------ archive helpers
+    ARCHIVE_PART_INHERITS = ('to', 'protect', 'keep', 'every', 'level', 'on_host')
+
+    def _archive_parts(self, h):
+        """The parts of a host's archive (2026-12-12, the owner: a site's state "along" the whole machine, each locked
+        and in the favourites of /backups): "archive: parts: {<part>: {paths: [...], every: 1d, keep: 7}}". Each is a
+        host of its own for the archives - <host>-<part>: its folder and files on the drives, its runs, its row - with
+        the host's connection and, for what the part does not say, the host's block (to, protect, keep, every, level,
+        on_host). A part without paths is no part (never the whole machine by a default)."""
+        a = h['desc'].get('archive') if isinstance(h['desc'].get('archive'), dict) else {}
+        parts = a.get('parts') if isinstance(a.get('parts'), dict) else {}
+        out = []
+        for name, p in parts.items():
+            name = str(name or '').strip()
+            if not name or not isinstance(p, dict) or not p.get('paths') or h.get('archive_part'):
+                continue
+            block = {k: v for k, v in a.items() if k in self.ARCHIVE_PART_INHERITS}
+            block.update({k: v for k, v in p.items() if k != 'parts'})
+            block.setdefault('exclude', [])
+            out.append(dict(h, alias=f'{h["alias"]}-{name}', desc=dict(h['desc'], archive=block),
+                            archive_of=h['alias'], archive_part=name))
+        return out
+
+    def _archive_host(self, ctx, name, project=None):
+        """The host named, or the part of a host's archive named exactly <host>-<part> (never a guess: one host's
+        name, else one part's)."""
+        r = self._get_host(ctx, name, project=project)
+        if r.get('return', 1) == 0 or not name or any(c in str(name) for c in '*?'):
+            return r
+        s = self._select(ctx, '*', None, None, None)
+        found = [p for h in ((s.get('hosts') or []) if s.get('return', 1) == 0 else []) for p in self._archive_parts(h)
+                 if p['alias'] == name]
+        return {'return': 0, 'host': found[0]} if len(found) == 1 else r
+
     def _archive_block(self, h, to=None, paths=None, exclude=None, keep=None, incremental=None, protect=None):
         """The "archive:" block of a host with its defaults, and the command line's words over it."""
         a = h['desc'].get('archive') if isinstance(h['desc'].get('archive'), dict) else {}
@@ -4613,7 +4652,7 @@ class Category(InitCategory):
         """GNU tar and zstd on the machine that runs tar, set up by cMeta there: "cx task run setup gnu-tar" and "zstd"
         (found, else installed; -q: without asking) -> {return, TAR, ZSTD, text, warning}. A host without cMeta, or
         whose cmeta-aops has no such tool yet: the tool from its PATH, with a warning; neither: an error."""
-        alias = h['alias']
+        alias = h.get('archive_of') or h['alias']        # a part of a host's archive runs on its host
         uses = self.cmeta.get('uses_artifacts') or {}
         got, why = {}, {}
         if self._here(h):

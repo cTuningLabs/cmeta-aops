@@ -474,6 +474,25 @@ class CTask(InitCTask):
         if r['return']:
             raise ValueError(r['error'])
 
+    def in_archive_repo(self, path):
+        """Whether the sync at `path` is kept in an archive repository ("archive: true" in its _cmr.yaml: a
+        retired sync, 2026-12-11) - left out of the list of syncs, still run by its exact name. Read from the file
+        and kept per repository, so that a flag added later is seen without a reindex."""
+        cache = self.__dict__.setdefault('_archive_repos', {})
+        d = os.path.dirname(os.path.abspath(str(path or '')))
+        for _ in range(8):
+            if d in cache:
+                return cache[d]
+            if os.path.isfile(os.path.join(d, '_cmr.yaml')) or os.path.isfile(os.path.join(d, '_cmr.json')):
+                loaded = self.cm.utils.files.safe_read_yaml_or_json(os.path.join(d, '_cmr'))
+                cache[d] = bool(((loaded.get('data') or {}) if loaded.get('return', 1) == 0 else {}).get('archive'))
+                return cache[d]
+            parent = os.path.dirname(d)
+            if parent == d:
+                break
+            d = parent
+        return False
+
     def task(self, ctx, task_ref, **params):
         r = self.cm.access(dict(category=self.category_alias + ',' + self.category_uid,
                                 command='run', arg1=task_ref, ctx=ctx, con=False,
@@ -1178,13 +1197,16 @@ class CTask(InitCTask):
                                         command='find', con=False))
                 if r['return'] not in (0, 16):
                     return r
-                found = r.get('artifacts', [])
+                found = [a for a in r.get('artifacts', []) if not self.in_archive_repo(a.get('path'))]
+                retired = len(r.get('artifacts', [])) - len(found)
                 if ctx['control'].get('con'):
                     print('Available syncs:')
                     for a in found:
                         p = a['cmeta_ref_parts']
                         print('  ' + p['artifact_alias'] + ',' + p['artifact_uid'])
-                return {'return': 0, 'syncs': found}
+                    if retired:
+                        print('(and %d retired in an archive repository - not listed, run by its exact name)' % retired)
+                return {'return': 0, 'syncs': found, 'retired': retired}
             if not isinstance(refs, list) or not all(isinstance(n, str) for n in refs):
                 raise ValueError('names must be a list of sync artifact references')
             if not 1 <= int(passes) <= 10:

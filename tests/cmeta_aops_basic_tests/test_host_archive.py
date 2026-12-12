@@ -1076,3 +1076,58 @@ def test_the_python_archiver_writes_a_locked_chain_and_untar_restores_it(host, t
     r = t._untar_zst({'control': {}}, str(inc), str(tmp_path / 'broken'), True, None, False, False, None, None, False, False, True, False,
                      identity='ben-key', passphrase_file=phrases['ben-key'])
     assert r['return'] > 0 and 'does not open' in r['error'], r
+
+
+def test_the_parts_of_a_hosts_archive(host, tmp_path, monkeypatch):
+    """(2026-12-12) "archive: parts:" - a part is an archive of its own, <host>-<part>: its block is the part's over the
+    host's for what it does not say (to, protect, keep, every, level, on_host; never the paths), its connection the
+    host's; a part without paths is none; it is found by its exact name and listed after its host, in a folder of
+    its own."""
+    desc = yaml.safe_load('''
+archive:
+  paths: [~, /etc]
+  to: [X1, X2]
+  keep: 1
+  every: 7d
+  protect: ana-key
+  parts:
+    site-state:
+      paths: [~/site/state]
+      every: 1d
+      keep: 7
+    no-paths: {every: 1d}
+''')
+    h = dict(HOST, desc=dict(desc, access={'address': '192.0.2.10'}))
+    parts = host._archive_parts(h)
+    assert [p['alias'] for p in parts] == ['vm-a-site-state'], 'a part without paths is no part'
+    p = parts[0]
+    assert p['archive_of'] == 'vm-a' and p['archive_part'] == 'site-state' and p['desc']['access'] == {'address': '192.0.2.10'}
+    b = host._archive_block(p)
+    assert b['paths'] == ['~/site/state'] and b['exclude'] == [] and b['to'] == ['X1', 'X2']
+    assert b['keep'] == 7 and b['every'] == '1d' and b['protect'] == 'ana-key'
+    assert host._archive_parts(p) == [], 'a part has no parts of its own'
+
+    # found by its exact name; a host's own name is the host; anything else is not found
+    def select(ctx, arg1=None, *a, **k):
+        return {'return': 0, 'hosts': [h] if arg1 in ('*', 'vm-a') else []}
+    monkeypatch.setattr(host, '_select', select)
+    assert host._archive_host({'control': {}}, 'vm-a')['host']['alias'] == 'vm-a'
+    assert host._archive_host({'control': {}}, 'vm-a-site-state')['host']['alias'] == 'vm-a-site-state'
+    assert host._archive_host({'control': {}}, 'vm-a-site')['return'] > 0
+    assert host._archive_host({'control': {}}, 'vm-a-*')['return'] > 0
+
+    # listed after its host, each with its own folder on the drive
+    x1 = tmp_path / 'X1'
+    (x1 / 'cmeta-backup' / 'vm-a').mkdir(parents=True)
+    (x1 / 'cmeta-backup' / 'vm-a' / 'vm-a-20261211-1852.tar.zst.locked').write_bytes(b'z' * 100)
+    (x1 / 'cmeta-backup' / 'vm-a-site-state').mkdir(parents=True)
+    (x1 / 'cmeta-backup' / 'vm-a-site-state' / 'vm-a-site-state-20261212-0030.tar.zst.locked').write_bytes(b'z' * 10)
+    monkeypatch.setattr(host, '_drive_roots', lambda: {'X1': {'root': str(x1), 'size': 1, 'free': 1}})
+    monkeypatch.setattr(host, '_archive_state_folder', lambda: str(tmp_path / 'state'))
+    r = host.archives_({'control': {'con': False}})
+    assert r['return'] == 0, r
+    rows = {x['host']: [a['name'] for a in x['archives'].get('X1', [])] for x in r['hosts']}
+    assert list(rows) == ['vm-a', 'vm-a-site-state'], rows
+    assert rows == {'vm-a': ['vm-a-20261211-1852.tar.zst.locked'], 'vm-a-site-state': ['vm-a-site-state-20261212-0030.tar.zst.locked']}
+    one = host.archives_({'control': {'con': False}}, arg1='vm-a-site-state')
+    assert [x['host'] for x in one['hosts']] == ['vm-a-site-state'] and one['hosts'][0]['every'] == '1d'
