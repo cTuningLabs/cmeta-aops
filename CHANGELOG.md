@@ -2,7 +2,7 @@
 
 All notable changes to cMeta AOps are documented here, newest first.
 
-## DEV VERSION (0.88.0.1)
+## 0.89.0
 - **The test place of a machine: one folder per test, the same on every machine, with a record that says what it
   is.** With `test_session.place` set in the config `task` (or `--place`), `test-session --start` makes
   `<place>/<YYYYMMDD>/<HHMM>.<type>/`, which is the sandbox and holds the record `cmeta-test.json`
