@@ -3,10 +3,15 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.89.0.1)
+- **tool far: far2l on Linux and macOS.** `cx tool setup far` also finds `far2l`, the port of Far Manager to Linux and
+  macOS, and reads its version (`FAR2L Version: 2.8.0-beta` -> 2.8.0); it installs it with the system's packages on
+  Linux (`far2l`, with sudo: Debian 13 / Ubuntu 25.04 and later) and with Homebrew on macOS (`far2l-tty`: Homebrew's
+  window version, the cask `far2l`, has been disabled since 2026-09-01 - it does not pass Gatekeeper). Checked on
+  Ubuntu 26.04 (far2l 2.8.0) and macOS 27 (far2l-tty 2.9.1). `tool/far/`.
 - **A tool for Far Manager.** `cx tool setup far` finds `Far.exe` on PATH or where its installer puts it
   (`Program Files\Far Manager`) and reads its version from `Far.exe -?`; on a Windows machine without it, it installs
   it with winget (`FarManager.FarManager`) - Windows asks for an administrator, the package installs for the whole
-  machine. `--status` and `--upgrade` follow winget. The Linux and macOS port, far2l, is not covered yet. `tool/far/`.
+  machine. `--status` and `--upgrade` follow winget. `tool/far/`.
 - **test-on-hosts: a round is an entry of each host's test place.** A new round runs in
   `~/cmeta-tests/<YYYYMMDD>/<HHMM>.test-on-hosts-<id>/` on a host (before: `~/cmeta-tests/test-on-hosts-<id>/`) with
   the record `cmeta-test.json` of the task test-session (`"type": "test-on-hosts"`, the commands as `why`, the AI run

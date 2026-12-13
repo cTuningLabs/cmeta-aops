@@ -1,21 +1,32 @@
 authors: Grigori Fursin
 
-# Far Manager (https://www.farmanager.com/), the console file manager of Windows. "Far.exe -?" prints its usage
-# and ends: the first line is "Far Manager, version 3.0.6364.0 x64".
-# Its Linux and macOS port, far2l, prints no version this way; it is not covered yet (install_help_text).
+# Far Manager (https://www.farmanager.com/), the console file manager of Windows, and far2l
+# (https://github.com/elfmz/far2l), its port to Linux, the BSDs and macOS - the same tool: "cx tool run far -- <folder>".
+# "-?" prints the usage and ends, the version first: "Far Manager, version 3.0.6364.0 x64" (Far.exe),
+# "FAR2L Version: 2.8.0-beta" (far2l).
 names:
   - Far{{global.host.vars.file_ext_exe}}
+  - far2l
 
 match_version:
   - regex: 'Far Manager, version (\d+\.\d+\.\d+)'
     group: 1
+  - regex: 'FAR2L Version: (\d+\.\d+\.\d+)'
+    group: 1
 
 cmd_get_version: '{{tool_path}} -?'
 
-unpinned: 'an interactive file manager: a machine keeps the Far it has (Far updates itself), and winget installs its newest build'
+unpinned: 'an interactive file manager: a machine keeps the Far it has (Far updates itself), and winget, the system''s packages or Homebrew install their newest build'
+
+# Linux: the system's package (Debian 13 / Ubuntu 25.04 and later carry far2l; far2l-wx beside it gives it a window
+# of its own). macOS: Homebrew's far2l-tty - its window version (the cask far2l) is disabled by Homebrew since
+# 2026-09-01, it does not pass Apple's Gatekeeper.
+package_name: far2l
 
 install_cmd:
   windows: "{{global.winget.qpath}} install --id=FarManager.FarManager -e --no-upgrade --source winget {{global.init.winget_install_flags|}}"
+  linux: '{{global.host.os_extra.install_cmd_sudo}}'
+  darwin: '{{global.brew.qpath}} install far2l-tty'
 
 install_cmd_version:
   windows: "{{global.winget.qpath}} install --id=FarManager.FarManager -e --version={{simple_version}} --no-upgrade --source winget {{global.init.winget_install_flags|}}"
@@ -23,15 +34,23 @@ install_cmd_version:
 # winget installs Far's MSI for the whole machine (C:\Program Files\Far Manager): Windows asks for an administrator
 requires_sudo:
   windows: True
+  linux: True
 
 extra_paths:
   windows:
     - "C:\\Program Files\\Far Manager"
     - "C:\\Program Files (x86)\\Far Manager"
     - "D:\\Program Files\\Far Manager"
+  linux:
+    - '/usr/bin'
+    - '/usr/local/bin'
+    - '/home/linuxbrew/.linuxbrew/bin'
+  darwin:
+    - '/opt/homebrew/bin'
+    - '/usr/local/bin'
 
 install_help_text: |
   Far Manager is installed with winget on Windows (winget install --id=FarManager.FarManager -e --source winget,
   in a terminal that may ask for an administrator), or from https://www.farmanager.com/download.php .
-  On Linux and macOS its port far2l (https://github.com/elfmz/far2l) is installed by hand: this tool does not
-  cover it yet.
+  On Linux its port far2l comes with the system's packages (sudo apt install far2l on Debian 13 / Ubuntu 25.04 and
+  later), on macOS with Homebrew (brew install far2l-tty); else from https://github.com/elfmz/far2l .
