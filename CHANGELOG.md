@@ -3,6 +3,11 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.89.0.1)
+- **lock-file: a key renamed since keeps its old name working.** `cx protection.key rename` keeps a key's UID; a
+  name written before - `<alias of before>,<UID>` in `--key`, a host's `protect:`, `--identity` or the identity of
+  the default config - names the same key now, found by the UID it carries (`keys_named()`); before, a lock said
+  "no key ... on this machine" and an unlock "not one person's key on this machine (0 found)" while `cxt list-keys`
+  showed the key under its new name. A name without a UID is never matched that way. `task/lock-file/`, two tests.
 - **tool far: far2l on Linux and macOS.** `cx tool setup far` also finds `far2l`, the port of Far Manager to Linux and
   macOS, and reads its version (`FAR2L Version: 2.8.0-beta` -> 2.8.0); it installs it with the system's packages on
   Linux (`far2l`, with sudo: Debian 13 / Ubuntu 25.04 and later) and with Homebrew on macOS (`far2l-tty`: Homebrew's

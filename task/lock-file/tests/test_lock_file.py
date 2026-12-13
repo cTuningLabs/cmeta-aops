@@ -994,3 +994,64 @@ def test_key_alone_without_a_console_is_refused_with_the_choices(home):
     assert code != 0 and '--key with no value asks at a console' in out, out[-800:]
     assert '  0) ana-key,' in out and '<- the default key' in out and '  1) away-key,' in out
     assert os.path.isfile(path) and not os.path.exists(path + '.locked')
+
+
+############################################################ a key renamed since its name was written (2026-12-13)
+
+def test_keys_named_finds_a_renamed_key_by_the_uid_its_old_name_carries():
+    rows = [{'name': 'new-name,0123456789abcdef', 'kind': 'person'}, {'name': 'a-team,fedcba9876543210', 'kind': 'team'}]
+    assert [k['name'] for k in L.keys_named(rows, 'new-name')] == ['new-name,0123456789abcdef']
+    assert [k['name'] for k in L.keys_named(rows, 'old-name,0123456789abcdef')] == ['new-name,0123456789abcdef']
+    assert [k['name'] for k in L.keys_named(rows, 'old-team,FEDCBA9876543210')] == ['a-team,fedcba9876543210']
+    assert L.keys_named(rows, 'old-name') == [], 'a name without a UID is never matched by a UID'
+    assert L.keys_named(rows, 'old-name,0123456789abcdee') == [], 'another UID is another key'
+    assert L.keys_named(rows, 'old-name,not-a-uid') == []
+    assert L.keys_named(rows, 'old-name,0123456789abcdef', 'team') == [], 'the kind asked for still counts'
+
+
+def test_a_renamed_key_still_locks_opens_and_says_who_i_am(home):
+    """cx protection.key rename keeps a key's UID. A name written before - in --key or a host's protect:, in
+    --identity, in the identity of the default config - still names that key, and files locked before still open."""
+    phrase = os.path.join(home.files, 'dora-key.phrase')
+    with open(phrase, 'w', encoding = 'utf-8', newline = '\n') as f:
+        f.write('a made-up phrase for dora\n')
+    code, out = home.cx('protection.key', 'person', 'dora-key', '--who=Dora (made up)', '--passphrase_file=' + phrase)
+    assert code == 0, out
+    old = [k['name'] for k in L.Engine(home.cm).keys()[0] if k['name'].startswith('dora-key,')][0]
+
+    before = home.file(b'locked before the rename\n' * 100)
+    L.lock(home.cm, before, old)
+
+    code, out = home.cx('protection.key', 'rename', 'dora-key', 'dora-renamed')
+    assert code == 0, out
+    new = [k['name'] for k in L.Engine(home.cm).keys()[0] if k['name'].startswith('dora-renamed,')][0]
+    assert L.uid_of(new) == L.uid_of(old) and new != old
+
+    # the old name in --identity opens the file locked before, and in --key locks for the key of today
+    r = L.unlock(home.cm, before + '.locked', identity = old, to = before + '.1', passphrase_file = phrase)
+    assert open(before + '.1', 'rb').read() == b'locked before the rename\n' * 100
+    after = home.file(b'locked after the rename, by the old name\n' * 100)
+    L.lock(home.cm, after, old)
+    assert description(after + '.locked')[0]['for']['key'] == new
+
+    # the old alias alone names nothing
+    with pytest.raises(L.Failed):
+        L.lock(home.cm, home.file(b'never locked\n'), 'dora-key')
+
+    # the identity said before the rename is the key of today, from the code and from the command line
+    plug_tasks(home)
+    code, out = home.cx('config', 'set', 'default', '--meta.protection_identity=' + old)
+    assert code == 0, out[-600:]
+    try:
+        assert L.Engine(home.cm).keys()[1] == new
+        L.unlock(home.cm, after + '.locked', to = after + '.1', passphrase_file = phrase)
+        assert open(after + '.1', 'rb').read() == b'locked after the rename, by the old name\n' * 100
+        code, out = home.cx('task', 'run', 'lock-file', before + '.locked', '--action=unlock', '--to=' + before + '.2',
+                            '--passphrase_file=' + phrase, '-q')
+        assert code == 0, out[-800:]
+        assert open(before + '.2', 'rb').read() == b'locked before the rename\n' * 100
+        code, out = home.cx('task', 'run', 'list-keys')
+        assert code == 0 and ('Default key: ' + new) in out, out[-800:]
+    finally:
+        code, out = home.cx('protection.key', 'identity', 'ana-key')
+        assert code == 0, out
