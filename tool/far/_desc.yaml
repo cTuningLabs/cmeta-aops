@@ -1,0 +1,37 @@
+authors: Grigori Fursin
+
+# Far Manager (https://www.farmanager.com/), the console file manager of Windows. "Far.exe -?" prints its usage
+# and ends: the first line is "Far Manager, version 3.0.6364.0 x64".
+# Its Linux and macOS port, far2l, prints no version this way; it is not covered yet (install_help_text).
+names:
+  - Far{{global.host.vars.file_ext_exe}}
+
+match_version:
+  - regex: 'Far Manager, version (\d+\.\d+\.\d+)'
+    group: 1
+
+cmd_get_version: '{{tool_path}} -?'
+
+unpinned: 'an interactive file manager: a machine keeps the Far it has (Far updates itself), and winget installs its newest build'
+
+install_cmd:
+  windows: "{{global.winget.qpath}} install --id=FarManager.FarManager -e --no-upgrade --source winget {{global.init.winget_install_flags|}}"
+
+install_cmd_version:
+  windows: "{{global.winget.qpath}} install --id=FarManager.FarManager -e --version={{simple_version}} --no-upgrade --source winget {{global.init.winget_install_flags|}}"
+
+# winget installs Far's MSI for the whole machine (C:\Program Files\Far Manager): Windows asks for an administrator
+requires_sudo:
+  windows: True
+
+extra_paths:
+  windows:
+    - "C:\\Program Files\\Far Manager"
+    - "C:\\Program Files (x86)\\Far Manager"
+    - "D:\\Program Files\\Far Manager"
+
+install_help_text: |
+  Far Manager is installed with winget on Windows (winget install --id=FarManager.FarManager -e --source winget,
+  in a terminal that may ask for an administrator), or from https://www.farmanager.com/download.php .
+  On Linux and macOS its port far2l (https://github.com/elfmz/far2l) is installed by hand: this tool does not
+  cover it yet.

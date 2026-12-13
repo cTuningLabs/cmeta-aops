@@ -3,6 +3,10 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.89.0.1)
+- **A tool for Far Manager.** `cx tool setup far` finds `Far.exe` on PATH or where its installer puts it
+  (`Program Files\Far Manager`) and reads its version from `Far.exe -?`; on a Windows machine without it, it installs
+  it with winget (`FarManager.FarManager`) - Windows asks for an administrator, the package installs for the whole
+  machine. `--status` and `--upgrade` follow winget. The Linux and macOS port, far2l, is not covered yet. `tool/far/`.
 - **test-on-hosts: a round is an entry of each host's test place.** A new round runs in
   `~/cmeta-tests/<YYYYMMDD>/<HHMM>.test-on-hosts-<id>/` on a host (before: `~/cmeta-tests/test-on-hosts-<id>/`) with
   the record `cmeta-test.json` of the task test-session (`"type": "test-on-hosts"`, the commands as `why`, the AI run

@@ -1,0 +1,29 @@
+artifact: ed219f67778c44f9
+category: tool,c393ba5c6fa14f66
+authors: Grigori Fursin
+creation_timestamp: '2026-12-13T13:27:17.700842+00:00'
+desc: "Far Manager, the two-panel file manager of Windows: detected where its installer puts it, installed with winget."
+generator:
+  method: agent
+  agent: Claude Code 2.1.341
+  via: cmeta 0.47.0
+  cmeta_task: run-ai
+  harness: claude
+  ai_run:
+    project: cc4b49b688493a7f::5e1b787a2f2a4549
+    conversation: 20261213-134816
+    run: 20261213-134816
+  by: Grigori Fursin
+last_update_timestamp: '2026-12-13T13:27:57.311586+00:00'
+last_generator:
+  method: agent
+  agent: Claude Code 2.1.341
+  via: cmeta 0.47.0
+  cmeta_task: run-ai
+  harness: claude
+  ai_run:
+    project: cc4b49b688493a7f::5e1b787a2f2a4549
+    conversation: 20261213-134816
+    run: 20261213-134816
+  by: Grigori Fursin
+  date: '2026-12-13'
