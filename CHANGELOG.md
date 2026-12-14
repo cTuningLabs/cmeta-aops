@@ -2,7 +2,7 @@
 
 All notable changes to cMeta AOps are documented here, newest first.
 
-## DEV VERSION (0.89.0.1)
+## 0.90.0
 - **The default AI gateway and a project's gateway survive a rename of the gateway.** `cx ai.gateway default <alias>`
   writes `<alias>,<UID>` into `config::default` (`run_ai_gateway_name`, `run_ai_gateway_<harness>`), and run-ai
   records `run_ai_config.gateway` of a project the same way; both are found again by the UID (set-ai-gateway, `pick`,
