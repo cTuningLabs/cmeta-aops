@@ -4030,6 +4030,7 @@ class Category(InitCategory):
         full=False,         # with incremental: a new full archive (a new chain) now
         protect=None,       # the key the archive is locked for (a key of cx protection.key) instead of the block's; no: not locked
         check=None,         # no: the new archive is not read back; it is recorded as not checked and the older archives stay
+        verify=None,        # the same word as --check (what the /backups page calls it): --verify=no
     ):
         """
         Archive a host as one dated file on this machine's backup drives, the way the "archive:" block of its
@@ -4052,7 +4053,7 @@ class Category(InitCategory):
         the new one. A line every 10 s: what was read of the estimated size, the speed, the time left. Each step says
         its number first ("step 2 of 4: ..."), and the check and the copies have their own share done and time left.
 
-        --check=no: the new archive is not read back (the longest step after the stream on a slow drive). It is
+        --check=no (or --verify=no, the same word): the new archive is not read back (the longest step after the stream on a slow drive). It is
         recorded as not checked, and the older archives of the host stay on every drive beside it - an archive
         nobody read back never replaces one that was. The copies to the next drives are still compared by sha256.
 
@@ -4078,13 +4079,22 @@ class Category(InitCategory):
         con = ctx['control'].get('con', False)
         if not arg1:
             return self.cm.error('which host? cx host archive <host> [--dry_run] [--to=BACKUP1,BACKUP2] [--copy_only]')
-        # --check=no (typed by the command line as False, or the word itself): the read-back of the new archive is left out
-        if check is None or check is True or str(check).strip().lower() in ('', 'yes', 'true', '1', 'on'):
-            no_check = False
-        elif check is False or str(check).strip().lower() in ('no', 'false', '0', 'off'):
-            no_check = True
-        else:
-            return self.cm.error(f'--check is yes or no (not {check!r})')
+        # --check=no (typed by the command line as False, or the word itself): the read-back of the new archive is left out.
+        # --verify is the same word (2026-12-14: what the /backups page calls it, the common name in backup programs)
+        def said_no(word):
+            # -> True (no), False (yes or not said), None (neither)
+            if word is None or word is True or str(word).strip().lower() in ('', 'yes', 'true', '1', 'on'):
+                return False
+            if word is False or str(word).strip().lower() in ('no', 'false', '0', 'off'):
+                return True
+            return None
+        no_check, no_verify = said_no(check), said_no(verify)
+        for word, said in ((check, no_check), (verify, no_verify)):
+            if said is None:
+                return self.cm.error(f'--check (--verify) is yes or no (not {word!r})')
+        if check is not None and verify is not None and no_check != no_verify:
+            return self.cm.error(f'--check and --verify are the same word: say one (not {check!r} and {verify!r})')
+        no_check = no_check or no_verify
         r = self._archive_host(ctx, arg1, project=project)
         if self.cm.catch_error(r): return r
         h = r['host']

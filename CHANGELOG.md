@@ -16,7 +16,8 @@ All notable changes to cMeta AOps are documented here, newest first.
   archive is recorded as not checked (`checked: false`, `not_checked` in its `.json`, in the run and in the answer) and
   the older archives of the host stay on every drive beside it, so an archive nobody read back never replaces one
   that was. The copies are still compared by their sha256. A machine that archives itself is given the word; a word
-  other than yes or no is refused. The line after the stream says "checking it" only when it checks.
+  other than yes or no is refused. The line after the stream says "checking it" only when it checks. `--verify=no` is
+  the same word as `--check=no` (what the /backups page calls it, the common name in backup programs).
   `category/host/api/v1.py`, its README; four tests in `tests/cmeta_aops_basic_tests/test_host_archive.py`.
 - **lock-file: a lock with no `--key` is for the default key to lock for, when the machine says one.** cMeta after 0.48.0
   keeps a key to lock for apart from who I am (`cx protection.key lock_for <key>`: `protection_lock_for` of the

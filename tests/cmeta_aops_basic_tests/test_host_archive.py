@@ -1269,7 +1269,7 @@ def test_check_no_keeps_the_older_archives_and_each_step_says_its_number(host, t
 
     # a word that is neither yes nor no is refused before anything is read
     r = host.archive_(quiet, arg1='vm-a', check='maybe')
-    assert r['return'] > 0 and '--check is yes or no' in r['error'] and not folder['X1'].exists(), r
+    assert r['return'] > 0 and '--check (--verify) is yes or no' in r['error'] and not folder['X1'].exists(), r
 
     # ---- a run as before: checked, copied, the older archives (none yet) pruned
     r = host.archive_(quiet, arg1='vm-a')
@@ -1324,3 +1324,13 @@ def test_a_machine_that_archives_itself_is_given_check_no(host, monkeypatch):
     assert seen['words'].startswith('cx host archive vm-a ') and ' --check=no' in seen['words'], seen
     host.archive_({'control': {'con': False}}, arg1='vm-a')
     assert '--check' not in seen['words'], 'no word given, none passed: an older cMeta AOps there is asked as before'
+
+    # --verify is the same word (what the /backups page calls it); both said and different: refused
+    assert host.archive_({'control': {'con': False}}, arg1='vm-a', verify='no')['return'] == 0 and ' --check=no' in seen['words']
+    assert host.archive_({'control': {'con': False}}, arg1='vm-a', verify=False, check=False)['return'] == 0
+    r = host.archive_({'control': {'con': False}}, arg1='vm-a', verify='no', check='yes')
+    assert r['return'] > 0 and 'same word' in r['error'], r
+    # two spellings of the same answer are one answer
+    assert host.archive_({'control': {'con': False}}, arg1='vm-a', verify='false', check='no')['return'] == 0
+    r = host.archive_({'control': {'con': False}}, arg1='vm-a', verify='maybe')
+    assert r['return'] > 0 and '--check (--verify) is yes or no' in r['error'], r
