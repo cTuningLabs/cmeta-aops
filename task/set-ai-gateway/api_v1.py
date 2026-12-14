@@ -8,6 +8,8 @@ tool's own login - and, for a gateway, asks the ai.gateway category what the har
 extra words, the model). Never cached: a key passes through its result, into the environment of the harness only.
 """
 
+import re
+
 from task_c36be4b9314a45e0.api.ctask import InitCTask
 
 CONFIG_CATEGORY = 'config,cc6bfe174be847ed'
@@ -45,6 +47,22 @@ class CTask(InitCTask):
             return cfg if isinstance(cfg, dict) else {}
         except Exception:
             return {}
+
+    def _found(self, name):
+        """A gateway name as it is kept or given (alias,UID, or an alias) -> (its alias of today, its UID) through the
+        ai.gateway category (found by the UID when the name carries one), or None when it names no gateway here -
+        or more than one, or another gateway than the UID it carries."""
+        try:
+            r = self.cm.access({'category': GATEWAY_CATEGORY, 'command': 'list', 'arg1': name, 'con': False})
+        except Exception:
+            return None
+        rows = (r.get('gateways') or []) if r.get('return', 1) == 0 else []
+        if len(rows) != 1 or not rows[0].get('alias') or not rows[0].get('uid'):
+            return None
+        uid = str(name).rpartition(',')[2].strip().lower() if ',' in str(name) else ''
+        if re.fullmatch(r'[0-9a-f]{16}', uid) and uid != str(rows[0]['uid']).lower():
+            return None
+        return rows[0]['alias'], rows[0]['uid']
 
     def choose(self, harness, gateway = '', gw = '', ln = False, project = '', recorded = ''):
         """-> (the gateway alias or 'login', how it was chosen, an error or ''). The order: a flag, what the project
@@ -118,6 +136,14 @@ class CTask(InitCTask):
         if how == 'config %s' % CONFIG_ON:
             out['general'] = True
         if choice == LOGIN or not connect:
+            if choice != LOGIN:
+                # a gateway kept as alias,UID (config::default, a project's run_ai_config - 2026-12-14) is found by its
+                # UID: the answer names it as it is called today ('gateway') and as it is kept ('gateway_ref'); one
+                # that names no gateway here is given as it is written (the caller says so)
+                found = self._found(choice)
+                if found:
+                    out.update(gateway=found[0], gateway_ref='%s,%s' % found)
+                    choice = found[0]
             if con:
                 print('AI gateway: %s (%s)' % (choice, how))
             return out
@@ -127,6 +153,11 @@ class CTask(InitCTask):
                             'model': model, 'con': False})
         if r.get('return', 1) > 0:
             return self.cm.error('gateway "%s" for %s: %s' % (choice, harness, r.get('error', 'cannot connect')))
+        # the gateway as it is called today (connect found it by the UID of an alias,UID), and as it is kept
+        if r.get('gateway'):
+            choice = out['gateway'] = r['gateway']
+            if r.get('uid'):
+                out['gateway_ref'] = '%s,%s' % (r['gateway'], r['uid'])
         # own_login: the gateway is a pass-through for the harness's own account - a login run in all but its address
         for k in ('env', 'args', 'model', 'wire', 'notes', 'opencode_config', 'claude_settings', 'base_url', 'provided_by',
                   'own_login'):

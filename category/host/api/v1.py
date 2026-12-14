@@ -4428,6 +4428,7 @@ class Category(InitCategory):
             # is named (cx host archives <it>), else only said
             if block['on_host'] and not self._here(h):
                 entry = {'host': h['alias'], 'address': self._address_text(h), 'machine': h['desc'].get('machine'),
+                         **self._archive_ids(h),
                          'paths': block['paths'], 'exclude': block['exclude'], 'to': block['to'], 'keep': block['keep'],
                          'every': block['every'], 'every_seconds': _every_seconds(block['every']), 'archives': {},
                          'incremental': block['incremental'], 'full_every': block['full_every'], 'on_host': True,
@@ -4478,6 +4479,7 @@ class Category(InitCategory):
                     found[d] = items
             mine = [x for x in runs if x.get('host') == h['alias']]
             hosts.append({'host': h['alias'], 'address': self._address_text(h), 'machine': h['desc'].get('machine'),
+                          **self._archive_ids(h),
                           'paths': block['paths'], 'exclude': block['exclude'], 'to': block['to'], 'keep': block['keep'],
                           'every': block['every'], 'every_seconds': _every_seconds(block['every']), 'archives': found,
                           'last_run': mine[-1] if mine else None,
@@ -4528,6 +4530,12 @@ class Category(InitCategory):
 
     # ------------------------------------------------------------ archive helpers
     ARCHIVE_PART_INHERITS = ('to', 'protect', 'keep', 'every', 'level', 'on_host')
+
+    @staticmethod
+    def _archive_ids(h):
+        """What a page keeps of a row of cx host archives instead of its name (2026-12-14: a host renamed keeps its UID):
+        the UID of the host artifact, and for a part of its archive the host's alias and the part's name."""
+        return {'uid': str(h.get('uid') or ''), 'of': str(h.get('archive_of') or ''), 'part': str(h.get('archive_part') or '')}
 
     def _archive_parts(self, h):
         """The parts of a host's archive (2026-12-12, the owner: a site's state "along" the whole machine, each locked

@@ -1129,5 +1129,8 @@ archive:
     rows = {x['host']: [a['name'] for a in x['archives'].get('X1', [])] for x in r['hosts']}
     assert list(rows) == ['vm-a', 'vm-a-site-state'], rows
     assert rows == {'vm-a': ['vm-a-20261211-1852.tar.zst.locked'], 'vm-a-site-state': ['vm-a-site-state-20261212-0030.tar.zst.locked']}
+    # what a page keeps of a row instead of its name (2026-12-14): the host's UID, and for a part its host and its name
+    ids = {x['host']: (x['uid'], x['of'], x['part']) for x in r['hosts']}
+    assert ids == {'vm-a': (HOST['uid'], '', ''), 'vm-a-site-state': (HOST['uid'], 'vm-a', 'site-state')}, ids
     one = host.archives_({'control': {'con': False}}, arg1='vm-a-site-state')
     assert [x['host'] for x in one['hosts']] == ['vm-a-site-state'] and one['hosts'][0]['every'] == '1d'

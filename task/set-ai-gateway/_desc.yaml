@@ -17,8 +17,10 @@ usage: |
 
   config::default (cx config set default --meta.<key>=<value>):
     run_ai_gateway: true            every run goes through the gateway named below unless a flag or a project says otherwise
-    run_ai_gateway_name: acme       the gateway -gw and run_ai_gateway mean
-    run_ai_gateway_codex: login     per harness: login or an alias (wins over the two keys above)
+    run_ai_gateway_name: acme,<UID> the gateway -gw and run_ai_gateway mean (cx ai.gateway default acme writes it)
+    run_ai_gateway_codex: login     per harness: login or a gateway (wins over the two keys above)
+
+  A gateway is kept as alias,UID and found by its UID: renamed since, it is still the one (a bare alias is read too).
 
 # The keys of config::default this task reads (the usage above).
 
@@ -26,13 +28,15 @@ configs:
   default:
     keys:
       run_ai_gateway_<harness>:
-        desc: 'login or an ai.gateway alias for one harness (claude, codex, opencode, ...): it wins over run_ai_gateway
-          and run_ai_gateway_name; the flags -ln, -gw and --gateway and a project''s ai_gateway win over it'
+        desc: 'login or an ai.gateway (alias,UID - found by its UID; a bare alias is read too) for one harness (claude,
+          codex, opencode, ...): it wins over run_ai_gateway and run_ai_gateway_name; the flags -ln, -gw and --gateway
+          and a project''s ai_gateway win over it'
         example: login
       run_ai_gateway:
         desc: 'true: every run of a harness without a key of its own goes through the gateway run_ai_gateway_name;
           empty or false: the harness''s own login'
         type: yes/no
       run_ai_gateway_name:
-        desc: 'the ai.gateway alias that run_ai_gateway and the flag -gw mean'
-        example: acme
+        desc: 'the ai.gateway that run_ai_gateway and the flag -gw mean, as alias,UID (found by its UID: a gateway
+          renamed since is still the one; a bare alias is read too) - cx ai.gateway default <alias> writes it'
+        example: acme,0123456789abcdef

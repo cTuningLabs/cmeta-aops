@@ -3,6 +3,17 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.89.0.1)
+- **The default AI gateway and a project's gateway survive a rename of the gateway.** `cx ai.gateway default <alias>`
+  writes `<alias>,<UID>` into `config::default` (`run_ai_gateway_name`, `run_ai_gateway_<harness>`), and run-ai
+  records `run_ai_config.gateway` of a project the same way; both are found again by the UID (set-ai-gateway, `pick`,
+  the next run of the project), so a gateway renamed since stays the default and the project's - before, every run
+  that took the default said "cannot connect". A bare alias of before is read as before and written again as
+  `<alias>,<UID>` when `cx ai.gateway default` next shows the default (`converted`); a gateway that is gone is an
+  error as before, never another gateway that took its alias (`gone`). set-ai-gateway names the gateway as it is
+  called today (`gateway`) and as it is kept (`gateway_ref`); `connect` returns the gateway's `uid`. `cx host archives`
+  gives each row the host's `uid`, and for a part of an archive its host (`of`) and its `part`, for a page to keep
+  instead of the row's name. `category/ai.gateway/`, `task/set-ai-gateway/`, `task/run-ai/`, `category/host/`; five
+  tests (`test_ai_gateway_kept_by_uid.py`) and two changed.
 - **lock-file: a key renamed since keeps its old name working.** `cx protection.key rename` keeps a key's UID; a
   name written before - `<alias of before>,<UID>` in `--key`, a host's `protect:`, `--identity` or the identity of
   the default config - names the same key now, found by the UID it carries (`keys_named()`); before, a lock said

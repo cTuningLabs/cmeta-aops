@@ -39,7 +39,10 @@ cx ai.gateway pick --harness=claude                   # the gateways Claude Code
 ```
 
 The default lives in `config::default` (`run_ai_gateway`, `run_ai_gateway_name`, and `run_ai_gateway_<harness>` for a
-harness that has its own): `default` writes those keys and nothing else. A run takes it only when nothing closer
+harness that has its own): `default` writes those keys and nothing else. A gateway is kept there as `<alias>,<UID>`
+and found again by its UID, so a gateway renamed since stays the default (a bare alias written before 2026-12-14 is
+read too, and written again as `<alias>,<UID>` when `default` next shows it; one that names no gateway here is said,
+and a run that takes it stops). A run takes it only when nothing closer
 says otherwise - a flag, what its project ran with last, what its project declares. `--unset` never removes a key
 that pins a harness to its login. `pick` is for a person at a terminal: a run nobody watches names its gateway.
 

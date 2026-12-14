@@ -167,30 +167,33 @@ def test_this_machine_default_is_shown_set_and_removed(cm, tmp_path):
                    'meta': {k: '' for k in before}}) if before else None
         name = gateway(cm, tmp_path, 'gw-' + uuid.uuid4().hex[:8])
         other = gateway(cm, tmp_path, 'gw-' + uuid.uuid4().hex[:8])
+        # what is kept is alias,UID (2026-12-14); what is shown is the alias
+        name_ref, other_ref = ref_of(cm, name), ref_of(cm, other)
 
         r = default()
         assert r['return'] == 0 and r['default'] == '' and r['harness'] == {} and config() == {}
 
         r = default(arg1=name)
-        assert r['return'] == 0 and r['default'] == name and r['written'] == {'run_ai_gateway': True, 'run_ai_gateway_name': name}
-        assert config() == {'run_ai_gateway': True, 'run_ai_gateway_name': name}
+        assert r['return'] == 0 and r['default'] == name and r['written'] == {'run_ai_gateway': True, 'run_ai_gateway_name': name_ref}
+        assert r['ref'] == name_ref and config() == {'run_ai_gateway': True, 'run_ai_gateway_name': name_ref}
         # the task that chooses reads the same keys
         r = cm.access({'category': 'task', 'command': 'run', 'arg1': 'set-ai-gateway', 'harness': 'claude', 'connect': False, 'con': False, 'quiet': True})
         assert r['return'] == 0 and r['gateway'] == name and r['how'] == 'config run_ai_gateway'
 
         # a harness without a key of its own: the general default changes; with one: that key
         r = default(arg1=other, harness='codex')
-        assert r['written'] == {'run_ai_gateway': True, 'run_ai_gateway_name': other}
+        assert r['written'] == {'run_ai_gateway': True, 'run_ai_gateway_name': other_ref}
         cm.access({'category': 'config', 'command': 'set', 'arg1': 'default', 'meta': {'run_ai_gateway_codex': 'login'}, 'con': False})
         r = default(arg1=name, harness='codex')
-        assert r['written'] == {'run_ai_gateway_codex': name} and r['harness'] == {'codex': name} and r['default'] == other
+        assert r['written'] == {'run_ai_gateway_codex': name_ref} and r['harness'] == {'codex': name} and r['default'] == other
+        assert r['refs'] == {'codex': name_ref} and r['ref'] == other_ref
 
         # what is no gateway of this machine is refused, and "login" is no gateway
         assert default(arg1='no-such-gateway-' + uuid.uuid4().hex[:6])['return'] > 0
         r = default(arg1='login')
         assert r['return'] > 0 and '--unset' in r['error']
         assert default(arg1=name, unset=True)['return'] > 0
-        assert config()['run_ai_gateway_name'] == other
+        assert config()['run_ai_gateway_name'] == other_ref
 
         # --unset: the default goes, and the harness's own key when it names a gateway ...
         r = default(unset=True, harness='codex')
@@ -208,6 +211,13 @@ def test_this_machine_default_is_shown_set_and_removed(cm, tmp_path):
             cm.access({'category': 'config', 'command': 'unset', 'arg1': 'default', 'meta': {k: '' for k in left}, 'con': False})
         if before:
             cm.access({'category': 'config', 'command': 'set', 'arg1': 'default', 'meta': before, 'con': False})
+
+
+def ref_of(cm, name):
+    """alias,UID of a gateway of the test home."""
+    r = cm.access({'category': 'ai.gateway', 'command': 'find', 'arg1': name, 'con': False})
+    assert r['return'] == 0 and len(r['artifacts']) == 1, r
+    return '%s,%s' % (name, r['artifacts'][0]['cmeta_ref_parts']['artifact_uid'])
 
 
 def test_the_gateways_to_choose_from(cm, tmp_path, monkeypatch, capsys):
