@@ -14,7 +14,12 @@ cx task run lock-file <name>.locked --action=unlock      unlock it with my own k
 cxt unlock-file <name>.locked                            the same, the short way (the task unlock-file, 2026-12-11)
 cxt lock-file D:\backups\*.tar.zst --key=<key>           several files: a wildcard, or the names one after the other
 cxt unlock-file D:\backups\*.locked                      several locked files, ONE passphrase for all of them
+cxt unlock-file <name>.locked --repeat=5                 a passphrase mistyped is asked again: 5 times in all (3 without it)
 ```
+
+A passphrase typed at the console that does not open the key is asked again - three times in all, or as many as
+`--repeat` says (cMeta 0.48.1 or newer asks again; an older one asks once and refuses `--repeat`). One from
+`--passphrase_file` or `--passphrase_env` is tried once.
 
 `cxt lock-file ...` is the same as `cx task run lock-file ...`. What the task says is its own answer, in plain lines
 - no `cMeta info:` in front (2026-12-12); a warning begins with `WARNING:`.

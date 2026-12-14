@@ -738,6 +738,43 @@ def test_the_short_way_unlock_file(home):
     assert code != 0 and 'which file?' in out
 
 
+def test_a_passphrase_typed_at_the_console_gets_three_tries_and_repeat_says_how_many(home, monkeypatch):
+    """cMeta 0.48.1 (2026-12-15): a passphrase typed at the console that does not open the key is asked again,
+    three times in all by default; --repeat says how many. The console is a stand-in. Skipped with an older engine."""
+    typed, prompts = [], []
+
+    def read(prompt = '', **more):
+        prompts.append(prompt)
+        if not typed:
+            raise EOFError('nothing more was typed')
+        return typed.pop(0)
+
+    monkeypatch.setattr(home.cm.utils.sys, 'console_input', lambda: True)
+    monkeypatch.setattr(home.cm.utils.sys, 'read_hidden', read)
+    path = home.file(b'tries\n' * 100)
+    locked = L.lock(home.cm, path, 'ana-key')['locked']
+
+    typed[:] = ['a wrong made-up phrase', PHRASES['ana-key']]
+    try:
+        L.unlock(home.cm, locked, identity = 'ana-key', to = path + '.1', ask = True)
+    except L.Failed as e:
+        if len(prompts) == 1 and 'tries' not in str(e):
+            pytest.skip('an engine that asks a passphrase once (before cMeta 0.48.1)')
+        raise
+    assert len(prompts) == 2 and open(path + '.1', 'rb').read() == b'tries\n' * 100
+
+    prompts.clear()
+    typed[:] = ['a wrong made-up phrase', PHRASES['ana-key']]
+    with pytest.raises(L.Failed) as e:
+        L.unlock(home.cm, locked, identity = 'ana-key', to = path + '.2', ask = True, repeat = 1)
+    assert len(prompts) == 1 and not os.path.exists(path + '.2') and 'does not open' in str(e.value)
+
+    prompts.clear()
+    typed[:] = ['wrong'] * 4 + [PHRASES['ana-key']]
+    made = L.unlock_many(home.cm, [locked], identity = 'ana-key', overwrite = True, ask = True, repeat = '5')
+    assert len(prompts) == 5 and made['with'].startswith('ana-key')
+
+
 ############################################################ several files (2026-12-12)
 
 def test_several_files_by_a_wildcard_locked_then_unlocked_by_their_names(home):

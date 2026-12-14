@@ -261,14 +261,17 @@ class Engine:
         except Exception as e:
             raise Failed('no libsodium for this Python (%s): cx protection check says what gives one' % e)
 
-    def private_half(self, person, passphrase_file = None, passphrase_env = None, ask = False):
-        """The private half of a person's key, opened by the engine (which asks the passphrase when it may)."""
+    def private_half(self, person, passphrase_file = None, passphrase_env = None, ask = False, repeat = None):
+        """The private half of a person's key, opened by the engine (which asks the passphrase when it may; typed at the
+        console, again when it does not open: `repeat` times in all, the engine's 3 without it - cMeta 0.48.1+)."""
         got = {}
         p = {'category': KEYS, 'command': 'open', 'arg1': person, 'into': got, 'ask': bool(ask), 'con': False}
         if passphrase_file:
             p['passphrase_file'] = passphrase_file
         if passphrase_env:
             p['passphrase_env'] = passphrase_env
+        if repeat not in (None, ''):
+            p['repeat'] = repeat                              # only when said: an engine before 0.48.1 has no such word
         # the passphrase asked at the console stands apart: an empty line before and after it (2026-12-12, the owner)
         asking = bool(ask) and not passphrase_file and not passphrase_env
         if asking:
@@ -595,10 +598,10 @@ class Opener:
         t = self._team_box(description)
         return t[0]['name'] if t else ''
 
-    def open(self, passphrase_file = None, passphrase_env = None, ask = False):
+    def open(self, passphrase_file = None, passphrase_env = None, ask = False, repeat = None):
         """The private half, opened by the engine (which asks the passphrase when it may) and kept until forget()."""
         self.P, self.sodium = self.engine.sealing()
-        self._private = self.engine.private_half(self.person['name'], passphrase_file, passphrase_env, ask)
+        self._private = self.engine.private_half(self.person['name'], passphrase_file, passphrase_env, ask, repeat)
 
     def key_of(self, description):
         """The key of one locked file, from the box that was sealed for this person."""
@@ -822,7 +825,7 @@ def unlock_target(path, d, to = None):
 
 
 def unlock(cm, path, identity = None, to = None, overwrite = False, passphrase_file = None, passphrase_env = None,
-           ask = False, say = None, now = time.monotonic, bar = False, opener = None):
+           ask = False, say = None, now = time.monotonic, bar = False, opener = None, repeat = None):
     """Unlock a locked file with a person's own key. Returns what was made; raises Failed. The locked file stays.
     The file is one line: after 3 s how far it is - by what is read of the locked file, so a file locked as a
     stream (the size of its content unknown) shows it too: a bar at a console (`bar`), else a line by `say` every
@@ -847,7 +850,7 @@ def unlock(cm, path, identity = None, to = None, overwrite = False, passphrase_f
         raise Failed('%s is there already (--overwrite replaces it)' % made)
 
     if mine:
-        opener.open(passphrase_file, passphrase_env, ask)
+        opener.open(passphrase_file, passphrase_env, ask, repeat)
     P, sodium = opener.P, opener.sodium
     try:
         file_key = opener.key_of(d)
@@ -955,7 +958,7 @@ def lock_many(cm, sources, key, keep = False, overwrite = False, say = None, now
 
 
 def unlock_many(cm, paths, identity = None, overwrite = False, passphrase_file = None, passphrase_env = None,
-                ask = False, say = None, now = time.monotonic, bar = False):
+                ask = False, say = None, now = time.monotonic, bar = False, repeat = None):
     """Unlock several locked files with a person's own key and ONE passphrase, each beside itself.
 
     Checked before the passphrase is asked: each is a locked file, locked for this person, its output is not there
@@ -984,7 +987,7 @@ def unlock_many(cm, paths, identity = None, overwrite = False, passphrase_file =
     if problems:
         raise Failed('nothing was unlocked, no passphrase was asked: %s' % '; '.join(problems))
 
-    opener.open(passphrase_file, passphrase_env, ask)
+    opener.open(passphrase_file, passphrase_env, ask, repeat)
     done, failed = [], []
     try:
         for p in paths:

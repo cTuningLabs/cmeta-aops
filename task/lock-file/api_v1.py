@@ -248,6 +248,7 @@ class CTask(InitCTask):
             overwrite: bool = False,   # Replace an output that is there.
             passphrase_file: str = '', # unlock: a file whose first line is the passphrase of my key (a test, a script).
             passphrase_env: str = '',  # unlock: the environment variable that holds it.
+            repeat: str = '',          # unlock: how many times the passphrase typed at the console is asked when it does not open (cMeta's 3 without it; cMeta 0.48.1+).
             unparsed = None,
             **more                     # arg3, arg4, ...: further names (what a shell makes of a wildcard)
     ):
@@ -433,14 +434,14 @@ class CTask(InitCTask):
                     print('%d locked files to unlock' % len(paths))
                 r = L.unlock_many(self.cm, paths, identity = identity or None, overwrite = bool(overwrite),
                                   passphrase_file = passphrase_file or None, passphrase_env = passphrase_env or None,
-                                  ask = bool(con and not quiet), say = say, bar = bar)
+                                  ask = bool(con and not quiet), say = say, bar = bar, repeat = repeat or None)
                 if con:
                     print('  with %s; the locked files stay' % r['with'])
                 return self._many(r, 'unlocked', len(paths))
 
             r = L.unlock(self.cm, paths[0], identity = identity or None, to = to or None, overwrite = bool(overwrite),
                          passphrase_file = passphrase_file or None, passphrase_env = passphrase_env or None,
-                         ask = bool(con and not quiet), say = say, bar = bar)
+                         ask = bool(con and not quiet), say = say, bar = bar, repeat = repeat or None)
             if con:
                 print('  with %s; the locked file stays' % r['with'])
             return dict({'return': 0}, **r)

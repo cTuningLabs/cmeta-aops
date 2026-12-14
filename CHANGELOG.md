@@ -3,6 +3,14 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## 0.91.0
+- **lock-file `--repeat=<n>`: a passphrase mistyped at the console is asked again.** cMeta 0.48.1 asks a passphrase
+  typed at the console three times in all when it does not open the key; `--repeat` of an unlock (one file or
+  several) says how many. Without it nothing changes for an older engine; with it an engine before 0.48.1 refuses the
+  word. `task/lock-file/`; one test (skipped with an engine that asks once).
+- **A password-protected secret sealed with an `à` in its password still opens.** On Windows cMeta before 2026-12-15
+  left out every `à` typed at its masked prompt with the key after it; cMeta 0.48.1 keeps it. `cx secret run` and
+  `check --unlock` try the password typed today and then as it was kept then (the engine's `hidden_as_before`), with
+  a warning. `category/secret/`; one test (skipped with an engine before 0.48.1).
 - **tool/swaks and tool/perl: swaks, the "Swiss Army Knife for SMTP", on Windows, Linux and macOS.**
   `cx tool run swaks -- --server <host>:587 --tls --auth LOGIN --auth-user <user> --from ... --to ...` tests a mail
   service by hand (STARTTLS, AUTH, any header and body). The pinned swaks release (its SHA-256 in `_desc.yaml`) is
