@@ -166,8 +166,8 @@ def keys_named(rows, name, kind = None):
 
     A key keeps its UID when it gets a new name (cx protection.key rename), and the engine finds it by that UID.
     A name written before the rename - "<alias of before>,<UID>" in a host's `protect:`, a script's --key, the
-    --identity of a command or the identity said by the default config - names the same key, found here by the
-    UID it carries (2026-12-13). A name without a UID is never matched that way."""
+    --identity of a command, the identity or the key to lock for said by the default config - names the same key,
+    found here by the UID it carries (2026-12-13). A name without a UID is never matched that way."""
     name = str(name or '').strip()
     rows = [k for k in rows if kind is None or k.get('kind') == kind]
     hits = [k for k in rows if name in (k['name'], k['name'].rsplit(',', 1)[0], uid_of(k['name']))]
@@ -233,6 +233,15 @@ class Engine:
         has today when it was renamed since it was said: the engine's identity_now)."""
         r = self.status()
         return list(r.get('keys') or []), str(r.get('identity_now') or r.get('identity') or '')
+
+    @staticmethod
+    def lock_for(status):
+        """(the default key to lock FOR, what says it) from an answer of status(): protection_lock_for of the default
+        config, which `cx protection.key lock_for <key>` writes as alias,UID (2026-12-14, D454) - under the name the
+        key has today when it was renamed since (the engine's lock_for_now). ('', '') when none is said, or with an
+        engine that does not know it: then a lock with no --key is for who I am, as before."""
+        name = str(status.get('lock_for_now') or status.get('lock_for') or '').strip()
+        return (name, str(status.get('lock_for_from') or 'the key protection_lock_for of the default config')) if name else ('', '')
 
     def sealing(self):
         """(the code of the category protection, its libsodium)."""

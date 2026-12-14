@@ -3,6 +3,18 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.90.0.1)
+- **lock-file: a lock with no `--key` is for the default key to lock for, when the machine says one.** cMeta after 0.48.0
+  keeps a key to lock for apart from who I am (`cx protection.key lock_for <key>`: `protection_lock_for` of the
+  default config, as `alias,UID`) - a person's or a team's key, such as a team held by one's own key and a recovery
+  key. A lock with no `--key` takes, in this order: `--identity` on the command, the key to lock for, who I am - and
+  its warning says which ("the key to lock for on this machine, said by ..."). A team's key is locked for its holders
+  and for the team itself, as with `--key=<team>`; a team without its public half, for its holders. The key is found
+  by its UID: renamed since, it is the same key; another key that took its old alias is not. One that is no key of
+  this machine refuses the lock and locks nothing - never for who I am instead. `cxt list-keys` shows it under
+  `Default key to lock for:` with what it means here, marks its line, and `--key` alone offers it as `0)`; the answer
+  of a lock with no `--key` gains `default_key` and `default_key_from`, that of `--action=keys` `lock_for` and
+  `lock_for_from`. The default key of the listing is found by the UID its name carries. With an engine without it,
+  or with none said, nothing changes. `task/lock-file/` (`task/list-keys/` shows it); four tests.
 - **lock-file: a file locked for a team is sealed for the team itself too, so a holder given the team's key later
   opens it.** A team made by cMeta 0.48 or newer keeps its public half: `lock` writes, after each holder's box, one box
   for that half (`kind: team` in the description, with the fingerprint of the half), and locks for a team whose public

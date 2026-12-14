@@ -1176,3 +1176,195 @@ def test_the_listing_says_a_team_sealed_for_itself():
     rows = [x for x in listing()(keys, 'ana-key,1111111111111111', 'the default config') if x.startswith('* crew-key')]
     assert rows == ['* crew-key,2222222222222222 : team "A crew" (a file locked for it opens for: ana-key; and for the team itself '
                     '(its public half is here): a holder given its key later opens it too)'], rows
+
+
+############################################################ the default key to lock for (2026-12-14, D454)
+
+LOCK_FOR = 'the key protection_lock_for of the default config'
+IDENTITY = 'the key protection_identity of the default config'
+
+
+def needs_lock_for(home):
+    r = home.cm.access({'category': L.KEYS, 'command': 'lock_for', 'con': False})
+    if not isinstance(r, dict) or r.get('return', 1) > 0:
+        pytest.skip('this engine has no key to lock for (cx protection.key lock_for: a cMeta newer than 0.48.0)')
+
+
+def key_name(home, alias):
+    return [k['name'] for k in L.Engine(home.cm).keys()[0] if k['name'].startswith(alias + ',')][0]
+
+
+def test_the_listing_says_the_default_key_to_lock_for():
+    f = pure()
+    keys = [{'name': 'ana-key,1111111111111111', 'kind': 'person', 'who': 'Ana', 'opens_for': ['ana-key,1111111111111111'], 'private_here': True},
+            {'name': 'away-key,2222222222222222', 'kind': 'person', 'who': '', 'opens_for': ['away-key,2222222222222222'], 'private_here': False},
+            {'name': 'crew-key,3333333333333333', 'kind': 'team', 'who': 'A crew', 'opens_for': ['ana-key,1111111111111111'],
+             'not_here': [], 'itself': True},
+            {'name': 'old-crew,5555555555555555', 'kind': 'team', 'who': 'Another crew', 'opens_for': ['ana-key,1111111111111111'],
+             'not_here': [], 'itself': False}]
+    me, crew = 'ana-key,1111111111111111', 'crew-key,3333333333333333'
+
+    # none said: the lines of before
+    assert f['keys_listing'](keys, me, IDENTITY) == f['keys_listing'](keys, me, IDENTITY, '', '')
+    assert not any('to lock for' in x for x in f['keys_listing'](keys, me, IDENTITY))
+
+    lines = f['keys_listing'](keys, me, IDENTITY, crew, LOCK_FOR)
+    assert lines[2] == 'Default key: ' + me and lines[4] == '  cxt unlock-file opens with it (a lock with no --key is for the default key to lock for, below)'
+    i = lines.index('Default key to lock for: ' + crew)
+    assert lines[i + 1:i + 4] == ['  said by %s:' % LOCK_FOR, '  cxt lock-file and cx protection encode lock for it when no --key is given',
+                                  '  another one: cx protection.key lock_for <key>; none (lock for who I am): cx protection.key lock_for --unset']
+    rows = [x for x in lines if x.startswith('* ')]
+    assert rows[0].endswith('  <- the default key') and rows[2].endswith('  <- the default key to lock for'), rows
+    assert not rows[1].endswith('key') and not rows[3].endswith('for'), rows
+
+    # a name said before a rename: found by the UID it carries; an alias alone that another key took is that other key
+    lines = f['keys_listing'](keys, me, IDENTITY, 'old-crew,3333333333333333', LOCK_FOR)
+    assert 'Default key to lock for: ' + crew in lines and [x for x in lines if x.startswith('* ')][2].endswith('<- the default key to lock for')
+    assert f['_default_row'](keys, 'old-crew,3333333333333333')['name'] == crew
+    assert f['_default_row'](keys, 'old-crew')['name'] == 'old-crew,5555555555555555'
+
+    # gone: said, marked nowhere, nothing else taken in its place
+    lines = f['keys_listing'](keys, me, IDENTITY, 'gone-key,4444444444444444', LOCK_FOR)
+    assert 'Default key to lock for: gone-key,4444444444444444' in lines
+    assert '  NOT a key of this machine: a lock with no --key is refused - nothing is locked for another key instead' in lines
+    assert not any(x.endswith('<- the default key to lock for') for x in lines)
+
+    # a team without its public half here, a person whose private half is elsewhere, the same key as who I am
+    assert any(x.startswith('  no public half of this team is here: cxt lock-file locks for its holders') and 'old-crew,5555555555555555' in x
+               for x in f['keys_listing'](keys, me, IDENTITY, 'old-crew,5555555555555555', LOCK_FOR))
+    assert '  its private half is NOT here: a file locked for it does not unlock on this machine' in f['keys_listing'](keys, me, IDENTITY, 'away-key', LOCK_FOR)
+    lines = f['keys_listing'](keys, me, IDENTITY, me, LOCK_FOR)
+    assert [x for x in lines if x.startswith('* ')][0].endswith('  <- the default key, and the default key to lock for')
+
+    # --key alone: 0 is what a lock with no --key takes - the key to lock for, also by a name of before
+    for said in (crew, 'old-crew,3333333333333333'):
+        assert f['key_choices'](keys, said)[0] == (0, keys[2])
+    assert [n for n, _ in f['key_choices'](keys, 'gone-key,4444444444444444')] == [1, 2, 3, 4], 'a key that is gone is not replaced by another'
+
+
+def test_a_lock_with_no_key_is_for_the_key_to_lock_for(home):
+    """cx protection.key lock_for <team>: a lock with no --key is for the team (its holders and the team itself), and
+    the warning says it is the key to lock for; --identity, then --key on the command come first; list-keys and
+    --key alone say it; removed, a lock is for who I am again."""
+    needs_lock_for(home)
+    needs_team_pair(home)
+    plug_tasks(home)
+    team, ana = key_name(home, 'example-team-key'), key_name(home, 'ana-key')
+    code, out = home.cx('protection.key', 'lock_for', 'example-team-key')
+    assert code == 0, out
+    try:
+        path = home.file(b'locked for the key to lock for\n' * 100)
+        code, out = home.cx('task', 'run', 'lock-file', path)
+        assert code == 0, out[-800:]
+        assert ('WARNING: the key %s is used by default (the key to lock for on this machine, said by %s): --key=<key> locks for '
+                'another one, --key alone lists the keys to choose from' % (team, LOCK_FOR)) in out, out[-800:]
+        assert 'and for the team %s itself' % team in out
+        d = description(path + '.locked')[0]
+        assert d['for']['key'] == team and [h['key'].split(',')[0] for h in d['holders']] == ['ana-key', 'ben-key', 'example-team-key']
+        made = path + '.ben'
+        assert unlock(home, path + '.locked', 'ben-key', to = made)['with'].startswith('ben-key,') and open(made, 'rb').read() == b'locked for the key to lock for\n' * 100
+
+        # the answer to code names the key taken and what said it
+        r = CMeta(home = home.path).access({'category': 'task', 'command': 'run', 'arg1': 'lock-file', 'target': home.file(b'from code\n'),
+                                            'con': False, 'quiet': True})
+        assert r['return'] == 0 and r['default_key'] == team and r['default_key_from'] == LOCK_FOR and r['for']['key'] == team, r
+
+        # --identity on the command comes first, and --key
+        for words, whose in ((['--identity=ben-key'], 'ben-key'), (['--key=away-key'], 'away-key')):
+            path = home.file(b'named on the command\n' * 100)
+            code, out = home.cx('task', 'run', 'lock-file', path, *words, '-q')
+            assert code == 0, out[-800:]
+            assert description(path + '.locked')[0]['for']['key'].startswith(whose + ','), words
+
+        code, out = home.cx('task', 'run', 'list-keys')
+        assert code == 0 and 'Default key: ' + ana in out and 'Default key to lock for: ' + team in out, out[-1200:]
+        assert '<- the default key to lock for' in out and 'cMeta info' not in out[out.index('Protection keys'):]
+
+        path = home.file(b'never locked: no key was chosen\n' * 10)
+        code, out = home.cx('task', 'run', 'lock-file', path, '--key')
+        assert code != 0 and '  0) %s' % team in out and not os.path.exists(path + '.locked'), out[-800:]
+    finally:
+        code, out = home.cx('protection.key', 'lock_for', '--unset')
+        assert code == 0, out
+
+    # removed: who I am again, as before
+    path = home.file(b'locked for who I am again\n' * 100)
+    code, out = home.cx('task', 'run', 'lock-file', path)
+    assert code == 0 and 'WARNING: the key %s is used by default (who I am on this machine, said by %s)' % (ana, IDENTITY) in out, out[-800:]
+    assert description(path + '.locked')[0]['for']['key'] == ana
+    code, out = home.cx('task', 'run', 'list-keys')
+    assert code == 0 and 'Default key to lock for' not in out and '<- the default key to lock for' not in out, out[-800:]
+
+
+def test_a_renamed_key_to_lock_for_still_locks_and_a_key_that_is_gone_locks_nothing(home):
+    """Names change, UIDs stay: the key to lock for, renamed since, is found by its UID - not the key that took its
+    old alias. Removed, a lock with no --key is refused and nothing is locked, for who I am neither."""
+    needs_lock_for(home)
+    plug_tasks(home)
+    gil = person(home, 'gil-key', 'a made-up phrase for gil')
+    code, out = home.cx('protection.key', 'lock_for', 'gil-key')
+    assert code == 0, out
+    old = key_name(home, 'gil-key')
+    try:
+        code, out = home.cx('protection.key', 'rename', 'gil-key', 'gil-renamed')
+        assert code == 0, out
+        new = key_name(home, 'gil-renamed')
+        code, out = home.cx('protection.key', 'person', 'gil-key', '--who=Another gil (made up)', '--no_passphrase')
+        assert code == 0, out
+        assert key_name(home, 'gil-key') != old
+
+        path = home.file(b'locked for the renamed key\n' * 100)
+        code, out = home.cx('task', 'run', 'lock-file', path)
+        assert code == 0 and 'WARNING: the key %s is used by default (the key to lock for' % new in out, out[-800:]
+        assert description(path + '.locked')[0]['for']['key'] == new
+        out = L.unlock(home.cm, path + '.locked', identity = 'gil-renamed', to = path + '.back', passphrase_file = gil)
+        assert open(path + '.back', 'rb').read() == b'locked for the renamed key\n' * 100
+        code, out = home.cx('task', 'run', 'list-keys')
+        assert code == 0 and 'Default key to lock for: ' + new in out, out[-800:]
+
+        # the key removed: refused by name, the plain file stays, nothing locked for anyone
+        code, out = home.cx('protection.key', 'rm', 'gil-renamed', '--force')
+        assert code == 0, out
+        path = home.file(b'never locked: the key to lock for is gone\n' * 10)
+        code, out = home.cx('task', 'run', 'lock-file', path)
+        assert code != 0 and 'the default key to lock for, %s (said by %s), is not one key of this machine: nothing was locked' % (old, LOCK_FOR) in out, out[-800:]
+        assert 'cx protection.key lock_for --unset' in out and 'WARNING' not in out and os.path.isfile(path) and not os.path.exists(path + '.locked')
+        code, out = home.cx('task', 'run', 'list-keys')
+        assert code == 0 and 'Default key to lock for: ' + old in out and 'NOT a key of this machine: a lock with no --key is refused' in out, out[-800:]
+    finally:
+        code, out = home.cx('protection.key', 'lock_for', '--unset')
+        assert code == 0, out
+
+
+def test_a_team_to_lock_for_without_its_public_half_is_locked_for_its_holders(home):
+    """A team's key of before (no public half): lock-file locks for its holders, as with --key=<that team>."""
+    needs_lock_for(home)
+    plug_tasks(home)
+    code, out = home.cx('protection.key', 'team', 'older-team-key', '--holders+=ana-key', '--holders+=ben-key', '--team=A team of before',
+                        '--out=' + os.path.join(home.files, 'older.vault'))
+    assert code == 0, out
+    path = os.path.join([k['path'] for k in L.Engine(home.cm).keys()[0] if k['name'].startswith('older-team-key,')][0], '_desc.yaml')
+    import yaml
+    with open(path, encoding = 'utf-8') as f:
+        d = yaml.safe_load(f)
+    d.pop('public', None)
+    d.pop('public_fingerprint', None)
+    with open(path, 'w', encoding = 'utf-8', newline = '\n') as f:
+        yaml.safe_dump(d, f, sort_keys = False)
+
+    code, out = home.cx('protection.key', 'lock_for', 'older-team-key')
+    assert code == 0 and 'the task lock-file locks for its holders' in out, out
+    try:
+        team = key_name(home, 'older-team-key')
+        plain = home.file(b'locked for the holders of a team of before\n' * 100)
+        code, out = home.cx('task', 'run', 'lock-file', plain)
+        assert code == 0 and 'WARNING: the key %s is used by default (the key to lock for' % team in out, out[-800:]
+        assert 'itself' not in out
+        d = description(plain + '.locked')[0]
+        assert d['for']['key'] == team and [h['key'].split(',')[0] for h in d['holders']] == ['ana-key', 'ben-key']
+        assert not any(h.get('kind') == 'team' for h in d['holders'])
+        code, out = home.cx('task', 'run', 'list-keys')
+        assert code == 0 and 'no public half of this team is here: cxt lock-file locks for its holders' in out, out[-800:]
+    finally:
+        code, out = home.cx('protection.key', 'lock_for', '--unset')
+        assert code == 0, out
