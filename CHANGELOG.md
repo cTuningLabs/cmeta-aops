@@ -2,7 +2,7 @@
 
 All notable changes to cMeta AOps are documented here, newest first.
 
-## DEV VERSION (0.90.0.1)
+## 0.91.0
 - **tool/swaks and tool/perl: swaks, the "Swiss Army Knife for SMTP", on Windows, Linux and macOS.**
   `cx tool run swaks -- --server <host>:587 --tls --auth LOGIN --auth-user <user> --from ... --to ...` tests a mail
   service by hand (STARTTLS, AUTH, any header and body). The pinned swaks release (its SHA-256 in `_desc.yaml`) is
