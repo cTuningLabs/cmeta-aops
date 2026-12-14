@@ -3,6 +3,16 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.90.0.1)
+- **cx host archive: each step says its number, the check its share done and time left; `--check=no`.** A run names
+  each step when it starts (`step 2 of 4: checking ...`): the stream, the check, and a copy and its read-back per
+  further drive. The check of the new archive - read back to its end, through its lock when it is locked - now says
+  every 10 s, from a thread of its own, the share of the archive's file it has read, the speed and the time left (it
+  said only its entries before, and a large file inside kept it quiet). `--check=no` leaves that read-back out: the
+  archive is recorded as not checked (`checked: false`, `not_checked` in its `.json`, in the run and in the answer) and
+  the older archives of the host stay on every drive beside it, so an archive nobody read back never replaces one
+  that was. The copies are still compared by their sha256. A machine that archives itself is given the word; a word
+  other than yes or no is refused. The line after the stream says "checking it" only when it checks.
+  `category/host/api/v1.py`, its README; four tests in `tests/cmeta_aops_basic_tests/test_host_archive.py`.
 - **lock-file: a lock with no `--key` is for the default key to lock for, when the machine says one.** cMeta after 0.48.0
   keeps a key to lock for apart from who I am (`cx protection.key lock_for <key>`: `protection_lock_for` of the
   default config, as `alias,UID`) - a person's or a team's key, such as a team held by one's own key and a recovery

@@ -383,6 +383,31 @@ class _HashWriter:
         self.f.flush()
 
 
+class _CountingReader:
+    """A file read through: how far into it the reading has come (its position after each read), for the share of an
+    archive that its check has read back. Only read() and close(): what tarfile's stream and the lock's reader use."""
+
+    def __init__(self, f):
+        self.f, self.pos = f, 0
+
+    def read(self, n=-1):
+        b = self.f.read(n)
+        self.pos = self.f.tell()
+        return b
+
+    def close(self):
+        self.f.close()
+
+
+def _archive_check_line(label, seconds, entries, content, done, size, rate):
+    """The progress line of an archive's check (every 10 s): its entries and content so far, and the share of the
+    archive's file read back with the speed and the time left - the /backups page draws its bar from it."""
+    pct = min(100 * done / size, 100) if size else 0
+    eta = _dur_text(max(size - done, 0) / rate) if rate > 0 else '?'
+    return (f'    check {label} {_dur_text(seconds)}: {entries:,} entries, {_size_text(content)} read back; '
+            f'{_size_text(done)} of {_size_text(size)} of the archive ({pct:.0f}%), {_size_text(rate)}/s, ETA {eta}')
+
+
 class _ExactReader:
     """A file read as exactly n bytes, the size tarfile wrote in its header: one that shrank while read (or a part
     that cannot be read) is made up with zeros - GNU tar does the same and warns - and what it grew by waits for the
@@ -4004,6 +4029,7 @@ class Category(InitCategory):
         incremental=None,   # yes / no: increments of a chain (GNU tar --listed-incremental) instead of the block's choice
         full=False,         # with incremental: a new full archive (a new chain) now
         protect=None,       # the key the archive is locked for (a key of cx protection.key) instead of the block's; no: not locked
+        check=None,         # no: the new archive is not read back; it is recorded as not checked and the older archives stay
     ):
         """
         Archive a host as one dated file on this machine's backup drives, the way the "archive:" block of its
@@ -4023,13 +4049,19 @@ class Category(InitCategory):
         over ssh into <drive>\\cmeta-backup\\<host>\\<host>-<YYYYMMDD-HHMM>.tar.zst - no file is made on the host. The
         archive is checked (read through to its end, its entries counted), described in a .json beside it, copied to the
         next drives (checked by their sha256) and the older archives of the host are removed from each drive that holds
-        the new one. A line every 10 s: what was read of the estimated size, the speed, the time left.
+        the new one. A line every 10 s: what was read of the estimated size, the speed, the time left. Each step says
+        its number first ("step 2 of 4: ..."), and the check and the copies have their own share done and time left.
+
+        --check=no: the new archive is not read back (the longest step after the stream on a slow drive). It is
+        recorded as not checked, and the older archives of the host stay on every drive beside it - an archive
+        nobody read back never replaces one that was. The copies to the next drives are still compared by sha256.
 
             cx host archive my-vm --dry_run          # the sizes, the drives found, where it goes; nothing sent
             cx host archive my-vm
             cx host archive my-vm --copy_only        # the newest archive to the drives that were not attached
             cx host archive my-vm --incremental=yes  # the next increment of the chain (or its full archive)
             cx host archive my-vm --incremental=yes --full   # a new chain now
+            cx host archive my-vm --check=no         # not read back: recorded so, the older archives kept
             cx host archives                         # what is where (the drives here, every host's archives)
 
         With "protect: <key>" the stream is sealed as it arrives, for the person whose key is named or for every
@@ -4046,6 +4078,13 @@ class Category(InitCategory):
         con = ctx['control'].get('con', False)
         if not arg1:
             return self.cm.error('which host? cx host archive <host> [--dry_run] [--to=BACKUP1,BACKUP2] [--copy_only]')
+        # --check=no (typed by the command line as False, or the word itself): the read-back of the new archive is left out
+        if check is None or check is True or str(check).strip().lower() in ('', 'yes', 'true', '1', 'on'):
+            no_check = False
+        elif check is False or str(check).strip().lower() in ('no', 'false', '0', 'off'):
+            no_check = True
+        else:
+            return self.cm.error(f'--check is yes or no (not {check!r})')
         r = self._archive_host(ctx, arg1, project=project)
         if self.cm.catch_error(r): return r
         h = r['host']
@@ -4062,7 +4101,7 @@ class Category(InitCategory):
             words = [f'cx host archive {h["alias"]}'] + [f'--{k}={v}' for k, v in (('to', to), ('paths', paths), ('exclude', exclude),
                                                                                   ('keep', keep), ('incremental', incremental),
                                                                                   ('protect', protect)) if v not in (None, '')]
-            words += [w for w, on in (('--dry_run', dry_run), ('--copy_only', copy_only), ('--full', full)) if on]
+            words += [w for w, on in (('--dry_run', dry_run), ('--copy_only', copy_only), ('--full', full), ('--check=no', no_check)) if on]
             if con:
                 print(f'=== {h["alias"]} archives itself onto its own drives: {" ".join(words)}', flush=True)
             return self.run_(ctx, arg1=h.get('archive_of') or h['alias'], arg2=' '.join(words + ['-q']), timeout=None)
@@ -4220,13 +4259,18 @@ class Category(InitCategory):
         deleted = []
         if lock:
             lock.begin({'name': name[:-len(ARCHIVE_LOCKED)], 'kind': 'file'})        # the key of this one archive
+        # the steps of this run, each named with its number when it starts (the /backups page starts its bar again at
+        # each one): the stream, the check, then a copy and its read-back per further drive
+        steps = 1 + (0 if no_check else 1) + 2 * (len(present) - 1)
+        if con:
+            print(f'    step 1 of {steps}: reading on the host and writing {name} on {first}', flush=True)
         if py:
             deleted = _archive_deleted(old, {e[0] for e in walk['entries']}) if plan['level'] > 0 else []
             r = self._archive_stream_py(walk, target + '.part', est['bytes'] if plan['level'] == 0 else 0, con, alias,
-                                        plan['level'], old, deleted, block['level'], lock=lock)
+                                        plan['level'], old, deleted, block['level'], lock=lock, checking=not no_check)
         else:
             r = self._archive_stream(h, block, target + '.part', est['bytes'] if plan['level'] == 0 else 0, con, tools,
-                                     snar=snar, fresh=plan['level'] == 0, lock=lock)
+                                     snar=snar, fresh=plan['level'] == 0, lock=lock, checking=not no_check)
         chained = bool(snar) or (py and block['incremental'])
         run = {'host': alias, 'started': started, 'paths': block['paths'], 'exclude': block['exclude'], 'drives': present,
                'absent': absent, 'estimate': est['bytes'], 'level': plan['level'], 'chain': chain if chained else '',
@@ -4246,7 +4290,16 @@ class Category(InitCategory):
                 print(self._banner(False, f'STATUS: FAILED - {alias}: {r["error"]}'))
             return r
         stream = r
-        check = self._archive_check(target + '.part', con, alias, lock=lock)
+        if no_check:
+            check = {'ok': True, 'entries': None, 'bytes': None, 'checked': False, 'error': '', 'skipped': True}
+            if con:
+                print(f'    not checked (--check=no): {name} is kept as it came; the older archives of {alias} stay beside it',
+                      flush=True)
+        else:
+            if con:
+                print(f'    step 2 of {steps}: checking {name} - read back to its end'
+                      + (' through its lock' if lock else '') + ', its entries counted', flush=True)
+            check = self._archive_check(target + '.part', con, alias, lock=lock)
         if lock:
             lock.forget()                # the key of this archive was in memory until here; its holders open it now
         # tar tells what it read every 10 MiB: a small archive ends before its first word - the check counted it
@@ -4331,6 +4384,8 @@ class Category(InitCategory):
                 'format': 'python-tar' if py else 'gnu-tar', 'tools': tools.get('text') or "Python's tarfile and zstd"}
         if py:
             info.update(deleted=len(deleted), names='the paths without the colon of their drive (C/Users/...)')
+        if no_check:
+            info['not_checked'] = 'cx host archive --check=no: not read back; the older archives were kept'
         if lock:
             d = lock.description
             info['locked'] = {'for': d['for'], 'holders': [{'key': x['key'], 'who': x['who']} for x in d['holders']],
@@ -4339,13 +4394,16 @@ class Category(InitCategory):
         with open(target + '.json', 'w', encoding='utf-8', newline='\n') as f:
             json.dump(info, f, indent=2)
         kept = {first: target}
-        removed = self._archive_prune(folders[first], alias, block['keep'], keep_name=name)
+        # an archive that was not read back never replaces one that was: the older ones stay
+        removed = [] if no_check else self._archive_prune(folders[first], alias, block['keep'], keep_name=name)
         removed_on = {first: [os.path.basename(x) for x in removed]}
 
         # the copies: each to the next drive, checked by its sha256 before the older archives there go
         copies = []
+        step = 2 if no_check else 3
         for d in present[1:]:
-            r = self._archive_copy(target, folders[d], info['sha256'], con, label=f'copy to {d}')
+            r = self._archive_copy(target, folders[d], info['sha256'], con, label=f'copy to {d}', steps=(step, steps))
+            step += 2
             if r['return'] > 0:
                 copies.append({'drive': d, 'ok': False, 'error': r['error']})
                 continue
@@ -4356,7 +4414,7 @@ class Category(InitCategory):
                     copies.append({'drive': d, 'ok': False, 'error': f'the snapshot file of the chain: {e}'})
                     continue
             kept[d] = r['path']
-            gone = self._archive_prune(folders[d], alias, block['keep'], keep_name=name)
+            gone = [] if no_check else self._archive_prune(folders[d], alias, block['keep'], keep_name=name)
             removed += gone
             removed_on[d] = [os.path.basename(x) for x in gone]
             copies.append({'drive': d, 'ok': True})
@@ -4364,7 +4422,9 @@ class Category(InitCategory):
         bad = [c for c in copies if not c['ok']]
         run.update(ok=not bad, archive=name, size=stream['written'], read=stream['read'], entries=check['entries'],
                    seconds=round(time.monotonic() - t0), copies=copies, removed=sorted({os.path.basename(x) for x in removed}),
-                   removed_on={d: v for d, v in removed_on.items() if v})
+                   removed_on={d: v for d, v in removed_on.items() if v}, checked=bool(check.get('checked')))
+        if no_check:
+            run['not_checked'] = '--check=no'
         if lock:
             # kept on this machine, not on a drive: what tells this archive from one put in its place (a restore checks it)
             run['key_fingerprint'] = lock.description['key_fingerprint']
@@ -4381,13 +4441,16 @@ class Category(InitCategory):
                 print('    older archives removed - ' + '; '.join(f'{d}: {", ".join(v)}' for d, v in removed_on.items() if v))
             summary = (f'{alias}: {name}' + (f' (increment {plan["level"]} of the chain of {chain})' if plan['level'] else
                                              (' (the full archive of a new chain)' if chained else '')) +
-                       f' - {_size_text(stream["written"])}, {check["entries"]:,} entries, {_dur_text(run["seconds"])}; '
+                       f' - {_size_text(stream["written"])}, '
+                       + (f'{check["entries"]:,} entries' if check.get('entries') is not None else
+                          ('NOT checked (--check=no), the older archives kept' if no_check else 'not checked (no zstd here)'))
+                       + f', {_dur_text(run["seconds"])}; '
                        f'on {", ".join(kept)}' + (f'; locked for {lock.for_key["name"]}' if lock else '')
                        + (f'; not attached: {", ".join(absent)}' if absent else ''))
             print(self._banner(not bad, ('STATUS: SUCCESS - ' if not bad else 'STATUS: FAILED - ') + summary
                                + (' | ' + run['error'] if bad else '')))
         out = {'return': 0, 'host': alias, 'archive': name, 'drives': kept, 'size': stream['written'], 'read': stream['read'],
-               'entries': check['entries'], 'removed': removed, 'absent': absent}
+               'entries': check['entries'], 'checked': bool(check.get('checked')), 'removed': removed, 'absent': absent}
         if bad:
             out.update(self.cm.error(run['error']))
         return out
@@ -4779,7 +4842,7 @@ class Category(InitCategory):
                                  + ((err.decode('utf-8', 'replace').strip()[-300:] + ' ' + text.strip()[-300:]).strip() or 'no answer'))
         return {'return': 0, 'bytes': max(size, 0), 'missing': missing}
 
-    def _archive_stream(self, h, block, part, estimate, con, tools, snar='', fresh=False, lock=None):
+    def _archive_stream(self, h, block, part, estimate, con, tools, snar='', fresh=False, lock=None, checking=True):
         """sudo tar | zstd on the host, its stdout written to part: a line every 10 s (read of the estimate, the speed,
         the time left; an increment - estimate 0 - says what it has read so far). tools: the paths of GNU tar and zstd
         there (_archive_tools). snar: tar's snapshot file on the host (--listed-incremental), removed first when fresh
@@ -4882,28 +4945,44 @@ class Category(InitCategory):
             return self.cm.error(f'{h["alias"]}: tar ended with {tar_rc}, zstd with {zstd_rc}: ' + ' | '.join(st['lines'][-3:]))
         if con:
             print(f'    {h["alias"]} {_dur_text(seconds)}: ' + (f'{_size_text(st["read"])} read, ' if st['read'] else '')
-                  + f'archive {_size_text(written)} - the stream ended; checking it', flush=True)
+                  + f'archive {_size_text(written)} - the stream ended' + ('; checking it' if checking else ''), flush=True)
         return {'return': 0, 'read': st['read'], 'written': written, 'sha256': sha.hexdigest(), 'seconds': round(seconds),
                 'tar_exit': tar_rc, 'warnings': st['warnings'], 'warning_lines': st['lines']}
 
     def _archive_check(self, path, con, label, lock=None):
-        """The archive read through to its end (the zstd frames and every tar header): its entries and content bytes;
-        a line every 10 s. zstd: Python's own (3.14+), else the zstd tool of cMeta here; neither - size checks only
-        (checked: false)."""
-        proc = locked_file = plain = feeder = None
+        """The archive read through to its end (the zstd frames and every tar header): its entries and content bytes.
+        A line every 10 s from a thread of its own (one big file inside keeps the loop over the entries quiet for
+        minutes): the entries so far, and the share of the archive's file read back with the speed and the time left.
+        zstd: Python's own (3.14+), else the zstd tool of cMeta here; neither - size checks only (checked: false)."""
+        proc = raw = plain = feeder = ticker = None
         feed_error = []
+        done = threading.Event()
+        st = {'n': 0, 'total': 0}
         try:
-            t0 = last = time.monotonic()
-            n = total = 0
+            t0 = time.monotonic()
             size = os.path.getsize(path)
-            if lock:
-                # a protected archive is read back through its lock, with the key of this one file still in memory:
-                # every piece is checked before it is handed on, and the file is read to its very end
-                locked_file = open(path, 'rb')
-                plain = lock.reader(locked_file)
+            # what is read of the file is counted, for the share done (a locked archive: of the locked file itself)
+            raw = _CountingReader(open(path, 'rb'))
+            # a protected archive is read back through its lock, with the key of this one file still in memory:
+            # every piece is checked before it is handed on, and the file is read to its very end
+            plain = lock.reader(raw) if lock else raw
+
+            def tick():
+                window = [(t0, 0)]
+                while not done.wait(ARCHIVE_PROGRESS_EVERY):
+                    now, pos = time.monotonic(), raw.pos
+                    window = [w for w in window if now - w[0] <= 30] + [(now, pos)]
+                    rate = (window[-1][1] - window[0][1]) / max(window[-1][0] - window[0][0], 1e-6) if len(window) > 1 else 0
+                    if rate <= 0:
+                        rate = pos / max(now - t0, 1e-6)
+                    print(_archive_check_line(label, now - t0, st['n'], st['total'], pos, size, rate), flush=True)
+            if con:
+                ticker = threading.Thread(target=tick, name='cmeta-archive-check', daemon=True)
+                ticker.start()
+
             try:
                 from compression import zstd as _z      # noqa: F401 - tarfile reads zstd through it
-                tf = tarfile.open(fileobj=plain, mode='r|zst') if lock else tarfile.open(path, mode='r|zst')
+                tf = tarfile.open(fileobj=plain, mode='r|zst')
             except ImportError:
                 r = self._local_tool('tool::zstd')
                 if r['return'] > 0:
@@ -4912,33 +4991,28 @@ class Category(InitCategory):
                             pass
                         return {'ok': True, 'entries': None, 'bytes': None, 'checked': False, 'error': ''}
                     return {'ok': size > 0, 'entries': None, 'bytes': None, 'checked': False, 'error': ''}
-                if lock:
-                    proc = subprocess.Popen([r['path'], '-dc', '-q'], stdout=subprocess.PIPE, stdin=subprocess.PIPE)
+                # the zstd tool is fed by this process (not given the file's name), so that what it has read is counted
+                proc = subprocess.Popen([r['path'], '-dc', '-q'], stdout=subprocess.PIPE, stdin=subprocess.PIPE)
 
-                    def feed():
+                def feed():
+                    try:
+                        for piece in iter(lambda: plain.read(1 << 20), b''):
+                            proc.stdin.write(piece)
+                    except Exception as e:
+                        feed_error.append(e)
+                    finally:
                         try:
-                            for piece in iter(lambda: plain.read(1 << 20), b''):
-                                proc.stdin.write(piece)
-                        except Exception as e:
-                            feed_error.append(e)
-                        finally:
-                            try:
-                                proc.stdin.close()
-                            except OSError:
-                                pass
-                    feeder = threading.Thread(target=feed, daemon=True)
-                    feeder.start()
-                else:
-                    proc = subprocess.Popen([r['path'], '-dc', '-q', path], stdout=subprocess.PIPE, stdin=subprocess.DEVNULL)
+                            proc.stdin.close()
+                        except OSError:
+                            pass
+                feeder = threading.Thread(target=feed, daemon=True)
+                feeder.start()
                 tf = tarfile.open(fileobj=proc.stdout, mode='r|')
             with tf:
                 for m in tf:
-                    n += 1
-                    total += m.size if m.isfile() else 0
-                    now = time.monotonic()
-                    if con and now - last >= ARCHIVE_PROGRESS_EVERY:
-                        last = now
-                        print(f'    check {label} {_dur_text(now - t0)}: {n:,} entries, {_size_text(total)} read back', flush=True)
+                    st['n'] += 1
+                    st['total'] += m.size if m.isfile() else 0
+            n, total = st['n'], st['total']
             if lock and feeder is None:
                 while plain.read(1 << 20):                  # past tar's end, to the lock's own end: a cut file shows here
                     pass
@@ -4946,31 +5020,41 @@ class Category(InitCategory):
                 feeder.join()
                 if feed_error:
                     return {'ok': False, 'entries': n, 'bytes': total, 'checked': True,
-                            'error': f'the locked archive does not open: {feed_error[0]}'}
+                            'error': f'the {"locked " if lock else ""}archive does not read: {feed_error[0]}'}
             if proc and proc.wait() != 0:
                 return {'ok': False, 'entries': n, 'bytes': total, 'checked': True, 'error': f'zstd ended with {proc.returncode}'}
+            done.set()
+            if ticker:
+                ticker.join(timeout=5)
             if con:
-                print(f'    checked: {n:,} entries, {_size_text(total)} of content in {_size_text(size)}', flush=True)
+                print(f'    checked: {n:,} entries, {_size_text(total)} of content in {_size_text(size)} '
+                      f'in {_dur_text(time.monotonic() - t0)}', flush=True)
             return {'ok': n > 0, 'entries': n, 'bytes': total, 'checked': True, 'error': '' if n else 'no entry'}
         except Exception as e:      # a truncated or damaged archive
             return {'ok': False, 'entries': 0, 'bytes': 0, 'checked': False, 'error': f'{type(e).__name__}: {e}'}
         finally:
+            done.set()
+            if ticker:
+                ticker.join(timeout=5)
             if proc and proc.poll() is None:
                 proc.kill()
-            if plain is not None:
+            if plain is not None and plain is not raw:
                 plain.close()
-            if locked_file is not None:
-                locked_file.close()
+            if raw is not None:
+                raw.close()
 
     @staticmethod
-    def _archive_copy(src, folder, sha256, con, label='copy'):
+    def _archive_copy(src, folder, sha256, con, label='copy', steps=None):
         """The archive (and its .json) copied into folder, a line every 10 s, then read back: its sha256 must be the
-        stream's. -> path."""
+        stream's. steps: (the number of the copy's step, the run's steps) - the copy and its read-back then say their
+        step first ("step 3 of 4: ..."). -> path."""
         os.makedirs(folder, exist_ok=True)
         dst = os.path.join(folder, os.path.basename(src))
         size = os.path.getsize(src)
         t0 = last = time.monotonic()
         done = 0
+        if con and steps:
+            print(f'    step {steps[0]} of {steps[1]}: {label} - {_size_text(size)}', flush=True)
         try:
             with open(src, 'rb') as fi, open(dst + '.part', 'wb') as fo:
                 while True:
@@ -4988,6 +5072,8 @@ class Category(InitCategory):
             # the copy read back to its end - as long as the copy itself on a slow drive: a line every 10 s too
             if con:
                 print(f'    {label}: copied, reading it back to check it', flush=True)
+                if steps:
+                    print(f'    step {steps[0] + 1} of {steps[1]}: {label} read back to its end, its sha256 compared', flush=True)
             sha = hashlib.sha256()
             t1 = last = time.monotonic()
             got = 0
@@ -5163,7 +5249,7 @@ class Category(InitCategory):
         return {'entries': entries, 'bytes': total, 'files': files, 'missing': missing, 'skipped': skipped,
                 'warnings': warnings}
 
-    def _archive_stream_py(self, walk, part, estimate, con, label, level, old, deleted, zlevel, lock=None):
+    def _archive_stream_py(self, walk, part, estimate, con, label, level, old, deleted, zlevel, lock=None, checking=True):
         """The walked entries as a tar.zst written to part - tarfile, then zstd (Python 3.14's own, else the zstd tool
         of cMeta): a full archive (level 0) every entry; an increment the files whose size or time differ from old (the
         snapshot of the part before), the new folders and links, and deleted (the names gone since) in
@@ -5317,8 +5403,8 @@ class Category(InitCategory):
         raw.close()
         seconds = time.monotonic() - t0
         if con:
-            print(f'    {label} {_dur_text(seconds)}: {_size_text(st["read"])} read, archive {_size_text(hw.n)} - written; '
-                  f'checking it', flush=True)
+            print(f'    {label} {_dur_text(seconds)}: {_size_text(st["read"])} read, archive {_size_text(hw.n)} - written'
+                  + ('; checking it' if checking else ''), flush=True)
         return {'return': 0, 'read': st['read'], 'written': hw.n, 'sha256': hw.sha.hexdigest(), 'seconds': round(seconds),
                 'tar_exit': 1 if st['warnings'] else 0, 'warnings': st['warnings'], 'warning_lines': st['lines'],
                 'snapshot': snapshot, 'archived': archived}

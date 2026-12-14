@@ -90,9 +90,10 @@ cx host backup <host> [--to=<folder>] [--dry_run] [--skip_commands]   what only 
                                       into <its machine artifact>/backup/<host>/<YYYYMMDD-HHMM>/ with backup.yaml
 cx host restore <host> [--source=<backup folder>] [--into=<folder>] [--paths=a,b] [--dry_run] [--yes]   a backup back onto the host (the newest of its own by default,
                                       --source: another host's - a rebuilt VM), then "backup: commands: after_restore"; a production host needs --yes; --into: under a folder (a test)
-cx host archive <host> [--dry_run] [--to=BACKUP1,BACKUP2] [--paths=~,/etc] [--exclude=~/.cache] [--keep=N] [--copy_only]
+cx host archive <host> [--dry_run] [--to=BACKUP1,BACKUP2] [--paths=~,/etc] [--exclude=~/.cache] [--keep=N] [--copy_only] [--check=no]
                                       the whole host as one dated <host>-<YYYYMMDD-HHMM>.tar.zst on this machine's drives (its "archive:" block),
-                                      a line every 10 s (read of the estimate, speed, time left); --copy_only: the newest one to the drives that were away
+                                      each step named ("step 2 of 4: ..."), a line every 10 s (share done, speed, time left - the check and the copies too);
+                                      --copy_only: the newest one to the drives that were away; --check=no: not read back, the older archives kept
 cx host archives [host|wildcard]      the drives attached here and, for every host with an "archive:" block, its archives on each of them and its last runs
 cx host upgrade [host|selection] [--version=0.33.0] [--sync] [--restart [--yes] [--timeout=600]] [--dry_run]
                                       (sync, upgrade and restart probe the host again afterwards: "cx host ls" shows what is there now)
@@ -728,6 +729,15 @@ next ones a copy). The host's `archive:` block says what and where:
   tar's warnings and the restore command. Tar's exit 1 (a file changed while it was read - a log, a database) is a
   warning; 2 is a failure and nothing is kept. Each copy to the next drives is read back and compared by its sha256.
   Only then are the older archives of that host removed from each drive that holds the new one (`keep`).
+- **Each step says its number** when it starts - `step 1 of 4: reading on the host ...`, `step 2 of 4: checking ...`,
+  `step 3 of 4: copy to BACKUP2`, `step 4 of 4: copy to BACKUP2 read back ...` - and has its own lines every 10 s: the
+  check says the share of the archive's file it has read back (a locked one: of the locked file), the speed and the
+  time left, as the stream and the copies do (2026-12-14). The /backups page starts its bar again at each step.
+- **`--check=no`** leaves the read-back of the new archive out (on a slow drive it takes as long as the stream). The
+  archive is kept as it came and recorded as not checked (`checked: false` and `not_checked` in its `.json` and in the
+  run), and the older archives of that host stay on every drive beside it: an archive nobody read back never replaces
+  one that was. The next checked run removes them as `keep` says. The copies to the next drives are still compared by
+  their sha256. A machine that archives itself is given the word too (an older cmeta-aops there ignores it and checks).
 - **A drive that is away** is named; `cx host archive <host> --copy_only` copies the newest archive to it once it is
   attached.
 - Every run is recorded in this machine's `state::local:host-archives` (`runs.json`): when, how long, how big, the
