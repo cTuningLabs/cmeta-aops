@@ -96,6 +96,8 @@ def _key_text(k, keys):
         said = 'a file locked for it opens for: %s' % (', '.join(short(n) for n in k['opens_for']) or 'nobody here')
         if k.get('not_here'):
             said += '; NOT for (their public half is not on this machine): %s' % ', '.join(k['not_here'])
+        if k.get('itself'):
+            said += '; and for the team itself (its public half is here): a holder given its key later opens it too'
     elif k.get('private_here'):
         said = 'private half here: it unlocks on this machine'
     elif k.get('opens_for'):
@@ -299,7 +301,8 @@ class CTask(InitCTask):
                         print('  holds:   the %s %s, %s (locked: %s)' % (c.get('kind'), c.get('name'), inside, L.size_text(d['bytes'])))
                         print('  locked:  %s, for %s%s' % (d['locked'], d['for'].get('key'), (' (%s)' % d['for'].get('team')) if d['for'].get('team') else ''))
                         for h in d['holders']:
-                            print('  opens for %s%s' % (h['key'], (' - ' + h['who']) if h.get('who') else ''))
+                            print('  opens for %s%s' % (h['key'], (' - ' + h['who']) if h.get('who') else '') if h.get('kind') != 'team' else
+                                  '  opens for the team %s itself%s: whoever holds its key' % (h['key'], (' - ' + h['who']) if h.get('who') else ''))
                         if d['not_sealed_for']:
                             print('  NOT for (their public half was not there when it was locked): %s' % ', '.join(d['not_sealed_for']))
                         print('  on this machine: %s' % (('it opens with ' + ', '.join(d['opens_here_with'])) if d['opens_here_with']
@@ -343,13 +346,16 @@ class CTask(InitCTask):
                     if con:
                         print('%d to lock for %s' % (len(paths), key))
                     r = L.lock_many(self.cm, paths, key, keep = bool(keep), overwrite = bool(overwrite), say = say, bar = bar)
-                    made, holders, missing = r['locked'], r['holders'], r['not_sealed_for']
+                    made, holders, missing, itself = r['locked'], r['holders'], r['not_sealed_for'], r.get('for_team_itself')
                 else:
                     one = L.lock(self.cm, paths[0], key, to = to or None, keep = bool(keep), overwrite = bool(overwrite), say = say, bar = bar)
-                    made, holders, missing = [one], one['holders'], one['not_sealed_for']
+                    made, holders, missing, itself = [one], one['holders'], one['not_sealed_for'], one.get('for_team_itself')
                 if con:
                     # the line of each file was its last word; what holds for all of them is said once
-                    print('  %s for: %s' % ('they open' if several else 'it opens', ', '.join(holders)))
+                    print('  %s for: %s' % ('they open' if several else 'it opens', ', '.join(holders) or 'no holder here'))
+                    if itself:
+                        print('  and for the team %s itself: whoever holds its key opens %s, a holder given the key later too'
+                              % (itself, 'them' if several else 'it'))
                     if missing:
                         print('WARNING: NOT for (their public half is not on this machine): %s' % ', '.join(missing))
                     removed = [x for x in made if x['plain_removed']]
@@ -402,7 +408,7 @@ class CTask(InitCTask):
             elif k.get('kind') == 'team':
                 _, there, missing = L.holders_of(rows, k['name'])
                 keys.append({'name': k['name'], 'kind': 'team', 'who': k.get('team') or '', 'opens_for': [h['name'] for h in there],
-                             'not_here': missing})
+                             'not_here': missing, 'itself': L.team_public_of(k) is not None})
         return keys, me, where
 
     def _many(self, r, done, count):

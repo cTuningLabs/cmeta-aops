@@ -92,9 +92,14 @@ unlock    my private half (my passphrase) opens my copy of K; K opens the conten
 
 - `--key=<a person's key>`: that person opens it.
 - no `--key`: the default key (who I am on this machine) opens it.
-- `--key=<a team's key>`: every holder of the team's key opens it, each with their own key. The team's key itself
-  is not opened and not used: it only says who the holders are. A holder whose public half is not on this machine
-  is named in the answer and cannot open the file.
+- `--key=<a team's key>`: every holder of the team's key opens it, each with their own key. A holder whose public
+  half is not on this machine is named in the answer and cannot open the file through a box of its own.
+  A team made by cMeta 0.48 or newer keeps its public half: the file is then sealed for the team itself too (one more
+  box, `kind: team` in the description). A person given the team's key AFTER the lock opens it through the team's key
+  that person holds on this machine (`cx protection.key open`, no second passphrase; `unlock` says `through`). A
+  machine that holds only the team's public half (`cx protection.key team <team> --public=<half>`) locks for the
+  team. A file sealed by the engine with `cx protection encode --for=<team>` opens here too. With a team of before,
+  or an engine before 0.48, the team's key only says who the holders are, as before.
 
 So a job that nobody watches can lock a backup, on a machine that could not open it again.
 

@@ -2,6 +2,17 @@
 
 All notable changes to cMeta AOps are documented here, newest first.
 
+## DEV VERSION (0.90.0.1)
+- **lock-file: a file locked for a team is sealed for the team itself too, so a holder given the team's key later
+  opens it.** A team made by cMeta 0.48 or newer keeps its public half: `lock` writes, after each holder's box, one box
+  for that half (`kind: team` in the description, with the fingerprint of the half), and locks for a team whose public
+  half alone is on the machine (`cx protection.key team <team> --public=<half>` - a machine that holds no secret key);
+  before, it refused there ("nobody could open it"). `unlock` and `describe` open through a person's own box first,
+  else through the team's key the person holds on this machine (opened by `cx protection.key open`, no second
+  passphrase) and say `through`; a file the engine sealed with `cx protection encode --for=<team>` opens too. A file
+  of lock-file before is read as before, and lock-file 0.90.0 still opens a new file through a holder's box. With an
+  engine before 0.48 nothing changes. `task/lock-file/`, `tests/cmeta_aops_basic_tests/test_host_archive.py`.
+
 ## 0.90.0
 - **The default AI gateway and a project's gateway survive a rename of the gateway.** `cx ai.gateway default <alias>`
   writes `<alias>,<UID>` into `config::default` (`run_ai_gateway_name`, `run_ai_gateway_<harness>`), and run-ai

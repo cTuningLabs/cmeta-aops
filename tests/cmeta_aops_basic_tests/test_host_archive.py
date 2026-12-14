@@ -902,7 +902,9 @@ def test_a_protected_archive_from_the_stream_to_the_restore(host, tmp_path, keys
     info = json.loads((folder['X1'] / (full + '.json')).read_text(encoding='utf-8'))
     assert info['sha256'] == hashlib.sha256(raw).hexdigest() and info['size'] == len(raw)
     assert info['locked']['for']['key'].startswith('admins-team-key,') and info['locked']['for']['kind'] == 'team'
-    assert sorted(x['key'].split(',')[0] for x in info['locked']['holders']) == ['ana-key', 'ben-key'] and info['locked']['not_sealed_for'] == []
+    # each holder, and the team itself when the engine knows a team's public half (cMeta 0.48: K1)
+    holders = sorted(x['key'].split(',')[0] for x in info['locked']['holders'])
+    assert holders in (['ana-key', 'ben-key'], ['admins-team-key', 'ana-key', 'ben-key']) and info['locked']['not_sealed_for'] == [], holders
     assert info['warnings'] == 1 and info['warning_lines'] == [], 'the lines of tar name files of the host: not beside a locked archive'
     assert info['snar'] == '' and 'cx host restore' in info['restore'] and 'locked' in info['restore']
     every_file = b''.join((folder[d] / n).read_bytes() for d in drives for n in os.listdir(folder[d]))
