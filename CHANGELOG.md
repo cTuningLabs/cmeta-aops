@@ -3,6 +3,11 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.90.0.1)
+- **sync: a block another tool reads is left as it is.** A sync's `_desc.yaml` may carry a block (a mapping) that
+  another tool reads from the same artifact - such as `replica:`, by which a site's replica finds the syncs it runs,
+  with their tag. The sync refused it as an unknown field, before anything was done; now a block it does not know
+  is left alone, and a plain word it does not know is still refused (most likely one of its own words mistyped).
+  `task/sync/api_v1.py`; a test in `tests/cmeta_aops_basic_tests/test_sync_definitions.py`.
 - **cx host archive: each step says its number, the check its share done and time left; `--check=no`.** A run names
   each step when it starts (`step 2 of 4: checking ...`): the stream, the check, and a copy and its read-back per
   further drive. The check of the new archive - read back to its end, through its lock when it is locked - now says

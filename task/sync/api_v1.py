@@ -570,8 +570,14 @@ class CTask(InitCTask):
                    'dirs', 'exclude', 'exclude_categories', 'resync_mode', 'max_delete',
                    'initial_mode', 'initial_max_delete', 'transfers', 'bwlimit', 'also',
                    'remove_empty_dirs', 'reindex', 'sensitivity'}
-        if not isinstance(d, dict) or set(d) - allowed:
-            raise ValueError('unknown sync description fields: ' + str(set(d) - allowed))
+        if not isinstance(d, dict):
+            raise ValueError('a sync description must be a mapping of fields')
+        # A block (a mapping) the sync does not know belongs to another tool that reads the same artifact - such as
+        # replica: of a site's replica, which finds its syncs by a tag and that block (2026-12-14): it is left as it
+        # is. A plain field the sync does not know is refused: most likely one of its own words, mistyped.
+        unknown = {k for k in set(d) - allowed if not isinstance(d[k], dict)}
+        if unknown:
+            raise ValueError('unknown sync description fields: ' + str(unknown))
         also = d.get('also', [])
         if not isinstance(also, list) or not all(isinstance(ref, str) and ref.strip() for ref in also):
             raise ValueError('also must be a list of sync artifact references')
