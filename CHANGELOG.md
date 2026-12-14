@@ -2,6 +2,50 @@
 
 All notable changes to cMeta AOps are documented here, newest first.
 
+## 0.90.0
+- **The default AI gateway and a project's gateway survive a rename of the gateway.** `cx ai.gateway default <alias>`
+  writes `<alias>,<UID>` into `config::default` (`run_ai_gateway_name`, `run_ai_gateway_<harness>`), and run-ai
+  records `run_ai_config.gateway` of a project the same way; both are found again by the UID (set-ai-gateway, `pick`,
+  the next run of the project), so a gateway renamed since stays the default and the project's - before, every run
+  that took the default said "cannot connect". A bare alias of before is read as before and written again as
+  `<alias>,<UID>` when `cx ai.gateway default` next shows the default (`converted`); a gateway that is gone is an
+  error as before, never another gateway that took its alias (`gone`). set-ai-gateway names the gateway as it is
+  called today (`gateway`) and as it is kept (`gateway_ref`); `connect` returns the gateway's `uid`. `cx host archives`
+  gives each row the host's `uid`, and for a part of an archive its host (`of`) and its `part`, for a page to keep
+  instead of the row's name. `category/ai.gateway/`, `task/set-ai-gateway/`, `task/run-ai/`, `category/host/`; five
+  tests (`test_ai_gateway_kept_by_uid.py`) and two changed.
+- **lock-file: a key renamed since keeps its old name working.** `cx protection.key rename` keeps a key's UID; a
+  name written before - `<alias of before>,<UID>` in `--key`, a host's `protect:`, `--identity` or the identity of
+  the default config - names the same key now, found by the UID it carries (`keys_named()`); before, a lock said
+  "no key ... on this machine" and an unlock "not one person's key on this machine (0 found)" while `cxt list-keys`
+  showed the key under its new name. A name without a UID is never matched that way. `task/lock-file/`, two tests.
+- **tool far: far2l on Linux and macOS.** `cx tool setup far` also finds `far2l`, the port of Far Manager to Linux and
+  macOS, and reads its version (`FAR2L Version: 2.8.0-beta` -> 2.8.0); it installs it with the system's packages on
+  Linux (`far2l`, with sudo: Debian 13 / Ubuntu 25.04 and later) and with Homebrew on macOS (`far2l-tty`: Homebrew's
+  window version, the cask `far2l`, has been disabled since 2026-09-01 - it does not pass Gatekeeper). Checked on
+  Ubuntu 26.04 (far2l 2.8.0) and macOS 27 (far2l-tty 2.9.1). `tool/far/`.
+- **A tool for Far Manager.** `cx tool setup far` finds `Far.exe` on PATH or where its installer puts it
+  (`Program Files\Far Manager`) and reads its version from `Far.exe -?`; on a Windows machine without it, it installs
+  it with winget (`FarManager.FarManager`) - Windows asks for an administrator, the package installs for the whole
+  machine. `--status` and `--upgrade` follow winget. `tool/far/`.
+- **test-on-hosts: a round is an entry of each host's test place.** A new round runs in
+  `~/cmeta-tests/<YYYYMMDD>/<HHMM>.test-on-hosts-<id>/` on a host (before: `~/cmeta-tests/test-on-hosts-<id>/`) with
+  the record `cmeta-test.json` of the task test-session (`"type": "test-on-hosts"`, the commands as `why`, the AI run
+  of `CMETA_AI_RUN`, a `round` block; its status stays `running` - `steps.txt` says how the round ended), so
+  `cxt test-session --prune` and `--list` see it like every other test;
+  `round.json` keeps the folder (`remote`), so peek, collect and remove find a round launched before where it is.
+  This machine's part (`here`) goes into `<here_dir>/<YYYYMMDD>/<HHMM>.test-on-hosts-<id>`, `here_dir` falling back
+  to `test_session.place` of the config `task`. `collect --files+=a --files+=b` takes the list (it was read as its
+  own text and matched nothing). `task/test-on-hosts/`, `tests/cmeta_aops_basic_tests/test_test_on_hosts_rounds.py`.
+- **test-session: `--convert --recent`** takes the folders changed today or yesterday too (a plain `--convert`
+  leaves them: a session may be using them) - said by who knows that no session works in them; `cmeta_tests.py
+  convert --recent` without cMeta. `task/test-session/`, `tests/cmeta_aops_basic_tests/test_test_place.py`.
+- **The tests that seal a secret under a password are skipped on a Python without `hashlib.scrypt`.** Such a Python
+  (Apple's Python 3.9 of Xcode, built on LibreSSL 2.8) cannot seal: the category `secret` refuses there with a clear
+  message and writes nothing, as before - five tests expected a sealed value and failed. They are marked
+  `needs_scrypt` now; the eight tests that seal nothing run there too. No code of the category changed.
+  `tests/cmeta_aops_basic_tests/test_secret_generate_print_key.py`, `test_secret_sealed.py`.
+
 ## 0.89.0
 - **The test place of a machine: one folder per test, the same on every machine, with a record that says what it
   is.** With `test_session.place` set in the config `task` (or `--place`), `test-session --start` makes

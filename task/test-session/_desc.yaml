@@ -44,6 +44,7 @@ copyright: 2025-2026 Grigori Fursin and cTuning Labs. See the COPYRIGHT and LICE
 #   cx task run test-session --finish --id=<id> --status=passed|failed|partial|abandoned [--record=<repository>]
 #   cx task run test-session --prune [--dry_run] [--yes]     # 90 days, 30% of the drive: lists, then asks
 #   cx task run test-session --convert [--dry_run] [--yes]   # folders of before made entries (not today's)
+#   cx task run test-session --convert --recent              # ... today's and yesterday's too (none is in use)
 #   cx task run test-session --was=<an old folder name>       # where a converted folder is now
 #
 # The record names the AI run it was made in (CMETA_AI_RUN of run-ai: the project, the conversation).
@@ -73,6 +74,7 @@ cli_params:
   'yes': bool                  # quoted: a bare yes is a boolean in YAML
   old: bool
   convert: bool
+  recent: bool
 
 # The keys of the config artifact "task" this task reads (all under test_session).
 

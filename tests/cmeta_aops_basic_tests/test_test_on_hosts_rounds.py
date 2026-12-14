@@ -381,3 +381,54 @@ def test_without_a_test_session_the_round_folder_is_a_tmp_artifact_never_the_cur
     assert t.local_folder('r3') is None
     r = t.run({'control': {'con': False}}, action='peek', id='r3')
     assert r['return'] == 1 and 'tmp::task-test-on-hosts' in r['error']
+
+
+def test_a_round_is_an_entry_of_the_test_place_with_its_record(module, tmp_path, monkeypatch):
+    """A round lives where every test of a machine lives (2026-12-12, the test place of the task test-session):
+    <place>/<YYYYMMDD>/<HHMM>.test-on-hosts-<id>/ with its record cmeta-test.json - pushed to each host, written here -
+    and round.json says the remote entry, so peek, collect and remove find it; a round of before keeps its folder."""
+    import datetime
+    assert module.round_entry('r1', datetime.datetime(2026, 12, 12, 16, 5)) == '20261212/1605.test-on-hosts-r1'
+
+    class PlaceCM(FakeCM):
+        def access(self, p):
+            if p.get('category') == module.CONFIG_CATEGORY:
+                if p.get('arg1') == 'task':
+                    return {'return': 0, 'config_cmeta': {'test_session': {'place': str(tmp_path / 'place')}}}
+                return {'return': 0, 'config_cmeta': {}}
+            return super().access(p)
+    assert module.here_dir(PlaceCM()) == str(tmp_path / 'place'), 'the test place when here_dir is not said'
+
+    monkeypatch.setenv('CMETA_AI_RUN', 'project=work%3A%3Ax%2C0123456789abcdef;conversation=c1;run=r1')
+    t = task(module)
+    t.cm = FleetCM()
+    t.entry = '20261212/1605.test-on-hosts-e1'
+    tree = tmp_path / 'tree'
+    tree.mkdir()
+    (tree / '_cmr.yaml').write_text('alias: x\n')
+    local = tmp_path / 'test-on-hosts-e1'
+    remote = 'cmeta-tests/' + t.entry
+    r = t.launch(False, 'e1', str(local), remote, ['lab-linux-host'], 'task run test-python -q', str(tree))
+    assert r['return'] == 0
+    assert f'{remote}/cmeta-test.json' in t.cm.pushed['lab-linux-host']
+    rec = json.loads((local / 'cmeta-test.json').read_text(encoding='utf-8'))
+    assert rec['format'] == 'cmeta-test/1' and rec['id'] == t.entry and rec['type'] == 'test-on-hosts'
+    assert rec['status'] == 'running' and rec['round']['commands'] == ['task run test-python -q']
+    assert rec['for']['ai_run'] == {'project': 'work::x,0123456789abcdef', 'conversation': 'c1', 'run': 'r1'}
+    assert json.loads((local / module.ROUND_FILE).read_text())['remote'] == remote
+    assert f'ROOT="$HOME/{remote}"' in t.cm.ran['lab-linux-host'][0]
+
+    # peek of this round and of a round of before (no "remote" in its round.json): each where its launch put it
+    t2 = task(module)
+    t2.local_folder = lambda rid: str(local)
+    t2.cm = FleetCM()
+    t2.run({'control': {'con': False}}, action='peek', id='e1')
+    assert any(f'ROOT="$HOME/{remote}"' in x for x in t2.cm.ran['lab-linux-host'])
+    old = tmp_path / 'test-on-hosts-o1'
+    old.mkdir()
+    (old / module.ROUND_FILE).write_text(json.dumps({'hosts': ['lab-linux-host']}))
+    t3 = task(module)
+    t3.local_folder = lambda rid: str(old)
+    t3.cm = FleetCM()
+    t3.run({'control': {'con': False}}, action='peek', id='o1')
+    assert any('ROOT="$HOME/cmeta-tests/test-on-hosts-o1"' in x for x in t3.cm.ran['lab-linux-host'])

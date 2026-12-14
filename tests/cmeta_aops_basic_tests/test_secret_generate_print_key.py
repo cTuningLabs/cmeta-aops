@@ -14,6 +14,7 @@ value in one step (cx secret add ... --generate), in a sandbox home with a throw
   refused before the artifact is made.
 """
 
+import hashlib
 import importlib.util
 import pathlib
 import sys
@@ -33,6 +34,12 @@ def _module():
 
 
 v1 = _module()
+
+# A value is sealed under a password with hashlib.scrypt, which a Python built on an SSL library without it lacks
+# (Apple's Python 3.9 of Xcode, LibreSSL 2.8: the category refuses there with a clear message). Those tests are
+# skipped on such a Python; everything that seals nothing runs everywhere.
+needs_scrypt = pytest.mark.skipif(not hasattr(hashlib, 'scrypt'),
+                                  reason='this Python has no hashlib.scrypt (it needs OpenSSL 1.1 or newer)')
 
 
 class _TTY:
@@ -128,6 +135,7 @@ def test_a_typed_value_is_never_shown(cm, monkeypatch):
     assert not (vault / 'secret' / 'kept-key' / 'files').exists()
 
 
+@needs_scrypt
 def test_a_generated_value_sealed_under_a_password(cm, monkeypatch):
     c, vault = cm
 
@@ -189,6 +197,7 @@ def test_add_asks_for_a_person_before_it_makes_anything(cm):
     assert not (vault / 'secret' / 'not-made').exists()
 
 
+@needs_scrypt
 def test_a_cancelled_add_leaves_nothing_behind(cm, monkeypatch):
     c, vault = cm
 
@@ -215,6 +224,7 @@ def test_a_cancelled_add_leaves_nothing_behind(cm, monkeypatch):
     assert v1.unseal(sealed, 'one password') == 'a keystore password of a test'
 
 
+@needs_scrypt
 def test_a_value_from_a_variable_of_the_caller(cm, monkeypatch):
     c, vault = cm
 

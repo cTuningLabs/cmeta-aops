@@ -35,7 +35,9 @@ SECRET_CATEGORY = 'secret,9d63451ea1f14010'
 CONFIG_CATEGORY = 'config,cc6bfe174be847ed'
 
 # This machine's default for the harness runs, in config::default (the task set-ai-gateway reads it): the general
-# switch, the gateway it means, and a key per harness that goes before them (login | <alias>)
+# switch, the gateway it means, and a key per harness that goes before them (login | <alias>,<UID>). A gateway is
+# kept as alias,UID since 2026-12-14 and found again by its UID: a gateway renamed since stays the default (a bare
+# alias of before is read too, and written again as alias,UID when the default is next shown)
 CONFIG_ARTIFACT = 'default'
 CONFIG_ON = 'run_ai_gateway'
 CONFIG_NAME = 'run_ai_gateway_name'
@@ -71,6 +73,15 @@ LOGIN_HARNESSES = ('claude', 'codex')
 # category finds them in every plugged repository (cx task harnesses) - a harness of another repository needs no word
 # here. How to connect each one (its recipe below) stays code.
 HARNESSES_TASK = 'task,c36be4b9314a45e0'
+
+
+def uid_of(name):
+    """The UID a kept name carries - "alias,UID" (an alias may hold commas: the UID is what follows the last one) or a
+    UID alone - in lower case; '' for a bare alias, which carries none."""
+    name = str(name or '').strip()
+    _, comma, last = name.rpartition(',')
+    last = (last if comma else name).strip().lower()
+    return last if re.fullmatch(r'[0-9a-f]{16}', last) else ''
 
 
 def _declared(facts, harness):
@@ -369,8 +380,36 @@ class Category(InitCategory):
         return {'return': 0, 'gateways': rows}
 
     ############################################################ this machine's default, and the choice of one
-    def _machine_default(self):
-        """What config::default says of the harness runs -> {'on', 'name', 'harness': {<harness>: login | <alias>}}."""
+    def _found(self, name):
+        """A kept gateway name -> (its alias of today, its UID): "alias,UID" is found by the UID (the engine finds
+        any-alias,UID by it, so a gateway renamed since is found; a UID that is gone is never replaced by another
+        gateway with that alias), a bare alias of before by the alias; ('', '') when it names no gateway here, or
+        more than one."""
+        name = str(name or '').strip()
+        if not name or name.lower() == LOGIN:
+            return '', ''
+        try:
+            r = self.cm.access({'category': CATEGORY, 'command': 'find', 'arg1': name, 'con': False})
+        except Exception:
+            return '', ''
+        arts = r.get('artifacts', []) if r.get('return', 1) == 0 else []
+        if len(arts) != 1:
+            return '', ''
+        parts = arts[0]['cmeta_ref_parts']
+        uid = str(parts.get('artifact_uid') or '').lower()
+        if uid_of(name) and uid_of(name) != uid:
+            return '', ''
+        return parts['artifact_alias'], parts['artifact_uid']
+
+    def _machine_default(self, convert = False):
+        """
+        What config::default says of the harness runs -> {'on', 'name': the general default's alias of today, 'ref':
+        its alias,UID, 'harness': {<harness>: login | the alias of today}, 'refs': {<harness>: login | alias,UID},
+        'gone': [the keys that name no gateway here]}. Each gateway is found by the UID it is kept with; one that names
+        no gateway here is given as it is written (a run with it says so, as before). convert: a value kept otherwise
+        than as the alias,UID of today - a bare alias of before 2026-12-14, a gateway renamed since - is written again
+        as alias,UID ('converted': {key: value}); nothing else of config::default is touched.
+        """
         try:
             r = self.cm.access({'category': CONFIG_CATEGORY, 'command': 'read', 'arg1': CONFIG_ARTIFACT, 'con': False})
             cfg = r.get('config_cmeta', {}) if r.get('return', 1) == 0 else {}
@@ -378,9 +417,34 @@ class Category(InitCategory):
             cfg = {}
         cfg = cfg if isinstance(cfg, dict) else {}
         on = cfg.get(CONFIG_ON) is True or str(cfg.get(CONFIG_ON) or '').strip().lower() in ('true', 'yes', 'on', '1')
-        return {'on': on, 'name': str(cfg.get(CONFIG_NAME) or '').strip(),
-                'harness': {k[len(CONFIG_HARNESS):]: str(v).strip() for k, v in cfg.items()
-                            if k.startswith(CONFIG_HARNESS) and k != CONFIG_NAME and v not in (None, '')}}
+        kept = {CONFIG_NAME: str(cfg.get(CONFIG_NAME) or '').strip()}
+        kept.update({k: str(v).strip() for k, v in cfg.items() if k.startswith(CONFIG_HARNESS) and k != CONFIG_NAME and v not in (None, '')})
+        shown, refs, gone, again = {}, {}, [], {}
+        for key, value in kept.items():
+            if not value or value.lower() == LOGIN:
+                shown[key] = refs[key] = value
+                continue
+            alias, uid = self._found(value)
+            if not alias:
+                shown[key] = refs[key] = value
+                gone.append(key)
+                continue
+            shown[key], refs[key] = alias, '%s,%s' % (alias, uid)
+            if refs[key] != value:
+                again[key] = refs[key]
+        converted = {}
+        if convert and again:
+            try:
+                w = self.cm.access({'category': CONFIG_CATEGORY, 'command': 'set', 'arg1': CONFIG_ARTIFACT, 'meta': again, 'con': False})
+                converted = again if w.get('return', 1) == 0 else {}
+            except Exception:
+                converted = {}
+
+        def per_harness(d):
+            return {k[len(CONFIG_HARNESS):]: v for k, v in d.items() if k != CONFIG_NAME}
+
+        return {'on': on, 'name': shown[CONFIG_NAME], 'ref': refs[CONFIG_NAME], 'harness': per_harness(shown),
+                'refs': per_harness(refs), 'gone': gone, 'converted': converted}
 
     def default_(self, ctx, arg1: str = None, harness: str = '', unset: bool = False):
         """
@@ -426,11 +490,13 @@ class Category(InitCategory):
             if g['return'] > 0:
                 return self.cm.error(g.get('error') or 'gateway "%s" not found' % alias)
             alias = g['alias']
+            # kept as alias,UID: found again by its UID after a rename (2026-12-14)
+            ref = '%s,%s' % (g['alias'], g['uid'])
             # where a harness has a key of its own, that key decides for it: it is the one to change
             if harness and harness in before['harness']:
-                meta = {CONFIG_HARNESS + harness: alias}
+                meta = {CONFIG_HARNESS + harness: ref}
             else:
-                meta = {CONFIG_ON: True, CONFIG_NAME: alias}
+                meta = {CONFIG_ON: True, CONFIG_NAME: ref}
             err = write('set', meta)
             if err:
                 return err
@@ -438,8 +504,14 @@ class Category(InitCategory):
             if con:
                 print('default gateway of this machine: %s (%s of config::%s)' % (alias, ', '.join(sorted(meta)), CONFIG_ARTIFACT))
 
-        now = self._machine_default()
-        out.update({'default': now['name'] if now['on'] else '', 'name': now['name'], 'on': now['on'], 'harness': now['harness']})
+        # read with the names of today, and what is kept otherwise than as alias,UID written again so (2026-12-14)
+        now = self._machine_default(convert = True)
+        out.update({'default': now['name'] if now['on'] else '', 'name': now['name'], 'on': now['on'], 'harness': now['harness'],
+                    'ref': now['ref'], 'refs': now['refs']})
+        if now['gone']:
+            out['gone'] = now['gone']
+        if now['converted']:
+            out['converted'] = now['converted']
         if con:
             if not unset and not alias:
                 print('default gateway of this machine: %s' % (now['name'] if now['on'] and now['name'] else 'none - the tools run on their own logins'))
@@ -447,6 +519,11 @@ class Category(InitCategory):
                     print('  %s names %s, but %s is off: used by a bare -gw only' % (CONFIG_NAME, now['name'], CONFIG_ON))
             for h in sorted(now['harness']):
                 print('  %s: %s (%s%s - it goes before the default)' % (h, now['harness'][h], CONFIG_HARNESS, h))
+            for k in now['gone']:
+                print('  %s of config::%s names "%s": no gateway of this machine (cx ai.gateway ls) - a run that takes it stops' % (
+                    k, CONFIG_ARTIFACT, now['name'] if k == CONFIG_NAME else now['harness'].get(k[len(CONFIG_HARNESS):], '')))
+            for k in sorted(now['converted']):
+                print('  %s of config::%s kept as %s from now on: found by its UID after a rename' % (k, CONFIG_ARTIFACT, now['converted'][k]))
             if not unset and not alias:
                 print('  a run takes it when nothing closer says otherwise: a flag (-gw=<alias>, -ln), what its project ran with last, what its project declares')
         return out
@@ -475,16 +552,18 @@ class Category(InitCategory):
         if not rows:
             return self.cm.error('no gateway of this machine%s (cx ai.gateway ls)' % ((' that %s can use' % harness) if harness else ''))
 
-        default = self._machine_default()
-        default = default['harness'].get(harness) or default['name']
-        default = default if default in [x['alias'] for x in rows] else ''
+        # the default is kept as alias,UID: the row with its UID, whatever it is called today
+        kept = self._machine_default()
+        kept = kept['refs'].get(harness) or kept['ref']
+        default_uid = uid_of(kept)
+        default = next((x['alias'] for x in rows if default_uid and str(x.get('uid') or '').lower() == default_uid), '')
 
         w = max(len(x['alias']) for x in rows)
         print('')
         print('The gateways of this machine%s:' % ((' for ' + harness) if harness else ''))
         for i, x in enumerate(rows, 1):
             print('  %2d  %-*s  %-46s  %s%s' % (i, w, x['alias'], x['base_url'][:46], x['pays'],
-                                              '   <- the default here' if x['alias'] == default else ''))
+                                              '   <- the default here' if default and str(x.get('uid') or '').lower() == default_uid else ''))
         # an empty line between the list and its question (the user, 2026-11-19), as the other selections of cMeta
         print('')
         try:
@@ -722,7 +801,8 @@ class Category(InitCategory):
         plain = {k: v for k, v in self._headers(header, key if header not in ('none', LOGIN) else '', client).items() if k != 'Content-Type'}
         if run_header and run and re.fullmatch(r'[a-z0-9-]{1,64}', run_header):
             plain[run_header] = run
-        out = {'return': 0, 'gateway': alias, 'harness': harness, 'wire': wire, 'model': chosen, 'env': env, 'args': args,
+        # 'uid': what a caller keeps of the gateway is alias,UID (2026-12-14) - 'gateway' is its alias of today
+        out = {'return': 0, 'gateway': alias, 'uid': g['uid'], 'harness': harness, 'wire': wire, 'model': chosen, 'env': env, 'args': args,
                'notes': notes, 'base_url': str(desc.get('base_url') or ''), 'provided_by': desc.get('provided_by') or {},
                'request_headers': plain,
                # what a plain HTTP client needs beside the headers (2026-11-21): the wires with what a pass-through

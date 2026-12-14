@@ -152,6 +152,7 @@ cx task run test-session --prune                                 # the same, the
 
 cx task run test-session --convert --dry_run                     # the folders of before that would become entries
 cx task run test-session --convert                               # the same, then asks (No by default); --yes for a script
+cx task run test-session --convert --recent                      # the folders changed today or yesterday too
 cx task run test-session --was=20261207-g5k-a100                 # where a converted folder is now
 ```
 
@@ -178,7 +179,8 @@ cx task run test-session --was=20261207-g5k-a100                 # where a conve
   it was made, and each gets a record of the status `converted` (one it held already keeps what it says); an entry
   without a record gets one. Never a folder that changed today or yesterday (down to three levels: a session may be
   using it), a file or a link - those are listed and left; a move is a rename within the place, the folder whole or
-  not at all. `cmeta-tests-converted.jsonl` keeps a line for each, and `--was=<an old name or path>` answers a note
+  not at all. `--recent` takes the folders changed today or yesterday too: said by who knows that no session works
+  in them (a note that names an old path still finds the new one with `--was`). `cmeta-tests-converted.jsonl` keeps a line for each, and `--was=<an old name or path>` answers a note
   that names the old place. The retention treats a converted entry as any other.
 - **Without cMeta:** `src/cmeta_tests.py` needs nothing but Python 3.8 or newer:
 
@@ -187,7 +189,7 @@ python cmeta_tests.py --place=~/cmeta-tests new <name> --why="..."      # prints
 python cmeta_tests.py --place=~/cmeta-tests finish <YYYYMMDD/HHMM.name> --status=failed --went_wrong="..."
 python cmeta_tests.py --place=~/cmeta-tests list
 python cmeta_tests.py --place=~/cmeta-tests prune [--days=90] [--percent=30] [--dry_run] [--yes]
-python cmeta_tests.py --place=~/cmeta-tests convert [--dry_run] [--yes]
+python cmeta_tests.py --place=~/cmeta-tests convert [--dry_run] [--yes] [--recent]
 python cmeta_tests.py --place=~/cmeta-tests where <an old name>
 ```
 

@@ -161,6 +161,23 @@ def uid_of(name):
     return str(name or '').rsplit(',', 1)[-1].strip().lower()
 
 
+def keys_named(rows, name, kind = None):
+    """The keys of this machine that `name` names: alias,UID, its alias or its UID.
+
+    A key keeps its UID when it gets a new name (cx protection.key rename), and the engine finds it by that UID.
+    A name written before the rename - "<alias of before>,<UID>" in a host's `protect:`, a script's --key, the
+    --identity of a command or the identity said by the default config - names the same key, found here by the
+    UID it carries (2026-12-13). A name without a UID is never matched that way."""
+    name = str(name or '').strip()
+    rows = [k for k in rows if kind is None or k.get('kind') == kind]
+    hits = [k for k in rows if name in (k['name'], k['name'].rsplit(',', 1)[0], uid_of(k['name']))]
+    if not hits and ',' in name:
+        uid = uid_of(name)
+        if len(uid) == 16 and all(c in '0123456789abcdef' for c in uid):
+            hits = [k for k in rows if uid_of(k['name']) == uid]
+    return hits
+
+
 def read_description(f):
     """The description of a locked file open at its start: (dictionary, the position where the content begins).
     Raises Failed when the file is not a locked file."""
@@ -212,9 +229,10 @@ class Engine:
         return r
 
     def keys(self):
-        """(the keys of this machine as `cx protection.key status` lists them, who I am here)."""
+        """(the keys of this machine as `cx protection.key status` lists them, who I am here - under the name the key
+        has today when it was renamed since it was said: the engine's identity_now)."""
         r = self.status()
-        return list(r.get('keys') or []), str(r.get('identity') or '')
+        return list(r.get('keys') or []), str(r.get('identity_now') or r.get('identity') or '')
 
     def sealing(self):
         """(the code of the category protection, its libsodium)."""
@@ -262,7 +280,7 @@ def holders_of(rows, name):
     name = str(name or '').strip()
     if not name:
         raise Failed('for which key? --key=<a person\'s or a team\'s key> (the action "keys" lists them)')
-    hits = [k for k in rows if name in (k['name'], k['name'].rsplit(',', 1)[0], uid_of(k['name']))]
+    hits = keys_named(rows, name)
     if not hits:
         raise Failed('no key "%s" on this machine (the action "keys" lists them)' % name)
     if len(hits) > 1:
@@ -504,7 +522,7 @@ class Opener:
         name = str(identity or me or '').strip()
         if not name:
             raise Failed('with whose key? --identity=<person key>, or say who you are on this machine: cx protection.key identity <person key>')
-        hits = [k for k in rows if k.get('kind') == 'person' and name in (k['name'], k['name'].rsplit(',', 1)[0], uid_of(k['name']))]
+        hits = keys_named(rows, name, 'person')
         if len(hits) != 1:
             raise Failed('"%s" is not one person\'s key on this machine (%d found)' % (name, len(hits)))
         self.person = hits[0]

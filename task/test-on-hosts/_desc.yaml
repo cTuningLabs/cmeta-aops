@@ -28,7 +28,8 @@ configs:
         type: list
         example: host-a,host-b
       here_dir:
-        desc: 'where this machine''s part of a round runs (<here_dir>/test-on-hosts-<id>); empty: ~/cmeta-tests. Keep it
+        desc: 'where this machine''s part of a round runs (<here_dir>/<YYYYMMDD>/<HHMM>.test-on-hosts-<id>); empty: the
+          test place (test_session.place of the config task), else ~/cmeta-tests. Keep it
           short on Windows - MSVC writes no file beyond 260 characters'
         type: path
         example: D:\cmeta-tests

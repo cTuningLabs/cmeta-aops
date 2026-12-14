@@ -427,9 +427,9 @@ def harness_answer(answer, names, index = None, default = ''):
 def run_ai_config_text(text, values):
     """
     The text of a _desc.yaml with its run_ai_config block set to `values` (harness, model, effort, gateway - the last
-    an ai.gateway alias, or "login"; the empty ones left out): the block replaced where it is (its indented lines, or a
-    one-line value), else appended after an empty line. Every other line of the file - its comments too - stays as it
-    was, and so do its line endings.
+    an ai.gateway as alias,UID (a bare alias of before is read too), or "login"; the empty ones left out): the block
+    replaced where it is (its indented lines, or a one-line value), else appended after an empty line. Every other line
+    of the file - its comments too - stays as it was, and so do its line endings.
     """
     def word(v):
         # bare only when YAML reads it back as the same text: "on", "no", "3.5" or "null" would come back as
@@ -1676,6 +1676,15 @@ class CTask(InitCTask):
         r = self.cm.access({'category': GATEWAY_CATEGORY, 'command': 'list', 'arg1': alias, 'con': False})
         rows = (r.get('gateways') or []) if r.get('return', 1) == 0 else []
         return rows[0] if len(rows) == 1 else None
+
+    def _gateway_ref(self, alias):
+        """A gateway as a project keeps it (run_ai_config.gateway): alias,UID - found again by its UID at the next run
+        when the gateway was renamed meanwhile (2026-12-14); "login" as it is; the name itself when this machine has
+        no one gateway of that name (it is said before the run starts)."""
+        if alias == 'login':
+            return alias
+        row = self._gateway_row(alias) or {}
+        return '%s,%s' % (row['alias'], row['uid']) if row.get('alias') and row.get('uid') else alias
 
     def _gateway_line(self, harness, alias, how):
         """What a run talks to, in one line: the tool's own login, or a gateway - its address, where a pass-through
@@ -3063,8 +3072,9 @@ class CTask(InitCTask):
         # 3c. the project remembers what this run is made with (run_ai_config of its _desc.yaml) for the next run
         #     without flags - a cMeta artifact only: a plain folder or a scratch workspace has no _desc.yaml to keep it
         if cref and not scratch and not no_log:
+            # the gateway as alias,UID: the next run finds it by its UID after a rename (2026-12-14)
             saved_note = self._record_run_config(project_path, {'harness': harness, 'model': model_name, 'effort': effort_name,
-                                                                'gateway': gateway_name})
+                                                                'gateway': self._gateway_ref(gateway_name)})
             if saved_note:
                 notes.append(saved_note)
                 if con:
