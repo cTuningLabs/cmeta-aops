@@ -1,0 +1,17 @@
+artifact: dcdb4ddc957b43a6
+authors: Grigori Fursin
+category: tool,c393ba5c6fa14f66
+creation_timestamp: '2026-12-14T21:03:53.201862+00:00'
+desc: 'swaks, the Swiss Army Knife for SMTP: the pinned release (SHA-256 checked) run by tool/perl through a
+  launcher that hides passwords, or the system package where the perl lacks Net::SSLeay.'
+generator:
+  agent: Claude Code 2.1.341
+  by: Grigori Fursin
+  method: agent
+  via: cmeta 0.48.0
+tags:
+- swaks
+- smtp
+- mail
+- tls
+- test

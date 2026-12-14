@@ -3,6 +3,20 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.90.0.1)
+- **tool/swaks and tool/perl: swaks, the "Swiss Army Knife for SMTP", on Windows, Linux and macOS.**
+  `cx tool run swaks -- --server <host>:587 --tls --auth LOGIN --auth-user <user> --from ... --to ...` tests a mail
+  service by hand (STARTTLS, AUTH, any header and body). The pinned swaks release (its SHA-256 in `_desc.yaml`) is
+  unpacked into the cache as `swaks.pl` beside a launcher (`swaks.bat` on Windows, `swaks` elsewhere) that runs it
+  with tool/perl. The launcher gives swaks `--protect-prompt` and `--auth-hide-password` before the user's options:
+  swaks otherwise prints the AUTH LOGIN / PLAIN password in its transcript (base64) and shows a prompted one as it is
+  typed (`--no-auth-hide-password` / `--no-protect-prompt` after them undo it). On Windows it also sets
+  `SSL_CERT_FILE` (when unset) to the CA bundle of the perl's Mozilla::CA, so that `--tls-verify` can check a server's
+  certificate. Where the perl cannot run swaks with STARTTLS (no Net::SSLeay or Pod::Usage - a Debian / Ubuntu perl
+  without libnet-ssleay-perl), Linux falls back to the system's swaks package (with sudo) and macOS to brew.
+  tool/perl is the system perl on Linux and macOS; on Windows Strawberry Perl, found in `C:\Strawberry` or its
+  pinned portable edition (SHA-256 checked, about 300 MB) unpacked into the cache, with its `c\bin` and
+  `perl\site\bin` on PATH. Git for Windows' perl is not used: it lacks Pod::Usage. `tool/perl`, `tool/swaks`;
+  13 offline tests in `tests/cmeta_aops_basic_tests/test_tool_swaks_perl.py`.
 - **sync: a block another tool reads is left as it is.** A sync's `_desc.yaml` may carry a block (a mapping) that
   another tool reads from the same artifact - such as `replica:`, by which a site's replica finds the syncs it runs,
   with their tag. The sync refused it as an unknown field, before anything was done; now a block it does not know
