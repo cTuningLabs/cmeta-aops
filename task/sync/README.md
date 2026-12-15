@@ -194,6 +194,7 @@ a resync of an established baseline. It is a bisync option, not a copy/mirror on
 | `bisync` (default) | Changes and deletions propagate both ways relative to the last successful baseline. |
 | `copy` or `oneway` | Source → destination; extra destination files remain. |
 | `mirror` | Source → destination; selected destination files absent from source are deleted. |
+| `git` | A git clone here → a clone there: the commits of a branch with their history, never files ([below](#mode-git-a-clones-history)). |
 
 On its first real invocation, bisync creates a missing **destination** and runs
 `--resync`. A missing source is an error. During initialization, the union of both
@@ -299,6 +300,91 @@ being recreated. Rclone's other integrity checks stay enabled.
 for bisync, both roots must already exist. The ordinary first invocation prepares
 the destination before previewing and asking, so declining can leave empty
 directories but copies no files. Subsequent runs use the baseline automatically.
+
+## Mode git: a clone's history
+
+A file sync never carries a `.git`: under a two-way file sync a repository breaks
+while the sync says it succeeded, and a one-way copy leaves files without history.
+A repository is exchanged by git or under a file sync, never both. When the far
+side needs the history too - a site whose git door serves a repository that has no
+git remote and lives on one machine only - a pair of `mode: git` (since 2026-12-15)
+carries it by git's own exchange:
+
+```yaml
+description: The project repository, with its history, to the site's home.
+mode: git
+source:
+  path: /home/me/repos/my-repository        # a git clone here (its top folder)
+destination:
+  host: host::my-server,0123456789abcdef
+  path: ~/SITE/home/repos/my-repository     # the clone there, made when missing
+  cx: ~/SITE/venv/bin/cx                    # optional: the home's own cx, for the reindex
+# branch: main                              # optional: default, the source's current branch at each run
+```
+
+```text
+cxt sync my-repository-to-site --plan      # the branch, the source's head, the range since the last run; no connection
+cxt sync my-repository-to-site --dry-run   # reads the far clone: "<old>..<new> (main): 3 commits, 7 files would travel"
+cxt sync my-repository-to-site -q          # carries them: SUCCESS or FAILED, with what to do
+cxt sync my-repository-to-site -q --force  # takes over other commits or uncommitted changes there (kept there)
+```
+
+A run brings the far clone to the **committed** state of the branch: uncommitted
+changes of the source are not carried (the plan and the verdict say how many there
+are). It reads the source's branch here and the far folder there, then:
+
+* **a missing or empty folder**: a new clone (`git init`, the branch, its whole history);
+* **a clone of this history at an older commit of the branch**, with nothing
+  uncommitted: a fast-forward of the commits it lacks;
+* **the same commit**: nothing to carry.
+
+Anything else is refused before a change, with what to do:
+
+| The far side | Without `--force` | With `--force` |
+|---|---|---|
+| uncommitted changes (`git status` there) | refused | put in a stash there (`git stash list`), then the branch is set |
+| commits the source lacks (ahead or diverged) | refused: bring them here first, merge, run again | the far head kept as `refs/cmeta-sync/before-<run id>`, then the branch is set |
+| a folder of files without a clone (what a file sync left) | refused: move it aside | made a clone in place; its files that differ from the commit go to a stash, the others stay |
+| another branch checked out | refused: check out the branch there, or name it in the pair | refused |
+| another history (no first commit in common) | refused: another repository | refused |
+| a bare repository, a file | refused | refused |
+
+`--force` never loses what the far side had: a stash, a ref, both named in the
+verdict. A run reads the far head again right before it changes anything: a far side
+that moved since it was read stops the run.
+
+**How it travels.** Here: `git bundle create` of the branch without the commits the
+far clone has. The bundle goes where the file modes put their files - on a host, by
+rclone over the host's own ssh (`cx host sync_endpoint`: its address, key, jump
+host); here, by its path - into the far clone's `.git/`. Then, through `cx host run`
+(the host's login shell): `git fetch` from the bundle, a check that it brings the
+head that was read, and `git merge --ff-only` (or what `--force` says); the bundle is
+removed whatever happens. The host needs git and a POSIX shell (`bash -l`); nothing is
+pushed, the far clone's config is not changed and it needs no remote. The source must
+be on this machine (`host: local`); the destination is a folder on a host or here.
+
+After a run that changed files, a far clone that is a repository of a cMeta home
+(`<home>/repos/<repository>`) is reindexed there, as the file modes do - with the cx
+the endpoint names (`cx:`), else the home's `.venv` cx, else the machine's;
+`reindex: false` turns it off. The pair keeps its record in its result artifact as
+the file modes do: `state.json` (with the far head of the last success),
+`last-result.json` (the verdict, the range, what `--force` kept) and
+`runs/<run-id>.log` (what each side was asked and answered).
+
+**Never with a file pair on the same folder.** A pair of mode git and a file pair
+(bisync, copy, mirror) never work on one folder, nor one inside the other: running
+either is refused, naming both. The git pair's source may be inside a file pair that
+leaves `.git` out (`exclude: ['.git/**', '**/.git/**']`); its destination - the clone
+it keeps - never. To move a repository from a file pair to a git pair: take its folder
+out of the file pair (or retire that pair), then run the git pair once with `--force`
+over the folder of files the file pair left there.
+
+The words of the file modes (`repos`, `dirs`, `exclude`, `exclude_categories`,
+`transfers`, `bwlimit`, `max_delete`, `resync_mode`, `initial_mode`,
+`initial_max_delete`, `remove_empty_dirs`) are refused in a pair of mode git, `branch`
+in a file pair; `--resync` is for the file modes (a git pair keeps no baseline: it
+reads the far side at every run). `also:`, `sensitivity:`, `--initialize`,
+`--require-initialized` and `--names` work as for the other modes.
 
 ## State, recovery and concurrency
 
@@ -413,6 +499,9 @@ Real rclone integration checks run inside a cMeta test session:
 cxt test-session --start --type=sync-artifacts --title=Sync-checks -q
 python task/sync/tests/check_sync.py <printed-sandbox-path>
 ```
+
+`tests/cmeta_aops_basic_tests/test_sync_mode_git.py` checks mode git offline: the far
+side a folder here, and the script a host runs for it by a POSIX shell here.
 
 The script uses its own CMETA home and disposable files. It checks initialization,
 backups, edits/deletes/conflicts, ordered chains, copy/mirror, selection, preview

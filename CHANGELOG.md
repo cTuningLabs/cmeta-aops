@@ -3,6 +3,25 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.91.0.1)
+- **sync: a pair of `mode: git` carries a git clone's history to a clone on the far side.** A file sync never
+  carries a `.git`, so a repository without a git remote reached another machine as files without history, and a
+  site's git door (served from a real clone) could not serve it. A named sync pair of mode git takes the commits of a
+  branch (`branch:`, default the source's current one) of a clone here to a folder on a host or here: a missing or
+  empty folder becomes a new clone, a clone of the same history at an older commit is fast-forwarded. The transport is
+  git's own: `git bundle create` of what the far side lacks, copied into its `.git/` as the file modes copy (rclone over
+  the host's ssh, key and jump host), then `git fetch` and `merge --ff-only` there through `cx host run`; the far side
+  needs git and a POSIX shell, no remote and no config change. Uncommitted changes of the source are not carried (the
+  plan and the verdict say how many). `--plan` shows the branch, the head and the range since the last run;
+  `--dry-run` reads the far side and says the range (`<old>..<new> (main): 3 commits, 7 files would travel`).
+  Refused, with what to do: uncommitted changes there, commits the source lacks (ahead or diverged), a folder of
+  files without a clone, another branch checked out, another history (no common first commit), a bare repository.
+  `--force` (a new word of the task, for mode git only) takes over the first three and keeps what was there: the far
+  head as `refs/cmeta-sync/before-<run id>`, its changes in a stash. SUCCESS / FAILED in large letters, the record in
+  the pair's result (`state.json` with the far head, `last-result.json`, `runs/<run id>.log`), the far repository
+  reindexed after a change (with the endpoint's `cx:`). A pair of mode git and a file pair over one folder (one
+  inside the other) are refused, whichever runs - the source may sit in a file pair that leaves `.git` out. Existing
+  pairs are unchanged. `task/sync/` (`api_v1.py`, `_desc.yaml`, README); 42 tests in
+  `tests/cmeta_aops_basic_tests/test_sync_mode_git.py` (the far side's script run by a local POSIX shell).
 - **cx host archive: a path inside another account's home of mode 700 is archived.** tar reads the paths through
   sudo, but the script asked whether each one exists as the login user, who cannot enter such a home: a part made of
   such a path was "none of the paths exists on the host" and nothing was sent (beside other paths, it was left out as
