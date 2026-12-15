@@ -18,8 +18,9 @@ All notable changes to cMeta AOps are documented here, newest first.
   `--use.init.secret_variables=<names>` for one run), because its value is a URL with a password or a credential
   inside or a private key, or because its name says so (`KEY`, `TOKEN`, `AUTH`, `SECRET`, `PASSWORD`, `PASSPHRASE`,
   `CREDENTIAL`, `COOKIE`, `SESSION`, `PRIVATE`, `SIGNATURE`, `BEARER`, `PAT`, `DSN` ... as a part of the name; `PWD`,
-  `SSH_AUTH_SOCK`, `GPG_TTY`, `XAUTHORITY`, `KEYBOARD_LAYOUT`, the sessions of a desktop and every `..._PATH` stay,
-  and `not_secret_variables` names a false friend of your own). A variable that is left out is REMOVED from its block
+  `SSH_AUTH_SOCK`, `GPG_TTY`, `XAUTHORITY`, `KEYBOARD_LAYOUT`, the sessions of a desktop, a name that ends with a
+  word for a place (`..._PATH`, `..._FILE`, `..._DIR`) and a switch stay, and `not_secret_variables` names a false
+  friend of your own). A variable that is left out is REMOVED from its block
   and named, with the length of its value, in the file's record `_env_left_out`; nothing stands in the place of a
   value, because a kept result hands its variables to the next commands and a program's compile context is merged back
   into the next run - only the words of a command line keep `--env.<NAME>=<left out: N characters>`. A reused entry
@@ -38,12 +39,23 @@ All notable changes to cMeta AOps are documented here, newest first.
   `-r` or `--dump` wrote, a program's build folder. It does not reach backups, other machines and the git history of a
   cache repository: a secret that was in such a file is renewed, not cleaned. Not covered: what the cMeta engine
   itself writes on request (`cmeta-repro-input.json` and `cmeta-repro-output.json` of `-r`, `--dump`, `-j`) until
-  `clean-env` is run there, a secret given as an ordinary parameter, what a command prints. Measured: the context file
+  `clean-env` is run there, a secret given as an ordinary parameter, what a command prints. An independent review
+  of the first version found more, all closed with tests that fail on that version: the words of a command line
+  as the engine reads them (`--env-secrets.X=`, `--env.X,=`, `--env.linux.X=`) and the line of a run delegated with
+  `--on` kept a value; so did a key that holds a credential outside any block (`apiKey` among a harness's
+  providers), a variable given as a structure, bytes, or a list of `NAME=value`; a variable blanked on purpose was
+  dropped, so a reuse let the command inherit the real one (an empty value stays now); the task engine v1 never gave
+  the left-out variables of a kept host result back (every command takes them from the process now); names that are
+  no secrets were taken for some (`GIT_CONFIG_KEY_<n>`, `..._PATH` / `..._FILE` / `..._DIR` after `KEY` or `TOKEN`,
+  the identifier of a session, a switch); `clean-env --apply` held the lock - an open file - of every entry until the
+  end and cleaned nothing in a home with more entries than a process may hold open files (one entry at a time now),
+  replaced a file that is a link by a plain one, wrote through a link planted as `<file>.new`, and cleaned the
+  README of a reproduction folder only together with `run.json` (a file of its own now). Measured: the context file
   of a tool's entry 22536 -> 14231 bytes with a 36-name environment; a program build kept a made-up token in 8 files
   before (5 cache entries, 3 `_repro_ctx_*.json`) and in none after, and reuses its build before, after, and after the
   clean-up of the entries of before. `category/task/api/` (`ctask.py`, `v2.py`, `v1.py`, `provenance.py`),
   `category/secret/api/v1.py`, `category/container/api/v1.py`, `task/cmd`, `task/host`, `task/init`,
-  `task/compile-and-run-program`; [docs/cmeta-aops/task-engine.md](docs/cmeta-aops/task-engine.md); 36 tests in
+  `task/compile-and-run-program`; [docs/cmeta-aops/task-engine.md](docs/cmeta-aops/task-engine.md); 44 tests in
   `tests/cmeta_aops_basic_tests/` (`test_task_env_kept.py`, `test_task_clean_env.py`, `test_task_env_kept_runs.py`).
 - **ai.gateway: a gateway that answers with an error is a refusal with its reason, never "start it".** A gateway
   whose account ran out of its monthly budget answered `http 403` with its own code and words, and `cx ai.gateway

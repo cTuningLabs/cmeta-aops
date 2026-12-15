@@ -197,8 +197,9 @@ rule; [task-engine.md](docs/cmeta-aops/task-engine.md#what-a-file-keeps-of-an-en
 the names of the variables, a value only where something reads it back, and never the value
 of a variable that carries a secret (named by `cx secret run` or a gateway in
 `CMETA_SECRET_VARS` / `CMETA_AI_GATEWAY_VARS`, by `secret_variables` of `config::task`, by
-its value or by its name). What is left out is REMOVED from its block and named in the
-file's record `_env_left_out` - never a text in the place of a value, which a reuse would
+its value or by its name; an empty value and a switch carry none). What is left out is
+REMOVED from its block and named in the file's record `_env_left_out` - never a text in
+the place of a value, which a reuse would
 hand to a command. Code that writes a context, a result or variables into a file hands it
 through `ctask.for_file()` (in the task category) or the command `kept`
 (`cm.access({'category': 'task', 'command': 'kept', 'data': {...}})`) and never repeats the

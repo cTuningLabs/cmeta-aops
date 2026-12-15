@@ -581,39 +581,53 @@ environment"):
   (`os_env`, `cur_env`, `collected_env_before`, `collected_env_after`) keeps no value: nothing reads
   one back. The one exception is the `os_env` of a file whose content is used again (a cached
   result, the compile context of a program's build), which keeps the values that carry no secret.
-  The variables a task, a tool or a caller sets (`env`, `envs`, `genv`, `_aggregate.env`, a key
-  `env_<...>` or `<...>_env`) keep their values - a reused result hands them to the next commands -
-  unless the variable carries a secret. What was handed over as secrets (`secrets`, `env_secrets`)
-  keeps no value.
+  The variables a task, a tool or a caller sets (`env`, `envs`, `genv`, `environ`, `environment`,
+  `_aggregate.env`, a key `env_<...>`, `<...>_env` or `<...>_envs`, in any case; a list of
+  `NAME=value` texts under such a key too) keep their values - a reused result hands them to the
+  next commands - unless the variable carries a secret. What was handed over as secrets (`secrets`,
+  `env_secrets`) keeps no value. An empty value carries nothing and stays: a variable that a run
+  blanked on purpose is blank at the reuse too.
 - **A variable carries a secret** when one of these says so, in this order:
   the secret category or a gateway put it into the environment - they name their variables in
   `CMETA_SECRET_VARS` and `CMETA_AI_GATEWAY_VARS`, lists of names that travel with the environment
   to every process below; this machine names it (`secret_variables` of `config::task`); its value
-  is a URL with a password inside (`scheme://user:password@host`) or with a credential among its
-  parameters (`?sig=`, `&token=` ...), or a private key; its name says so and it is no false friend.
+  says it - a URL with a password inside (`scheme://user:password@host`, the password may be empty)
+  or with a long text alone before the `@`, a credential among the parameters of a URL (`?sig=`,
+  `&access_token=`, a name that ends with such a word; a long `?key=`, `?auth=`, `?code=`) or of a
+  connection string (`AccountKey=`, `Password=`), an authorization header, a private key; its name
+  says so and it is no false friend.
   The words of a name (compared in upper case; a part is what stands between `_`, `-`, `.`):
   `SECRET`, `PASSWORD`, `PASSWD`, `PASSPHRASE`, `PASSCODE`, `CREDENTIAL`, `COOKIE`, `BEARER`,
-  `PRIVATE`, `SIGNATURE`, `AUTHORIZATION`, `WEBHOOK`, `CONNECTION_STRING` anywhere in it; `KEYS`,
-  `PAT`, `DSN`, `PASS`, `PWD`, `PSK`, `JWT`, `SESSION` as a whole part; `KEY`, `TOKEN`, `AUTH`,
-  `SESSID`, `SESSIONID` as a part or the end of one (`API_KEY`, `APIKEY`, `GH_TOKEN`, `OAUTH`); the
-  names `SSHPASS` and `OPENCODE_CONFIG_CONTENT`. The false friends that stay: `PWD`,
-  `SSH_AUTH_SOCK`, `DBUS_SESSION_BUS_ADDRESS`, `DESKTOP_SESSION`, `SESSION_MANAGER`,
-  `XDG_SESSION_*`, `KDE_SESSION_*`, `GNOME_DESKTOP_SESSION_ID`, `TERM_SESSION_ID`,
-  `ITERM_SESSION_ID`, `WT_SESSION`, `CMETA_TEST_SESSION` and the two lists of names themselves -
-  and `not_secret_variables` of `config::task` for one of your own. `OLDPWD`, `GPG_TTY`,
-  `XAUTHORITY`, `KEYBOARD_LAYOUT`, `MAX_TOKENS`, `TOKENIZERS_PARALLELISM`, `GIT_ASKPASS` and every
-  `..._PATH` are no secrets by the words themselves.
+  `SIGNATURE`, `AUTHORIZATION`, `WEBHOOK`, `CONNECTION_STRING` anywhere in it; `KEYS`, `PAT`, `DSN`,
+  `PASS`, `PWD`, `PSK`, `JWT`, `PRIVATE` as a whole part; `KEY`, `TOKEN`, `AUTH`, `SESSID`,
+  `SESSIONID` as a part or the end of one (`API_KEY`, `APIKEY`, `GH_TOKEN`, `OAUTH`); `SESSION` and
+  `HEADERS` as the last part; the names `SSHPASS` and `OPENCODE_CONFIG_CONTENT`.
+  The false friends that stay: `PWD`, `SSH_AUTH_SOCK`, `DESKTOP_SESSION`, `WT_SESSION`,
+  `SECURITYSESSIONID`, `CMETA_TEST_SESSION`, the lists of names themselves, the name of a setting
+  of git (`GIT_CONFIG_KEY_<n>`), a public key (`..._PUBLIC_KEY`, `..._PUBKEY`), the file
+  `GOOGLE_APPLICATION_CREDENTIALS` names, a few settings of tools; a name that ends with a word for
+  a place or a setting (`..._PATH`, `..._FILE`, `..._DIR`, `..._FOLDER`, `..._HOME`, `..._PREFIX`,
+  `..._PORT`, `..._ALIAS`, `..._MODE`, `..._TYPE`, `..._TTL`, `..._TIMEOUT`: `SSH_KEY_PATH` says
+  where a key is); a switch, whatever it is called (its value is `0`, `1`, `true`, `false`, `yes`,
+  `no`, `on` or `off`: `HF_HUB_DISABLE_IMPLICIT_TOKEN=1`) - and `not_secret_variables` of
+  `config::task` for one of your own (`CACHE_KEY` and `GPG_KEY` are taken for secrets by their
+  names). `OLDPWD`, `GPG_TTY`, `XAUTHORITY`, `KEYBOARD_LAYOUT`, `MAX_TOKENS`,
+  `TOKENIZERS_PARALLELISM`, `GIT_ASKPASS`, `XDG_SESSION_ID`, `SESSION_MANAGER` are no secrets by the
+  words themselves. A key that holds a credential by its very name (`apiKey`, among the providers of
+  a harness) is left out wherever it stands, in a block of variables or not.
 - **What is left out is removed, and named.** The variable is not in its block any more, and the
   file says so in its record `_env_left_out`: `{<path of the block>: {<variable>: <the length of
   its value>}}`. Nothing stands in the place of a value: a kept context is merged back into a
   running one (a program's build) and a kept result gives its variables to the next commands, so a
   text left there would become a command's environment - in this code and in every older one that
   reads the file. Only the words of a command line (`origin.cli.cmd`, the `command_line` of a
-  reproduction folder) keep the name with a text in the place of the value -
-  `--env.HF_TOKEN=<left out: 37 characters>` - because words are a text for people, never an
-  environment.
+  reproduction folder, the line of a run delegated with `--on`) keep the name with a text in the
+  place of the value - `--env.HF_TOKEN=<left out: 37 characters>` - because words are a text for
+  people, never an environment. They are read as the engine reads them: `--env-secrets.X=`,
+  `--env.X,=`, `--env.linux.X=` set a variable too.
 - **Reuse.** A reused entry gives the next commands what its result kept. A variable that was left
-  out comes from the environment of the reusing process when it has one, and is absent otherwise:
+  out comes from the environment of the reusing process when it has one (under both task engines:
+  the host task gives it back, and every command takes it from the process), and is absent otherwise:
   a token is never taken from a cache, and a renewed one is used at once. The key of an entry
   (`cache_params`, `cache_features`, the request record) never held a value of an environment, so
   the same entry is found whatever the variables are. A tool that needs a secret at every use takes
@@ -664,11 +678,16 @@ cx task clean-env --path=<folder> --apply
 Without `--path` it walks every cache entry of every repository of the home (`cx cache show`): the
 files of the entry's own folder, of the folders inside it two levels down (a program's build
 folders) and of the folder its meta names as its path. An entry that a process is building is
-passed over and said, and the change is made under the lock of the entry's folder - the one an
-attempt of the task engine holds - so no run starts to build in an entry while its files are
-changed. With `--path` it takes every file with one of the names below anywhere under the folder - a
-copy of a cache repository, a folder where `--save_here`, `-r` or `--dump` wrote, a program's build
-folder outside the cache - and the reproduction folders (`repro/<stamp>/`). The names:
+passed over and said (by its repository and its name, `<repository>:<entry>` - a command that is
+given a bare name of an entry looks for it in the repository `local` alone), and the change is made
+under the lock of the entry's folder - the one an attempt of the task engine holds, one entry at a
+time - so no run starts to build in an entry while its files are changed. With `--path` it takes
+every file with one of the names below anywhere under the folder - a copy of a cache repository, a
+folder where `--save_here`, `-r` or `--dump` wrote, a program's build folder outside the cache - and
+the reproduction folders (`repro/<stamp>/`: the request, `run.json` and the README, each a file of
+its own in the plan). A file that is a link is never followed or replaced, and a folder that is a
+link is not entered: each is cleaned where it really lies, and the command says how many it passed
+(`-v` names them). The names:
 `cmeta-task-cached-ctx.json`, `cmeta-task-cached-result.json`, `cmeta-task-saved-ctx.json`,
 `cmeta-task-saved-result.json`, `_repro_ctx_all.json`, `_repro_ctx_compile.json`,
 `_repro_ctx_run.json`, `cmeta-params.json`, `cmeta-ctx.json`, `cmeta-repro-input.json`,
@@ -679,7 +698,11 @@ secret; `-v` names the others too); a value is never shown, on the screen or in 
 dictionary. A changed file is written beside itself (`<file>.new`) and put in place with one
 replace; the rest of its text stays byte for byte what it was (a file that was not written the way
 cMeta writes JSON is written again that way, and counted). A cleaned file needs nothing more: a
-second run finds nothing in it. The entries stay usable - the next run reuses them.
+second run finds nothing in it, and a clean-up that was stopped is finished by the next one. The
+entries stay usable - the next run reuses them. One thing changes for an entry made before: a
+variable that its result handed to the next commands and that the rule takes for a secret is no
+longer handed on - the command gets it from its process. Name a false friend in
+`not_secret_variables` BEFORE the clean-up (the plan names every such variable, and why).
 
 What it does **not** reach: the copies of these files elsewhere - a backup, another machine, a zip,
 the history of a cache repository kept in git - and the engine's files listed above outside the
