@@ -1,0 +1,57 @@
+authors: Grigori Fursin
+
+# perl - a Perl interpreter for the tools that are Perl scripts (tool/swaks). Linux and macOS carry one; on Windows
+# Strawberry Perl is found where its installer puts it (C:\Strawberry), else its portable edition is downloaded
+# (pinned by SHA-256 below; about 300 MB, unpacked into the cache entry, nothing installed system-wide).
+#
+# NOT the perl of Git for Windows (Git\usr\bin\perl.exe): an MSYS build that Git cut to what its scripts need -
+# it has Net::SSLeay, but not Pod::Usage of the core library, which swaks loads at its start.
+#
+#   cx tool setup perl                    # finds one, or installs
+#   cx tool run perl -- -v
+#   cx tool setup perl --version=5.42.3 --install       # Strawberry Perl on Windows even where another perl is
+#
+# What a script needs of it (modules) is checked by that script's tool, not here: a Debian / Ubuntu perl has no
+# TLS module (Net::SSLeay) unless libnet-ssleay-perl is installed.
+
+names:
+  - perl{{global.host.vars.file_ext_exe}}
+
+match_version:
+  - regex: 'This is perl 5, version \d+, subversion \d+ \(v([0-9.]+)\)'
+    group: 1
+
+cmd_get_version: '{{tool_path}} -v'
+
+extra_paths:
+  windows:
+    - 'C:\Strawberry\perl\bin'
+
+# The perl version installed on Windows (Strawberry Perl's portable edition, api_v1.py); Linux and macOS: the system
+# perl, whatever version it is. Strawberry numbers its builds with a fourth part (5.42.3.1 is perl 5.42.3), what
+# `perl -v` does not say: `builds:` maps a perl version to its build, the files and pins are the build's.
+default_version: '5.42.3'
+
+release:
+  urls:
+    - 'https://github.com/StrawberryPerl/Perl-Dist-Strawberry/releases/download/{tag}/{file}'
+  builds:
+    '5.42.3': '5.42.3.1'
+  tags:
+    '5.42.3.1': 'SP_54231_64bit'
+  files:
+    portable: 'strawberry-perl-{version}-64bit-portable.zip'
+  sha256:
+    '5.42.3.1':
+      portable: '6a081a811781c30aca51dbc036afd93092af91e3297901f02c17043795a10690'
+
+install_cmd:
+  linux: '{{global.host.os_extra.install_cmd_sudo}}'
+  darwin: 'brew install perl'
+
+requires_sudo:
+  linux: True
+
+install_help_text: |
+  Could not set up perl. On Windows install Strawberry Perl (https://strawberryperl.com) or let cMeta download it,
+  on Linux the package "perl", on macOS it is part of the system.

@@ -166,8 +166,8 @@ def keys_named(rows, name, kind = None):
 
     A key keeps its UID when it gets a new name (cx protection.key rename), and the engine finds it by that UID.
     A name written before the rename - "<alias of before>,<UID>" in a host's `protect:`, a script's --key, the
-    --identity of a command or the identity said by the default config - names the same key, found here by the
-    UID it carries (2026-12-13). A name without a UID is never matched that way."""
+    --identity of a command, the identity or the key to lock for said by the default config - names the same key,
+    found here by the UID it carries (2026-12-13). A name without a UID is never matched that way."""
     name = str(name or '').strip()
     rows = [k for k in rows if kind is None or k.get('kind') == kind]
     hits = [k for k in rows if name in (k['name'], k['name'].rsplit(',', 1)[0], uid_of(k['name']))]
@@ -234,6 +234,15 @@ class Engine:
         r = self.status()
         return list(r.get('keys') or []), str(r.get('identity_now') or r.get('identity') or '')
 
+    @staticmethod
+    def lock_for(status):
+        """(the default key to lock FOR, what says it) from an answer of status(): protection_lock_for of the default
+        config, which `cx protection.key lock_for <key>` writes as alias,UID (2026-12-14, D454) - under the name the
+        key has today when it was renamed since (the engine's lock_for_now). ('', '') when none is said, or with an
+        engine that does not know it: then a lock with no --key is for who I am, as before."""
+        name = str(status.get('lock_for_now') or status.get('lock_for') or '').strip()
+        return (name, str(status.get('lock_for_from') or 'the key protection_lock_for of the default config')) if name else ('', '')
+
     def sealing(self):
         """(the code of the category protection, its libsodium)."""
         if self._module is None:
@@ -252,14 +261,17 @@ class Engine:
         except Exception as e:
             raise Failed('no libsodium for this Python (%s): cx protection check says what gives one' % e)
 
-    def private_half(self, person, passphrase_file = None, passphrase_env = None, ask = False):
-        """The private half of a person's key, opened by the engine (which asks the passphrase when it may)."""
+    def private_half(self, person, passphrase_file = None, passphrase_env = None, ask = False, repeat = None):
+        """The private half of a person's key, opened by the engine (which asks the passphrase when it may; typed at the
+        console, again when it does not open: `repeat` times in all, the engine's 3 without it - cMeta 0.48.1+)."""
         got = {}
         p = {'category': KEYS, 'command': 'open', 'arg1': person, 'into': got, 'ask': bool(ask), 'con': False}
         if passphrase_file:
             p['passphrase_file'] = passphrase_file
         if passphrase_env:
             p['passphrase_env'] = passphrase_env
+        if repeat not in (None, ''):
+            p['repeat'] = repeat                              # only when said: an engine before 0.48.1 has no such word
         # the passphrase asked at the console stands apart: an empty line before and after it (2026-12-12, the owner)
         asking = bool(ask) and not passphrase_file and not passphrase_env
         if asking:
@@ -272,6 +284,19 @@ class Engine:
         if not isinstance(r, dict) or r.get('return', 1) > 0 or not got.get('private'):
             raise Failed('the key %s does not open here: %s' % (person, (r or {}).get('error') or 'no private half came back'))
         return got['private']
+
+
+def team_public_of(row):
+    """The public half of a team's key as this machine knows it (32 bytes), or None: a key that is no team's, a team
+    made before cMeta 0.48 (no public half yet) or a half that cannot be read. With it a file is sealed for the team
+    itself (cx protection.key team <team> --public records it on a machine that holds nothing secret)."""
+    if not isinstance(row, dict) or row.get('kind') != 'team' or not row.get('public'):
+        return None
+    try:
+        half = base64.b64decode(str(row['public']).encode('ascii'), validate = True)
+    except (ValueError, UnicodeEncodeError):
+        return None
+    return half if len(half) == 32 else None
 
 
 def holders_of(rows, name):
@@ -445,9 +470,12 @@ class Locked:
         engine = Engine(cm)
         rows, _ = engine.keys()
         self.for_key, self.holders, self.missing = holders_of(rows, key)
-        if not self.holders:
-            raise Failed('nobody could open it: the public half of %s is not on this machine' % ', '.join(self.missing))
         self.P, self.sodium = engine.sealing()
+        # (2026-12-14) a team whose public half is here: the file is sealed for the team itself too - whoever holds
+        # the team's key opens it, a holder given the key later too; an engine before 0.48 has no team's pair
+        self.team_public = team_public_of(self.for_key) if hasattr(self.P, 'team_pair') else None
+        if not self.holders and self.team_public is None:
+            raise Failed('nobody could open it: the public half of %s is not on this machine' % ', '.join(self.missing))
         self._key, self.description, self.head = None, None, b''
 
     def begin(self, content):
@@ -465,6 +493,13 @@ class Locked:
                         for h in self.holders],
             'not_sealed_for': list(self.missing),
         }
+        if self.team_public is not None:
+            # the team's own box, after the holders' (lock-file 0.89 opens the file with a holder's box; the engine's
+            # decode tells the team's box by its kind)
+            self.description['holders'].append({
+                'key': self.for_key['name'], 'kind': 'team', 'who': self.for_key.get('team') or '',
+                'public_fingerprint': self.for_key.get('public_fingerprint') or '',
+                'box': base64.b64encode(self.sodium.box_seal(self._key.encode(), self.team_public)).decode()})
         raw = json.dumps(self.description, ensure_ascii = False, indent = 1).encode('utf-8')
         self.head = MAGIC + struct.pack('>I', len(raw)) + raw
         return self.head
@@ -526,33 +561,84 @@ class Opener:
         if len(hits) != 1:
             raise Failed('"%s" is not one person\'s key on this machine (%d found)' % (name, len(hits)))
         self.person = hits[0]
+        self.rows = rows
         self.P = self.sodium = self._private = None
+        self._teams = {}                                      # a team's pair of halves, opened once: by the team's UID
 
     def _box(self, description):
-        return next((h for h in description['holders'] if uid_of(h.get('key')) == uid_of(self.person['name'])), None)
+        return next((h for h in description['holders']
+                     if (h.get('kind') or 'person') == 'person' and uid_of(h.get('key')) == uid_of(self.person['name'])), None)
+
+    def _team_box(self, description):
+        """(the team's key on this machine, its box in the file) for a file sealed for the team itself, when this
+        person holds that team's key here; else None. The box is found by the team's UID, else by the fingerprint
+        of its public half (the same team recorded on another machine under another UID)."""
+        mine = uid_of(self.person['name'])
+        for k in self.rows:
+            if k.get('kind') != 'team' or not any(uid_of(x.get('key')) == mine for x in k.get('holders') or []):
+                continue
+            for h in description['holders']:
+                if h.get('kind') != 'team':
+                    continue
+                if uid_of(h.get('key')) == uid_of(k['name']) or (k.get('public_fingerprint') and h.get('public_fingerprint') == k.get('public_fingerprint')):
+                    return k, h
+        return None
 
     def holds(self, description):
-        """Refused when the file is not locked for this person: said before any passphrase is asked."""
-        if self._box(description) is None:
-            raise Failed('this file is not locked for %s. It opens with: %s'
-                         % (self.person['name'], ', '.join(str(h.get('key')) for h in description['holders'])))
+        """Refused when the file is not locked for this person, nor for a team's key this person holds here: said
+        before any passphrase is asked."""
+        if self._box(description) is None and self._team_box(description) is None:
+            raise Failed('this file is not locked for %s, nor for a team\'s key that %s holds on this machine. It opens with: %s'
+                         % (self.person['name'], self.person['name'], ', '.join(str(h.get('key')) for h in description['holders'])))
 
-    def open(self, passphrase_file = None, passphrase_env = None, ask = False):
+    def through(self, description):
+        """The team's key through which this person opens the file, or '' when it is sealed for the person."""
+        if self._box(description) is not None:
+            return ''
+        t = self._team_box(description)
+        return t[0]['name'] if t else ''
+
+    def open(self, passphrase_file = None, passphrase_env = None, ask = False, repeat = None):
         """The private half, opened by the engine (which asks the passphrase when it may) and kept until forget()."""
         self.P, self.sodium = self.engine.sealing()
-        self._private = self.engine.private_half(self.person['name'], passphrase_file, passphrase_env, ask)
+        self._private = self.engine.private_half(self.person['name'], passphrase_file, passphrase_env, ask, repeat)
 
     def key_of(self, description):
         """The key of one locked file, from the box that was sealed for this person."""
         if self._private is None:
             raise Failed('the key of %s was not opened (or it was forgotten already)' % self.person['name'])
         self.holds(description)
+        own = self._box(description)
+        if own is not None:
+            try:
+                return self.sodium.box_open(base64.b64decode(own['box']), base64.b64decode(self.person['public']),
+                                            self._private).decode()
+            except Exception:
+                raise Failed('the key of %s does not open this file: the file was locked for another key of that name, or it was changed'
+                             % self.person['name'])
+
+        team, box = self._team_box(description)
+        if not hasattr(self.P, 'team_pair') or not hasattr(self.P, 'reader_key'):
+            raise Failed('this file is sealed for the team %s itself: it opens with cMeta 0.48 or newer' % team['name'])
+        pair = self._teams.get(uid_of(team['name']))
+        if pair is None:
+            # the team's key, opened by the person's private half opened before (no second passphrase); it stays in
+            # this process only for the time of working out the team's pair
+            got = {'private': self._private}
+            try:
+                r = self.engine.cm.access({'category': KEYS, 'command': 'open', 'arg1': team['name'], 'identity': self.person['name'],
+                                           'into': got, 'con': False})
+                if not isinstance(r, dict) or r.get('return', 1) > 0 or not got.get('key'):
+                    raise Failed('the team\'s key %s does not open here with %s: %s'
+                                 % (team['name'], self.person['name'], (r or {}).get('error') or 'no key came back'))
+                pair = self.P.team_pair(self.sodium, got['key'])
+            finally:
+                got.clear()
+            self._teams[uid_of(team['name'])] = pair
         try:
-            return self.sodium.box_open(base64.b64decode(self._box(description)['box']), base64.b64decode(self.person['public']),
-                                        self._private).decode()
-        except Exception:
-            raise Failed('the key of %s does not open this file: the file was locked for another key of that name, or it was changed'
-                         % self.person['name'])
+            return self.P.reader_key(description, box, pair[0], pair[1], self.sodium)
+        except Exception as e:
+            raise Failed('the team\'s key %s does not open this file: %s' % (team['name'], e))
 
     def fingerprint(self, description):
         """The fingerprint of the key of one locked file, worked out from the key itself (never read from the
@@ -573,6 +659,7 @@ class Opener:
 
     def forget(self):
         self._private = None
+        self._teams = {}
 
 
 ############################################################################################################
@@ -690,7 +777,8 @@ def lock(cm, source, key, to = None, keep = False, overwrite = False, say = None
             not_removed = str(e)
 
     return {'locked': target, 'content': description['content'], 'for': description['for'],
-            'holders': [h['key'] for h in description['holders']], 'not_sealed_for': list(missing),
+            'holders': [h['key'] for h in description['holders'] if h.get('kind') != 'team'], 'not_sealed_for': list(missing),
+            'for_team_itself': next((h['key'] for h in description['holders'] if h.get('kind') == 'team'), ''),
             'locked_bytes': os.path.getsize(target), 'sha256': digest.hexdigest(), 'plain_removed': removed,
             'plain_not_removed': not_removed, 'seconds': now() - started}
 
@@ -709,10 +797,18 @@ def describe(cm, path):
     # the persons' keys whose private half is on this machine (as `status` words it)
     mine = {uid_of(k['name']): k for k in rows
             if k.get('kind') == 'person' and str(k.get('private')).startswith(('sealed by', 'a plain file'))}
-    opens = [h['key'] for h in d['holders'] if uid_of(h.get('key')) in mine]
+    opens = [h['key'] for h in d['holders'] if (h.get('kind') or 'person') == 'person' and uid_of(h.get('key')) in mine]
+    # (2026-12-14) a file sealed for a team itself opens with the key of a person of this machine who holds that team's key
+    for k in rows:
+        if k.get('kind') != 'team':
+            continue
+        held = [uid_of(x.get('key')) for x in k.get('holders') or [] if uid_of(x.get('key')) in mine]
+        if held and any(h.get('kind') == 'team' and (uid_of(h.get('key')) == uid_of(k['name']) or
+                        (k.get('public_fingerprint') and h.get('public_fingerprint') == k.get('public_fingerprint'))) for h in d['holders']):
+            opens += ['%s (through %s)' % (mine[u]['name'], k['name']) for u in held if mine[u]['name'] not in opens]
     return {'file': path, 'bytes': os.path.getsize(path), 'content': d.get('content') or {}, 'locked': d.get('locked'),
-            'for': d.get('for') or {}, 'holders': [{'key': h.get('key'), 'who': h.get('who'), 'public_fingerprint': h.get('public_fingerprint')}
-                                                    for h in d['holders']],
+            'for': d.get('for') or {}, 'holders': [{'key': h.get('key'), 'who': h.get('who'), 'public_fingerprint': h.get('public_fingerprint'),
+                                                    'kind': h.get('kind') or 'person'} for h in d['holders']],
             'not_sealed_for': d.get('not_sealed_for') or [], 'opens_here_with': opens, 'i_am': me}
 
 
@@ -729,7 +825,7 @@ def unlock_target(path, d, to = None):
 
 
 def unlock(cm, path, identity = None, to = None, overwrite = False, passphrase_file = None, passphrase_env = None,
-           ask = False, say = None, now = time.monotonic, bar = False, opener = None):
+           ask = False, say = None, now = time.monotonic, bar = False, opener = None, repeat = None):
     """Unlock a locked file with a person's own key. Returns what was made; raises Failed. The locked file stays.
     The file is one line: after 3 s how far it is - by what is read of the locked file, so a file locked as a
     stream (the size of its content unknown) shows it too: a bar at a console (`bar`), else a line by `say` every
@@ -746,6 +842,7 @@ def unlock(cm, path, identity = None, to = None, overwrite = False, passphrase_f
     opener = opener or Opener(cm, identity)
     person = opener.person
     opener.holds(d)
+    through = opener.through(d)
 
     folder = (d.get('content') or {}).get('kind') == 'folder'
     made = unlock_target(path, d, to)
@@ -753,7 +850,7 @@ def unlock(cm, path, identity = None, to = None, overwrite = False, passphrase_f
         raise Failed('%s is there already (--overwrite replaces it)' % made)
 
     if mine:
-        opener.open(passphrase_file, passphrase_env, ask)
+        opener.open(passphrase_file, passphrase_env, ask, repeat)
     P, sodium = opener.P, opener.sodium
     try:
         file_key = opener.key_of(d)
@@ -810,7 +907,8 @@ def unlock(cm, path, identity = None, to = None, overwrite = False, passphrase_f
         if os.path.exists(tmp):
             os.remove(tmp)
 
-    return {'unlocked': made, 'kind': 'folder' if folder else 'file', 'bytes': total, 'with': person['name'], 'seconds': now() - started}
+    return {'unlocked': made, 'kind': 'folder' if folder else 'file', 'bytes': total, 'with': person['name'], 'through': through,
+            'seconds': now() - started}
 
 
 ############################################################################################################
@@ -855,11 +953,12 @@ def lock_many(cm, sources, key, keep = False, overwrite = False, say = None, now
             done.append(lock(cm, s, key, keep = keep, overwrite = overwrite, say = say, now = now, bar = bar, locked = locked))
         except Failed as e:
             failed.append({'file': s, 'error': str(e).rstrip('. !')})
-    return {'locked': done, 'failed': failed, 'holders': [h['name'] for h in locked.holders], 'not_sealed_for': list(locked.missing)}
+    return {'locked': done, 'failed': failed, 'holders': [h['name'] for h in locked.holders], 'not_sealed_for': list(locked.missing),
+            'for_team_itself': locked.for_key['name'] if locked.team_public is not None else ''}
 
 
 def unlock_many(cm, paths, identity = None, overwrite = False, passphrase_file = None, passphrase_env = None,
-                ask = False, say = None, now = time.monotonic, bar = False):
+                ask = False, say = None, now = time.monotonic, bar = False, repeat = None):
     """Unlock several locked files with a person's own key and ONE passphrase, each beside itself.
 
     Checked before the passphrase is asked: each is a locked file, locked for this person, its output is not there
@@ -888,7 +987,7 @@ def unlock_many(cm, paths, identity = None, overwrite = False, passphrase_file =
     if problems:
         raise Failed('nothing was unlocked, no passphrase was asked: %s' % '; '.join(problems))
 
-    opener.open(passphrase_file, passphrase_env, ask)
+    opener.open(passphrase_file, passphrase_env, ask, repeat)
     done, failed = [], []
     try:
         for p in paths:

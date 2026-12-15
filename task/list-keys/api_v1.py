@@ -27,8 +27,9 @@ class CTask(InitCTask):
             **more
     ):
         """
-        List the protection keys of this machine - the default key first, then each key, whether it unlocks here
-        and whom a team's key opens for. The same as lock-file --action=keys:
+        List the protection keys of this machine - the default key first, the default key to lock for when one is
+        said, then each key, whether it unlocks here and whom a team's key opens for. The same as lock-file
+        --action=keys:
 
             cxt list-keys
         """

@@ -7,28 +7,53 @@ drive, or a backup folder that travels with a sync, is read by nobody but the pe
 cx task run lock-file --action=keys                      the keys something can be locked for on this machine
 cxt list-keys                                            the same, the short way (the task list-keys, 2026-12-12)
 cx task run lock-file <file or folder> --key=<key>       lock it: <name>.locked beside it (a folder: <name>.tar.locked)
-cx task run lock-file <file or folder>                   lock it for the default key: who I am on this machine
+cx task run lock-file <file or folder>                   lock it for the default key: the key to lock for, else who I am
 cx task run lock-file <file or folder> --key             choose the key at the console: 0) the default key, then the others
 cx task run lock-file <name>.locked                      what it holds, for whom, whether a key here opens it
 cx task run lock-file <name>.locked --action=unlock      unlock it with my own key (its passphrase is asked, hidden)
 cxt unlock-file <name>.locked                            the same, the short way (the task unlock-file, 2026-12-11)
 cxt lock-file D:\backups\*.tar.zst --key=<key>           several files: a wildcard, or the names one after the other
 cxt unlock-file D:\backups\*.locked                      several locked files, ONE passphrase for all of them
+cxt unlock-file <name>.locked --repeat=5                 a passphrase mistyped is asked again: 5 times in all (3 without it)
 ```
+
+A passphrase typed at the console that does not open the key is asked again - three times in all, or as many as
+`--repeat` says (cMeta 0.48.1 or newer asks again; an older one asks once and refuses `--repeat`). One from
+`--passphrase_file` or `--passphrase_env` is tried once.
 
 `cxt lock-file ...` is the same as `cx task run lock-file ...`. What the task says is its own answer, in plain lines
 - no `cMeta info:` in front (2026-12-12); a warning begins with `WARNING:`.
 
 **The default key** (2026-12-12) is who I am on this machine: a person's key whose private half is here. An unlock
-opens with it, and a lock with no `--key` is for it - such a file always opens here; a team's key is always named.
-A lock for the default key says so first:
+opens with it, and a lock with no `--key` is for it - such a file always opens here - unless the machine says a
+default key to lock for (below), which may be a team's key. A lock for the default key says so first:
 
 ```
 WARNING: the key my-laptop-key,0123456789abcdef is used by default (who I am on this machine, said by the key protection_identity of the default config): --key=<key> locks for another one, --key alone lists the keys to choose from
 ```
 
-**`--key` alone** offers the keys a file can be locked for, at the console: `0)` the default key when there is one,
-then the others sorted by name, each as `cxt list-keys` says it; Enter takes 0, else a number or a key's name. Without
+**The default key to lock for** (2026-12-14, a cMeta newer than 0.48.0) is a key a lock with no `--key` is for,
+apart from who I am: a person's key, or a team's key - a key held by two people, such as one's own and a recovery
+key, so that a backup locked with no `--key` opens for either. It is the key `protection_lock_for` of the default
+config, which `cx protection.key lock_for <key>` writes as `alias,UID`; `cx protection.key lock_for` shows it and
+`cx protection.key lock_for --unset` removes it. `cx protection encode <file>` with no key named seals for it too.
+The order of a lock with no `--key`: `--identity=<person key>` on the command, else the key to lock for, else who I
+am on this machine (below). Who I am still opens files; the key to lock for only says whom a new lock is for:
+
+```
+WARNING: the key my-team-key,2123456789abcdef is used by default (the key to lock for on this machine, said by the key protection_lock_for of the default config): --key=<key> locks for another one, --key alone lists the keys to choose from
+```
+
+- **A team's key** with its public half here is locked for its holders and for the team itself, as `--key=<team>`
+  does; a team of before, without its public half, for its holders.
+- **It is found by its UID.** A key renamed since (`cx protection.key rename`) is still the key to lock for, under
+  its name of today; another key that took its old alias is not.
+- **Never another key instead.** A key to lock for that is not one key of this machine (removed, or named by hand)
+  refuses a lock with no `--key`, says so, and locks nothing - a lock is not made for who I am in its place.
+- The answer of a lock with no `--key` names the key it took and what said it: `default_key`, `default_key_from`.
+
+**`--key` alone** offers the keys a file can be locked for, at the console: `0)` the default key when there is one
+(the default key to lock for, when one is said), then the others sorted by name, each as `cxt list-keys` says it; Enter takes 0, else a number or a key's name. Without
 a console (a script, `-q`) it is refused and the choices are printed.
 
 ```
@@ -59,6 +84,20 @@ All keys (3):
 * my-server-key,1123456789abcdef : person "A. Person" (public half only: a file can be locked for it here, and unlocked where its private half is)
 * my-team-key,2123456789abcdef : team "My team" (a file locked for it opens for: my-laptop-key, my-server-key)
 ```
+
+With a default key to lock for, the first line under `Default key:` says `cxt unlock-file opens with it (a lock with
+no --key is for the default key to lock for, below)`, and a block of its own follows it; that key's line ends with
+`<- the default key to lock for`:
+
+```
+Default key to lock for: my-team-key,2123456789abcdef
+  said by the key protection_lock_for of the default config:
+  cxt lock-file and cx protection encode lock for it when no --key is given
+  another one: cx protection.key lock_for <key>; none (lock for who I am): cx protection.key lock_for --unset
+```
+
+A key to lock for that is no key of this machine is said there (`NOT a key of this machine: a lock with no --key is
+refused ...`), and so are a team without its public half here and a person whose private half is not here.
 
 **Each file is one line** (2026-12-12): for its first 3 seconds nothing; then, at a console, a bar redrawn in place
 that names the file - `unlocking "x.tar.zst.locked" [######------]  42%  4.2 GB of 9.9 GB  95.1 MB/s  ETA 1m00s`
@@ -92,9 +131,14 @@ unlock    my private half (my passphrase) opens my copy of K; K opens the conten
 
 - `--key=<a person's key>`: that person opens it.
 - no `--key`: the default key (who I am on this machine) opens it.
-- `--key=<a team's key>`: every holder of the team's key opens it, each with their own key. The team's key itself
-  is not opened and not used: it only says who the holders are. A holder whose public half is not on this machine
-  is named in the answer and cannot open the file.
+- `--key=<a team's key>`: every holder of the team's key opens it, each with their own key. A holder whose public
+  half is not on this machine is named in the answer and cannot open the file through a box of its own.
+  A team made by cMeta 0.48 or newer keeps its public half: the file is then sealed for the team itself too (one more
+  box, `kind: team` in the description). A person given the team's key AFTER the lock opens it through the team's key
+  that person holds on this machine (`cx protection.key open`, no second passphrase; `unlock` says `through`). A
+  machine that holds only the team's public half (`cx protection.key team <team> --public=<half>`) locks for the
+  team. A file sealed by the engine with `cx protection encode --for=<team>` opens here too. With a team of before,
+  or an engine before 0.48, the team's key only says who the holders are, as before.
 
 So a job that nobody watches can lock a backup, on a machine that could not open it again.
 

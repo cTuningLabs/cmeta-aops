@@ -9,7 +9,9 @@ or a backup folder that lies on a drive or travels with a sync is read by nobody
                                                              (the short way: cxt list-keys)
     cx task run lock-file <file or folder> --key=<key>       lock it: <name>.locked beside it; the plain one goes
                                                              after the locked file was read back whole
-    cx task run lock-file <file or folder>                   lock it for the default key: who I am on this machine
+    cx task run lock-file <file or folder>                   lock it for the default key: the key to lock for, when
+                                                             this machine says one (cx protection.key lock_for), else
+                                                             who I am on this machine
     cx task run lock-file <file or folder> --key             choose the key at the console (0: the default key)
     cx task run lock-file <name>.locked --action=status      what it holds, for whom, whether a key here opens it
     cx task run lock-file <name>.locked --action=unlock      unlock it with my own key (its passphrase is asked)
@@ -78,8 +80,16 @@ def _names(k):
 
 
 def _default_row(keys, me):
-    """The row of the default key (who I am), or None when there is none or it is not one key of this machine."""
-    mine = [k for k in keys if me and me in _names(k)]
+    """The row of a default key (who I am, or the key to lock for), or None when there is none or it is not one key
+    of this machine. A name alias,UID is found by its UID: a key renamed since it was said is the same key, and a
+    key that took its old alias is another one (names change, UIDs stay). An alias or a UID alone is found as it
+    is written."""
+    me = str(me or '').strip()
+    if ',' in me:
+        uid = me.rsplit(',', 1)[-1].strip().lower()
+        mine = [k for k in keys if _names(k)[2] == uid]
+    else:
+        mine = [k for k in keys if me and me in _names(k)]
     return mine[0] if len(mine) == 1 else None
 
 
@@ -96,6 +106,8 @@ def _key_text(k, keys):
         said = 'a file locked for it opens for: %s' % (', '.join(short(n) for n in k['opens_for']) or 'nobody here')
         if k.get('not_here'):
             said += '; NOT for (their public half is not on this machine): %s' % ', '.join(k['not_here'])
+        if k.get('itself'):
+            said += '; and for the team itself (its public half is here): a holder given its key later opens it too'
     elif k.get('private_here'):
         said = 'private half here: it unlocks on this machine'
     elif k.get('opens_for'):
@@ -105,13 +117,18 @@ def _key_text(k, keys):
     return '%s : %s%s (%s)' % (k['name'], k['kind'], who, said)
 
 
-def keys_listing(keys, me, where):
+def keys_listing(keys, me, where, lock = '', lock_where = ''):
     """The lines of `cxt list-keys` (= lock-file --action=keys): what is listed, the default key (who I am on this
-    machine) or how to define it, then one line per key. `keys` as the action answers them; `me` the default key's
-    name ('' when none is defined), `where` what says it."""
+    machine) or how to define it, the default key to lock for when one is said, then one line per key. `keys` as the
+    action answers them; `me` the default key's name ('' when none is defined), `where` what says it; `lock` the
+    key to lock for (protection_lock_for of the default config, cx protection.key lock_for; 2026-12-14) and
+    `lock_where` what says it - '' when none is said: then the lines are those of before."""
     mine = _default_row(keys, me)
     unlocks_here = [k['name'] for k in keys if k['kind'] == 'person' and k.get('private_here')]
     used = 'cxt unlock-file opens with it, and cxt lock-file locks for it when no --key is given'
+    target = _default_row(keys, lock) if lock else None
+    if lock:
+        used = 'cxt unlock-file opens with it (a lock with no --key is for the default key to lock for, below)'
 
     lines = ['Protection keys registered in cMeta on this machine (category protection.key):', '']
     if me:
@@ -133,12 +150,28 @@ def keys_listing(keys, me, where):
         lines.append('  (the same as: cx config set default --meta.protection_identity=<person key>)')
     lines.append('')
 
+    if lock:
+        # the key a file is locked FOR when no --key is given, apart from who I am: a person's or a team's key
+        lines.append('Default key to lock for: %s' % (target['name'] if target else lock))
+        lines.append('  said by %s:' % (lock_where or 'cMeta'))
+        lines.append('  cxt lock-file and cx protection encode lock for it when no --key is given')
+        if not target:
+            lines.append('  NOT a key of this machine: a lock with no --key is refused - nothing is locked for another key instead')
+        elif target['kind'] == 'team' and not target.get('itself'):
+            lines.append('  no public half of this team is here: cxt lock-file locks for its holders; cx protection encode refuses it '
+                         'until a holder records the half (cx protection.key team "%s" --public)' % target['name'])
+        elif target['kind'] == 'person' and not target.get('private_here'):
+            lines.append('  its private half is NOT here: a file locked for it does not unlock on this machine')
+        lines.append('  another one: cx protection.key lock_for <key>; none (lock for who I am): cx protection.key lock_for --unset')
+        lines.append('')
+
     if not keys:
         lines.append('No key on this machine: cx protection.key person <repository>:<name> makes a person\'s key')
         return lines
     lines.append('All keys (%d):' % len(keys))
     for k in keys:
-        lines.append('* %s%s' % (_key_text(k, keys), '  <- the default key' if k is mine else ''))
+        marks = (['the default key'] if k is mine else []) + (['the default key to lock for'] if k is target else [])
+        lines.append('* %s%s' % (_key_text(k, keys), ('  <- ' + ', and '.join(marks)) if marks else ''))
     return lines
 
 
@@ -208,13 +241,14 @@ class CTask(InitCTask):
             ctx: dict,                 # cMeta context
             target: str = '',          # The file or folder to lock; the locked file to unlock or to look at.
             action: str = '',          # lock (default for a plain file or folder) | unlock | status (default for a locked file) | keys
-            key: str = '',             # lock: the key it is locked for - a person's, or a team's (then every holder opens it); default: who I am.
+            key: str = '',             # lock: the key it is locked for - a person's, or a team's (then every holder opens it); default: the key to lock for, else who I am.
             identity: str = '',        # Who I am for this command (default: who I am on this machine): unlock opens with it, a lock with no --key is for it.
             to: str = '',              # The file to make instead of the usual name beside the source.
             keep: bool = False,        # lock: leave the plain file or folder where it is.
             overwrite: bool = False,   # Replace an output that is there.
             passphrase_file: str = '', # unlock: a file whose first line is the passphrase of my key (a test, a script).
             passphrase_env: str = '',  # unlock: the environment variable that holds it.
+            repeat: str = '',          # unlock: how many times the passphrase typed at the console is asked when it does not open (cMeta's 3 without it; cMeta 0.48.1+).
             unparsed = None,
             **more                     # arg3, arg4, ...: further names (what a shell makes of a wildcard)
     ):
@@ -259,12 +293,16 @@ class CTask(InitCTask):
 
         try:
             if action == 'keys':
-                keys, me, where = self._keys(L)
+                keys, me, where, lock, lock_where = self._keys(L)
                 if con:
                     # plain lines, the command's own answer (2026-12-12, the owner: "cMeta info:" before every line
-                    # distracts): what it is, the default key - or how to define it - then one line per key
-                    print('\n'.join(keys_listing(keys, me, where)))
-                return {'return': 0, 'identity': me, 'identity_from': where or None, 'keys': keys}
+                    # distracts): what it is, the default key - or how to define it - the default key to lock for
+                    # when one is said (2026-12-14), then one line per key
+                    print('\n'.join(keys_listing(keys, me, where, lock, lock_where)))
+                answer = {'return': 0, 'identity': me, 'identity_from': where or None, 'keys': keys}
+                if lock:
+                    answer.update({'lock_for': lock, 'lock_for_from': lock_where})
+                return answer
 
             if not names:
                 return {'return': 1, 'error': 'which file? cxt lock-file <file or folder> [--key=<key>]'}
@@ -299,7 +337,8 @@ class CTask(InitCTask):
                         print('  holds:   the %s %s, %s (locked: %s)' % (c.get('kind'), c.get('name'), inside, L.size_text(d['bytes'])))
                         print('  locked:  %s, for %s%s' % (d['locked'], d['for'].get('key'), (' (%s)' % d['for'].get('team')) if d['for'].get('team') else ''))
                         for h in d['holders']:
-                            print('  opens for %s%s' % (h['key'], (' - ' + h['who']) if h.get('who') else ''))
+                            print('  opens for %s%s' % (h['key'], (' - ' + h['who']) if h.get('who') else '') if h.get('kind') != 'team' else
+                                  '  opens for the team %s itself%s: whoever holds its key' % (h['key'], (' - ' + h['who']) if h.get('who') else ''))
                         if d['not_sealed_for']:
                             print('  NOT for (their public half was not there when it was locked): %s' % ', '.join(d['not_sealed_for']))
                         print('  on this machine: %s' % (('it opens with ' + ', '.join(d['opens_here_with'])) if d['opens_here_with']
@@ -309,11 +348,13 @@ class CTask(InitCTask):
                 return self._many({'files': files, 'failed': failed}, 'looked at', len(paths))
 
             if action == 'lock':
+                default_from = ''
                 if key is True:
                     # --key with no value: the keys to choose from, at the console (2026-12-12, the owner): 0 the default
-                    # key when there is one, then the others sorted, each as list-keys says it
-                    keys, me, _ = self._keys(L)
-                    choices = key_choices(keys, identity or me)
+                    # key when there is one (--identity, else the key to lock for, else who I am: what a lock with no
+                    # --key takes), then the others sorted, each as list-keys says it
+                    keys, me, _, lock, _ = self._keys(L)
+                    choices = key_choices(keys, identity or lock or me)
                     asks = getattr(self.cm.utils.sys, 'console_input', None)
                     person = bool(con and not quiet and (asks() if asks else sys.stdin.isatty()))
                     if not person:
@@ -326,30 +367,47 @@ class CTask(InitCTask):
                     print('')
                 elif not key:
                     # no --key: the default key - who I am on this machine (2026-12-12, the owner expected it): such a
-                    # file always opens here. A team's key is always named. Said as a warning (the owner, D1 of 10:58).
+                    # file always opens here. Said as a warning (the owner, D1 of 10:58). Before who I am comes the
+                    # key to lock for, when this machine says one (2026-12-14, D454: protection_lock_for of the default
+                    # config, cx protection.key lock_for <key>) - a person's or a team's key, apart from who I am.
+                    # --identity on the command comes first: a word of the command goes before a setting.
+                    lock = False
                     if identity:
                         key, where = identity, '--identity'
                     else:
                         st = L.Engine(self.cm).status()
-                        key, where = str(st.get('identity_now') or st.get('identity') or ''), str(st.get('identity_from') or '')
+                        key, where = L.Engine.lock_for(st)
+                        lock = bool(key)
+                        if lock and len(L.keys_named(st.get('keys') or [], key)) != 1:
+                            # never another key instead: a key to lock for that is gone is said, and nothing is locked
+                            return {'return': 1, 'error': 'the default key to lock for, %s (said by %s), is not one key of this machine: '
+                                                          'nothing was locked. --key=<key> names another one (cxt list-keys lists them); '
+                                                          'cx protection.key lock_for <key> says another default, cx protection.key '
+                                                          'lock_for --unset removes it (a lock is then for who I am)' % (key, where)}
+                        if not lock:
+                            key, where = str(st.get('identity_now') or st.get('identity') or ''), str(st.get('identity_from') or '')
                     if not key:
                         return {'return': 1, 'error': 'for which key? --key=<a person\'s or a team\'s key>, or --key alone to choose one '
                                                       '(cxt list-keys lists them). Without --key a lock is for the default key, and none '
                                                       'is defined on this machine: cx protection.key identity <person key> defines it'}
+                    default_from = where
                     if con:
-                        print('WARNING: the key %s is used by default (who I am on this machine, said by %s): --key=<key> locks for another one, '
-                              '--key alone lists the keys to choose from' % (key, where))
+                        print('WARNING: the key %s is used by default (%s on this machine, said by %s): --key=<key> locks for another one, '
+                              '--key alone lists the keys to choose from' % (key, 'the key to lock for' if lock else 'who I am', where))
                 if several:
                     if con:
                         print('%d to lock for %s' % (len(paths), key))
                     r = L.lock_many(self.cm, paths, key, keep = bool(keep), overwrite = bool(overwrite), say = say, bar = bar)
-                    made, holders, missing = r['locked'], r['holders'], r['not_sealed_for']
+                    made, holders, missing, itself = r['locked'], r['holders'], r['not_sealed_for'], r.get('for_team_itself')
                 else:
                     one = L.lock(self.cm, paths[0], key, to = to or None, keep = bool(keep), overwrite = bool(overwrite), say = say, bar = bar)
-                    made, holders, missing = [one], one['holders'], one['not_sealed_for']
+                    made, holders, missing, itself = [one], one['holders'], one['not_sealed_for'], one.get('for_team_itself')
                 if con:
                     # the line of each file was its last word; what holds for all of them is said once
-                    print('  %s for: %s' % ('they open' if several else 'it opens', ', '.join(holders)))
+                    print('  %s for: %s' % ('they open' if several else 'it opens', ', '.join(holders) or 'no holder here'))
+                    if itself:
+                        print('  and for the team %s itself: whoever holds its key opens %s, a holder given the key later too'
+                              % (itself, 'them' if several else 'it'))
                     if missing:
                         print('WARNING: NOT for (their public half is not on this machine): %s' % ', '.join(missing))
                     removed = [x for x in made if x['plain_removed']]
@@ -363,9 +421,11 @@ class CTask(InitCTask):
                                   % (x['content']['kind'], x['content']['name'], x['plain_not_removed']))
                     if keep and made:
                         print('  the plain %s where %s (--keep)' % ('one stays' if not several else 'ones stay', 'it is' if not several else 'they are'))
+                # a lock with no --key names the key it took and what said it, as cx protection encode does
+                said = {'default_key': made[0]['for'].get('key') if made else key, 'default_key_from': default_from} if default_from else {}
                 if not several:
-                    return dict({'return': 0}, **made[0])
-                return self._many(r, 'locked', len(paths))
+                    return dict({'return': 0}, **made[0], **said)
+                return dict(self._many(r, 'locked', len(paths)), **said)
 
             # unlock: the engine asks the passphrase of my key at the console, hidden - when a person is there; once
             # for all the files
@@ -374,14 +434,14 @@ class CTask(InitCTask):
                     print('%d locked files to unlock' % len(paths))
                 r = L.unlock_many(self.cm, paths, identity = identity or None, overwrite = bool(overwrite),
                                   passphrase_file = passphrase_file or None, passphrase_env = passphrase_env or None,
-                                  ask = bool(con and not quiet), say = say, bar = bar)
+                                  ask = bool(con and not quiet), say = say, bar = bar, repeat = repeat or None)
                 if con:
                     print('  with %s; the locked files stay' % r['with'])
                 return self._many(r, 'unlocked', len(paths))
 
             r = L.unlock(self.cm, paths[0], identity = identity or None, to = to or None, overwrite = bool(overwrite),
                          passphrase_file = passphrase_file or None, passphrase_env = passphrase_env or None,
-                         ask = bool(con and not quiet), say = say, bar = bar)
+                         ask = bool(con and not quiet), say = say, bar = bar, repeat = repeat or None)
             if con:
                 print('  with %s; the locked file stays' % r['with'])
             return dict({'return': 0}, **r)
@@ -390,10 +450,12 @@ class CTask(InitCTask):
             return {'return': 1, 'error': str(e).rstrip('. !')}
 
     def _keys(self, L):
-        """The keys of this machine as the action keys answers them, the default key (who I am), what says it."""
+        """The keys of this machine as the action keys answers them, the default key (who I am), what says it, the
+        default key to lock for ('' when none is said) and what says it."""
         st = L.Engine(self.cm).status()
         rows = list(st.get('keys') or [])
         me, where = str(st.get('identity_now') or st.get('identity') or ''), str(st.get('identity_from') or '')
+        lock, lock_where = L.Engine.lock_for(st)
         keys = []
         for k in rows:
             if k.get('kind') == 'person':
@@ -402,8 +464,8 @@ class CTask(InitCTask):
             elif k.get('kind') == 'team':
                 _, there, missing = L.holders_of(rows, k['name'])
                 keys.append({'name': k['name'], 'kind': 'team', 'who': k.get('team') or '', 'opens_for': [h['name'] for h in there],
-                             'not_here': missing})
-        return keys, me, where
+                             'not_here': missing, 'itself': L.team_public_of(k) is not None})
+        return keys, me, where, lock, lock_where
 
     def _many(self, r, done, count):
         """The answer for several files: every file was tried; those that failed make it an error, listed by name."""

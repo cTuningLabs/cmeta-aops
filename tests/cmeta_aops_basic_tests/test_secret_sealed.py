@@ -228,6 +228,28 @@ def test_store_check_and_run(cm, monkeypatch, tmp_path):
     assert 'password_protected' not in (folder / '_desc.yaml').read_text()
 
 
+def test_a_password_typed_with_a_grave_before_the_windows_fix_still_opens(cm, monkeypatch, tmp_path, capsys):
+    """cMeta before 2026-12-15 left out every letter à typed on Windows with the key after it (msvcrt.getwch gave à
+    as an arrow key's first half): a secret sealed then with "pàqré" holds the password "pré". cMeta 0.48.1 reads à;
+    the secret still opens with what is typed today, with a warning. Skipped with an engine before that."""
+    from cmeta.utils import sys as usys
+    if not hasattr(usys, 'hidden_as_before'):
+        pytest.skip('an engine without hidden_as_before (before cMeta 0.48.1)')
+    c, vault = cm
+    answers(monkeypatch, TOKEN, 'pré made-up pw', 'pré made-up pw')        # what the old prompt kept of "pàqré made-up pw"
+    assert secret(c, 'store', password_protected=True)['return'] == 0
+    capsys.readouterr()
+    log = tmp_path / 'run.log'
+    seen = answers(monkeypatch, 'pàqré made-up pw')
+    r = secret(c, 'run', env={'MY_TOKEN': '{secret}'}, cmd=env_hash_cmd('MY_TOKEN'), log=str(log))
+    assert r['return'] == 0, r
+    assert len(seen) == 1 and 'hash ' + hashlib.sha256(TOKEN.encode()).hexdigest() in log.read_text()
+    assert 'before 2026-12-15' in capsys.readouterr().out
+    seen = answers(monkeypatch, 'pàqré made-up WRONG', 'pré made-up pw')     # a wrong one still gets its next try
+    assert secret(c, 'run', env={'MY_TOKEN': '{secret}'}, cmd=env_hash_cmd('MY_TOKEN'), log=str(log))['return'] == 0
+    assert len(seen) == 2
+
+
 def test_run_plain_token_and_mistakes(cm, monkeypatch, tmp_path):
     c, vault = cm
     log = tmp_path / 'plain.log'

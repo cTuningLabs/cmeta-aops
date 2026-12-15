@@ -2,6 +2,67 @@
 
 All notable changes to cMeta AOps are documented here, newest first.
 
+## 0.91.0
+- **lock-file `--repeat=<n>`: a passphrase mistyped at the console is asked again.** cMeta 0.48.1 asks a passphrase
+  typed at the console three times in all when it does not open the key; `--repeat` of an unlock (one file or
+  several) says how many. Without it nothing changes for an older engine; with it an engine before 0.48.1 refuses the
+  word. `task/lock-file/`; one test (skipped with an engine that asks once).
+- **A password-protected secret sealed with an `à` in its password still opens.** On Windows cMeta before 2026-12-15
+  left out every `à` typed at its masked prompt with the key after it; cMeta 0.48.1 keeps it. `cx secret run` and
+  `check --unlock` try the password typed today and then as it was kept then (the engine's `hidden_as_before`), with
+  a warning. `category/secret/`; one test (skipped with an engine before 0.48.1).
+- **tool/swaks and tool/perl: swaks, the "Swiss Army Knife for SMTP", on Windows, Linux and macOS.**
+  `cx tool run swaks -- --server <host>:587 --tls --auth LOGIN --auth-user <user> --from ... --to ...` tests a mail
+  service by hand (STARTTLS, AUTH, any header and body). The pinned swaks release (its SHA-256 in `_desc.yaml`) is
+  unpacked into the cache as `swaks.pl` beside a launcher (`swaks.bat` on Windows, `swaks` elsewhere) that runs it
+  with tool/perl. The launcher gives swaks `--protect-prompt` and `--auth-hide-password` before the user's options:
+  swaks otherwise prints the AUTH LOGIN / PLAIN password in its transcript (base64) and shows a prompted one as it is
+  typed (`--no-auth-hide-password` / `--no-protect-prompt` after them undo it). On Windows it also sets
+  `SSL_CERT_FILE` (when unset) to the CA bundle of the perl's Mozilla::CA, so that `--tls-verify` can check a server's
+  certificate. Where the perl cannot run swaks with STARTTLS (no Net::SSLeay or Pod::Usage - a Debian / Ubuntu perl
+  without libnet-ssleay-perl), Linux falls back to the system's swaks package (with sudo) and macOS to brew.
+  tool/perl is the system perl on Linux and macOS; on Windows Strawberry Perl, found in `C:\Strawberry` or its
+  pinned portable edition (SHA-256 checked, about 300 MB) unpacked into the cache, with its `c\bin` and
+  `perl\site\bin` on PATH. Git for Windows' perl is not used: it lacks Pod::Usage. `tool/perl`, `tool/swaks`;
+  13 offline tests in `tests/cmeta_aops_basic_tests/test_tool_swaks_perl.py`.
+- **sync: a block another tool reads is left as it is.** A sync's `_desc.yaml` may carry a block (a mapping) that
+  another tool reads from the same artifact - such as `replica:`, by which a site's replica finds the syncs it runs,
+  with their tag. The sync refused it as an unknown field, before anything was done; now a block it does not know
+  is left alone, and a plain word it does not know is still refused (most likely one of its own words mistyped).
+  `task/sync/api_v1.py`; a test in `tests/cmeta_aops_basic_tests/test_sync_definitions.py`.
+- **cx host archive: each step says its number, the check its share done and time left; `--check=no`.** A run names
+  each step when it starts (`step 2 of 4: checking ...`): the stream, the check, and a copy and its read-back per
+  further drive. The check of the new archive - read back to its end, through its lock when it is locked - now says
+  every 10 s, from a thread of its own, the share of the archive's file it has read, the speed and the time left (it
+  said only its entries before, and a large file inside kept it quiet). `--check=no` leaves that read-back out: the
+  archive is recorded as not checked (`checked: false`, `not_checked` in its `.json`, in the run and in the answer) and
+  the older archives of the host stay on every drive beside it, so an archive nobody read back never replaces one
+  that was. The copies are still compared by their sha256. A machine that archives itself is given the word; a word
+  other than yes or no is refused. The line after the stream says "checking it" only when it checks. `--verify=no` is
+  the same word as `--check=no` (what the /backups page calls it, the common name in backup programs).
+  `category/host/api/v1.py`, its README; four tests in `tests/cmeta_aops_basic_tests/test_host_archive.py`.
+- **lock-file: a lock with no `--key` is for the default key to lock for, when the machine says one.** cMeta after 0.48.0
+  keeps a key to lock for apart from who I am (`cx protection.key lock_for <key>`: `protection_lock_for` of the
+  default config, as `alias,UID`) - a person's or a team's key, such as a team held by one's own key and a recovery
+  key. A lock with no `--key` takes, in this order: `--identity` on the command, the key to lock for, who I am - and
+  its warning says which ("the key to lock for on this machine, said by ..."). A team's key is locked for its holders
+  and for the team itself, as with `--key=<team>`; a team without its public half, for its holders. The key is found
+  by its UID: renamed since, it is the same key; another key that took its old alias is not. One that is no key of
+  this machine refuses the lock and locks nothing - never for who I am instead. `cxt list-keys` shows it under
+  `Default key to lock for:` with what it means here, marks its line, and `--key` alone offers it as `0)`; the answer
+  of a lock with no `--key` gains `default_key` and `default_key_from`, that of `--action=keys` `lock_for` and
+  `lock_for_from`. The default key of the listing is found by the UID its name carries. With an engine without it,
+  or with none said, nothing changes. `task/lock-file/` (`task/list-keys/` shows it); four tests.
+- **lock-file: a file locked for a team is sealed for the team itself too, so a holder given the team's key later
+  opens it.** A team made by cMeta 0.48 or newer keeps its public half: `lock` writes, after each holder's box, one box
+  for that half (`kind: team` in the description, with the fingerprint of the half), and locks for a team whose public
+  half alone is on the machine (`cx protection.key team <team> --public=<half>` - a machine that holds no secret key);
+  before, it refused there ("nobody could open it"). `unlock` and `describe` open through a person's own box first,
+  else through the team's key the person holds on this machine (opened by `cx protection.key open`, no second
+  passphrase) and say `through`; a file the engine sealed with `cx protection encode --for=<team>` opens too. A file
+  of lock-file before is read as before, and lock-file 0.90.0 still opens a new file through a holder's box. With an
+  engine before 0.48 nothing changes. `task/lock-file/`, `tests/cmeta_aops_basic_tests/test_host_archive.py`.
+
 ## 0.90.0
 - **The default AI gateway and a project's gateway survive a rename of the gateway.** `cx ai.gateway default <alias>`
   writes `<alias>,<UID>` into `config::default` (`run_ai_gateway_name`, `run_ai_gateway_<harness>`), and run-ai

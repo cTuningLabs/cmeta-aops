@@ -902,7 +902,9 @@ def test_a_protected_archive_from_the_stream_to_the_restore(host, tmp_path, keys
     info = json.loads((folder['X1'] / (full + '.json')).read_text(encoding='utf-8'))
     assert info['sha256'] == hashlib.sha256(raw).hexdigest() and info['size'] == len(raw)
     assert info['locked']['for']['key'].startswith('admins-team-key,') and info['locked']['for']['kind'] == 'team'
-    assert sorted(x['key'].split(',')[0] for x in info['locked']['holders']) == ['ana-key', 'ben-key'] and info['locked']['not_sealed_for'] == []
+    # each holder, and the team itself when the engine knows a team's public half (cMeta 0.48: K1)
+    holders = sorted(x['key'].split(',')[0] for x in info['locked']['holders'])
+    assert holders in (['ana-key', 'ben-key'], ['admins-team-key', 'ana-key', 'ben-key']) and info['locked']['not_sealed_for'] == [], holders
     assert info['warnings'] == 1 and info['warning_lines'] == [], 'the lines of tar name files of the host: not beside a locked archive'
     assert info['snar'] == '' and 'cx host restore' in info['restore'] and 'locked' in info['restore']
     every_file = b''.join((folder[d] / n).read_bytes() for d in drives for n in os.listdir(folder[d]))
@@ -1134,3 +1136,201 @@ archive:
     assert ids == {'vm-a': (HOST['uid'], '', ''), 'vm-a-site-state': (HOST['uid'], 'vm-a', 'site-state')}, ids
     one = host.archives_({'control': {'con': False}}, arg1='vm-a-site-state')
     assert [x['host'] for x in one['hosts']] == ['vm-a-site-state'] and one['hosts'][0]['every'] == '1d'
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# (2026-12-14) the steps of a run and the check's share done: a run names each step when it starts ("step 2 of 4:
+# ..."), the check says what share of the archive it has read back with the speed and the time left (the /backups page
+# starts its bar again at each step); --check=no leaves the check out, records the archive as not checked and keeps
+# the older archives beside it
+
+import re as _re
+import types as _types
+import time as _time
+
+# the line the /backups page reads (files/js/backups.js of cserver.backups): the same expression
+CHECK_LINE = _re.compile(r'check \S+ \S+: ([\d,]+) entries, ([\d.]+ \S+) read back; ([\d.]+ \S+) of ([\d.]+ \S+) of the '
+                         r'archive \((\d+)%\), ([\d.]+ \S+/s), ETA (\S+)')
+
+
+def slow_reads(module, monkeypatch, pause=0.01):
+    """Each read of the checked file waits a little, and a line comes every 0.02 s: a small archive is read long
+    enough for several lines."""
+    plain_read = module._CountingReader.read
+
+    def read(self, n=-1):
+        _time.sleep(pause)
+        return plain_read(self, n)
+    monkeypatch.setattr(module._CountingReader, 'read', read)
+    monkeypatch.setattr(module, 'ARCHIVE_PROGRESS_EVERY', 0.02)
+
+
+def random_tar_zst(tmp_path, size):
+    """A real tar.zst of one file of random bytes (zstd keeps it as large) -> its path."""
+    src = tmp_path / 'random.bin'
+    src.write_bytes(os.urandom(size))
+    out = tmp_path / 'random.tar.zst'
+    with tarfile.open(out, 'w:zst') as tf:
+        tf.add(src, arcname='home/user/random.bin')
+    return out
+
+
+@pytest.mark.skipif(not HAS_ZSTD, reason='tarfile writes and reads zstd from Python 3.14')
+def test_the_check_says_its_share_of_the_archive_and_the_time_left(host, tmp_path, monkeypatch, capsys):
+    path = random_tar_zst(tmp_path, 700 * 1000)
+    slow_reads(host.module, monkeypatch)
+    c = host._archive_check(str(path), True, 'vm-a')
+    out = capsys.readouterr().out
+    assert c['ok'] and c['entries'] == 1 and c['bytes'] == 700 * 1000 and c['checked'], c
+    found = [m for m in (CHECK_LINE.search(x) for x in out.splitlines()) if m]
+    assert len(found) >= 3, out
+    shares = [int(m.group(5)) for m in found]
+    assert shares == sorted(shares) and 0 <= shares[0] and shares[-1] <= 100, shares
+    assert all(m.group(4) == host.module._size_text(os.path.getsize(path)) for m in found), 'of the size of the archive'
+    assert all(x.startswith('    check vm-a ') for x in out.splitlines() if CHECK_LINE.search(x))
+    assert out.splitlines()[-1].startswith('    checked: 1 entries'), 'the last line is the verdict; no line after it'
+
+    # quiet: no line at all, and no thread left behind
+    before = threading.active_count()
+    c = host._archive_check(str(path), False, 'vm-a')
+    assert c['ok'] and capsys.readouterr().out == '' and threading.active_count() == before
+
+
+def test_the_check_of_a_locked_archive_says_its_share_of_the_locked_file(host, tmp_path, keys, monkeypatch, capsys):
+    L, phrases = keys
+    if not HAS_ZSTD:
+        monkeypatch.setattr(host, '_local_tool', lambda key: {'return': 1, 'error': 'no tool in this test'})
+    data = random_tar_zst(tmp_path, 3 * 1000 * 1000).read_bytes() if HAS_ZSTD else archive_bytes(tmp_path, {'a.txt': 'alpha\n'})
+    host._ssh_popen = lambda h, script: {'return': 0, 'process': FakeProcess(host.module.ARCHIVE_MARK + data,
+                                                                            b'CMETA-TAR-EXIT 0 0\n')}
+    lock = L.Locked(host.cm, 'admins-team-key')
+    lock.begin({'name': 'vm-a-20261214-2100.tar.zst', 'kind': 'file'})
+    part = tmp_path / 'vm-a-20261214-2100.tar.zst.locked.part'
+    assert host._archive_stream(HOST, host._archive_block({'desc': {}}), str(part), 10 << 20, False, TOOLS, lock=lock)['return'] == 0
+    slow_reads(host.module, monkeypatch)
+    c = host._archive_check(str(part), True, 'vm-a', lock=lock)
+    out = capsys.readouterr().out
+    assert c['ok'], c
+    if HAS_ZSTD:
+        found = [m for m in (CHECK_LINE.search(x) for x in out.splitlines()) if m]
+        assert found and all(m.group(4) == host.module._size_text(part.stat().st_size) for m in found), out
+
+    # a cut locked archive still does not read back, with the lines on
+    (tmp_path / 'cut.locked').write_bytes(part.read_bytes()[:-20])
+    assert not host._archive_check(str(tmp_path / 'cut.locked'), True, 'vm-a', lock=lock)['ok']
+
+
+class Clock(datetime.datetime):
+    """The time of a test: each reading 61 s later than the one before - each run of a test has its own minute."""
+    at = [datetime.datetime(2026, 12, 14, 21, 0)]
+
+    @classmethod
+    def now(cls, tz=None):
+        cls.at[0] += datetime.timedelta(seconds=61)
+        v = cls.at[0]
+        r = cls(v.year, v.month, v.day, v.hour, v.minute, v.second)
+        return r.replace(tzinfo=tz) if tz else r
+
+
+def two_drives(host, tmp_path, monkeypatch, files):
+    """A host archived onto two drives (keep 1, not incremental, not locked), its stream a real tar.zst where Python
+    writes one -> (the drives' folders, ctx with lines, ctx without)."""
+    module = host.module
+    if not HAS_ZSTD:
+        monkeypatch.setattr(host, '_local_tool', lambda key: {'return': 1, 'error': 'no tool in this test'})
+    drives = {d: {'root': str(tmp_path / d), 'size': 10 ** 12, 'free': 10 ** 11} for d in ('X1', 'X2')}
+    h = dict(HOST, desc={'machine': 'a-machine', 'archive': {'to': ['X1', 'X2'], 'paths': ['~'], 'keep': 1}})
+    data = archive_bytes(tmp_path, files)
+    monkeypatch.setattr(module, 'datetime', _types.SimpleNamespace(datetime=Clock, timezone=datetime.timezone,
+                                                                   timedelta=datetime.timedelta))
+    monkeypatch.setattr(host, '_get_host', lambda ctx, name, project=None: {'return': 0, 'host': h})
+    monkeypatch.setattr(host, '_select', lambda ctx, *a: {'return': 0, 'hosts': [h]})
+    monkeypatch.setattr(host, '_here', lambda hh: False)
+    monkeypatch.setattr(host, '_drive_roots', lambda: drives)
+    monkeypatch.setattr(host, '_address_text', lambda hh: 'vm-a.example.test')
+    monkeypatch.setattr(host, '_archive_tools', lambda hh: {'return': 0, 'TAR': '/opt/cmeta/gtar', 'ZSTD': '/opt/cmeta/zstd',
+                                                           'text': 'GNU tar, zstd', 'warning': ''})
+    monkeypatch.setattr(host, '_archive_estimate', lambda hh, block, con: {'return': 0, 'bytes': 100000, 'missing': []})
+    monkeypatch.setattr(host, '_ssh_popen', lambda hh, script: {'return': 0, 'process': FakeProcess(
+        module.ARCHIVE_MARK + data, b'CMETA-TAR-EXIT 0 0\n')})
+    monkeypatch.setattr(host, '_ssh_io', lambda hh, command, data=None, timeout=900: (0, b'', ''))
+    monkeypatch.setattr(host, '_archive_state_folder', lambda: str(tmp_path / 'state'))
+    os.makedirs(tmp_path / 'state')
+    folder = {d: tmp_path / d / 'cmeta-backup' / 'vm-a' for d in drives}
+    return folder, {'control': {'con': True}}, {'control': {'con': False}}
+
+
+def archives_on(folder):
+    return sorted(n for n in os.listdir(folder) if n.endswith('.tar.zst'))
+
+
+def test_check_no_keeps_the_older_archives_and_each_step_says_its_number(host, tmp_path, monkeypatch, capsys):
+    folder, loud, quiet = two_drives(host, tmp_path, monkeypatch, {'a.txt': 'alpha\n' * 300, 'b.txt': 'beta\n'})
+
+    # a word that is neither yes nor no is refused before anything is read
+    r = host.archive_(quiet, arg1='vm-a', check='maybe')
+    assert r['return'] > 0 and '--check (--verify) is yes or no' in r['error'] and not folder['X1'].exists(), r
+
+    # ---- a run as before: checked, copied, the older archives (none yet) pruned
+    r = host.archive_(quiet, arg1='vm-a')
+    assert r['return'] == 0, r
+    first = r['archive']
+    assert host._archive_runs()[-1]['checked'] is HAS_ZSTD
+    capsys.readouterr()
+
+    # ---- --check=no: not read back, recorded so, and the older archive stays on BOTH drives (keep 1)
+    r = host.archive_(loud, arg1='vm-a', check='no')
+    out = capsys.readouterr().out
+    assert r['return'] == 0, r
+    second = r['archive']
+    for d in folder:
+        assert archives_on(folder[d]) == sorted([first, second]), d
+    info = json.loads((folder['X1'] / (second + '.json')).read_text(encoding='utf-8'))
+    assert info['checked'] is False and info['entries'] is None and 'check=no' in info['not_checked']
+    run = host._archive_runs()[-1]
+    assert run['ok'] and run['checked'] is False and run['not_checked'] == '--check=no' and run['removed'] == []
+    assert 'step 1 of 3: reading on the host' in out and 'not checked (--check=no)' in out
+    assert 'step 2 of 3: copy to X2' in out and 'step 3 of 3: copy to X2 read back to its end' in out
+    assert 'checking' not in out and 'NOT checked (--check=no)' in out, out      # (the banner wraps its long line)
+
+    # the command line's typed "no" (False) is the same word
+    r = host.archive_(quiet, arg1='vm-a', check=False)
+    assert r['return'] == 0 and host._archive_runs()[-1]['checked'] is False
+    third = r['archive']
+    assert archives_on(folder['X2']) == sorted([first, second, third])
+
+    # ---- the next checked run replaces them all (keep 1), and says its four steps
+    r = host.archive_(loud, arg1='vm-a', check='yes')
+    out = capsys.readouterr().out
+    assert r['return'] == 0, r
+    for d in folder:
+        assert archives_on(folder[d]) == [r['archive']], d
+    assert 'step 1 of 4: reading on the host' in out and 'step 2 of 4: checking ' + r['archive'] in out
+    assert 'step 3 of 4: copy to X2' in out and 'step 4 of 4: copy to X2 read back' in out
+    assert host._archive_runs()[-1]['checked'] is HAS_ZSTD and 'not_checked' not in host._archive_runs()[-1]
+
+
+def test_a_machine_that_archives_itself_is_given_check_no(host, monkeypatch):
+    h = dict(HOST, desc={'archive': {'to': ['X1'], 'paths': ['~'], 'on_host': True}})
+    monkeypatch.setattr(host, '_get_host', lambda ctx, name, project=None: {'return': 0, 'host': h})
+    monkeypatch.setattr(host, '_here', lambda hh: False)
+    seen = {}
+
+    def run_(ctx, arg1=None, arg2=None, timeout=None):
+        seen['words'] = arg2
+        return {'return': 0}
+    monkeypatch.setattr(host, 'run_', run_)
+    assert host.archive_({'control': {'con': False}}, arg1='vm-a', check='no')['return'] == 0
+    assert seen['words'].startswith('cx host archive vm-a ') and ' --check=no' in seen['words'], seen
+    host.archive_({'control': {'con': False}}, arg1='vm-a')
+    assert '--check' not in seen['words'], 'no word given, none passed: an older cMeta AOps there is asked as before'
+
+    # --verify is the same word (what the /backups page calls it); both said and different: refused
+    assert host.archive_({'control': {'con': False}}, arg1='vm-a', verify='no')['return'] == 0 and ' --check=no' in seen['words']
+    assert host.archive_({'control': {'con': False}}, arg1='vm-a', verify=False, check=False)['return'] == 0
+    r = host.archive_({'control': {'con': False}}, arg1='vm-a', verify='no', check='yes')
+    assert r['return'] > 0 and 'same word' in r['error'], r
+    # two spellings of the same answer are one answer
+    assert host.archive_({'control': {'con': False}}, arg1='vm-a', verify='false', check='no')['return'] == 0
+    r = host.archive_({'control': {'con': False}}, arg1='vm-a', verify='maybe')
+    assert r['return'] > 0 and '--check (--verify) is yes or no' in r['error'], r

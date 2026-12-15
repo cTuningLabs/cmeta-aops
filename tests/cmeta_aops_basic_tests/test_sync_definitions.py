@@ -65,6 +65,17 @@ def test_bad_definitions_fail_before_effects(cm, tmp_path, extra, message):
     assert not (tmp_path / 'b').exists()
 
 
+def test_a_block_of_another_tool_is_left_as_it_is(cm, tmp_path):
+    """(2026-12-14) A sync may carry a block another tool reads (replica: of a site's replica): its plan is made as
+    without it. A plain word the sync does not know is still refused, before anything is done."""
+    r = run(cm, definition(cm, tmp_path, replica={'site': 'a-site', 'order': 1, 'carries': 'data'}))
+    assert r['return'] == 0, r
+    assert r['plans'][0]['mode'] == 'bisync' and not (tmp_path / 'b').exists()
+    r = run(cm, definition(cm, tmp_path, replica={'site': 'a-site'}, mod='bisync'))
+    assert r['return'] != 0 and 'unknown sync description fields' in r['error'] and "'mod'" in r['error'], r
+    assert 'replica' not in r['error'] and not (tmp_path / 'b').exists()
+
+
 def test_overlap_and_filtered_nested_home(cm, tmp_path):
     nested = tmp_path / 'a/repos/fgg/project/CMETA'
     name = definition(cm, tmp_path, destination={'path': str(nested)})

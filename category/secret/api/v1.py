@@ -462,7 +462,7 @@ class Category(InitCategory):
             notes.append('--unlock needs a person at a terminal (not -q)')
             return 'ok'
         try:
-            value = unseal(text, self._hidden(f'Password of the secret {s["alias"]}: '))
+            value = self._unseal_typed(text, self._hidden(f'Password of the secret {s["alias"]}: '), s['alias'])
         except (KeyboardInterrupt, EOFError):
             notes.append('not unlocked: cancelled')
             return 'ok'
@@ -749,6 +749,24 @@ class Category(InitCategory):
         return {'return': 0, 'path': path, 'set': dict(rs['pairs'])}
 
     ############################################################
+    def _unseal_typed(self, text, password, alias):
+        """
+        unseal() with a password typed at the prompt - and, when it does not open, with that password as cMeta kept it
+        on Windows before 2026-12-15 (every letter à left out with the key typed after it; the engine's
+        cmeta.utils.sys.hidden_as_before, cMeta 0.48.1+): a secret sealed then still opens with what is typed today.
+        """
+        value = unseal(text, password)
+        if value is not None:
+            return value
+        before = getattr(getattr(self.cm.utils, 'sys', None), 'hidden_as_before', None)
+        old = before(password) if callable(before) else None
+        if old:
+            value = unseal(text, old)
+            if value is not None:
+                print(f'WARNING: the secret {alias} opened with its password as cMeta kept it on Windows before 2026-12-15: '
+                      f'every letter \u00e0 left out with the key typed after it. It goes on opening so, with what you type.')
+        return value
+
     def _hidden(self, prompt):
         """
         A password or a token typed (or pasted) at a hidden prompt: a mask for every character, Backspace and
@@ -837,7 +855,7 @@ class Category(InitCategory):
             return self.cm.error(f'{s["alias"]} is password-protected and nobody can type the password here (no terminal, or -q)')
         for attempt in range(1, TRIES + 1):
             try:
-                value = unseal(text, self._hidden(f'Password of the secret {s["alias"]}: '))
+                value = self._unseal_typed(text, self._hidden(f'Password of the secret {s["alias"]}: '), s['alias'])
             except (KeyboardInterrupt, EOFError):
                 return self.cm.error(f'{s["alias"]}: cancelled')
             except (ValueError, KeyError, RuntimeError) as e:
