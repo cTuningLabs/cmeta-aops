@@ -3,6 +3,25 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.91.0.1)
+- **sync: a pair of `mode: git` carries the tags of the branch too.** The mode (new in this DEV VERSION, in no
+  release yet) fetched with `--no-tags`: a release named on one machine (`git tag v1.4.0`) never reached the clone on
+  the far side, and a site whose git door serves that clone had no version with a name. A run now carries, by
+  default, the tags that point into the history of the carried branch - annotated and lightweight, at the head or at
+  an older commit; a tag of a commit that only another branch holds stays. `tags: no` in the pair switches it off (the
+  word is refused in a file pair). `--plan` says how many tags the history has and which are new since the last run;
+  `--dry-run` reads the far side and names them (`<old>..<new> (main): 1 commit, 2 files, 1 tag (v1.4.0) would
+  travel`). A run with nothing but a new tag still runs (`0 commits, 1 tag (v1.4.0) carried`; a lightweight tag
+  alone sends no bundle). A tag the far side has at another commit - or as another tag object of the same commit - is
+  refused before any change, with what to do, and never moved silently; `--force` moves it and keeps the old one
+  there as `refs/cmeta-sync/tags-before-<run id>/<tag>` (a folder of its own: git cannot keep names under
+  `refs/cmeta-sync/before-<run id>`, the far head a forced run keeps). A tag deleted here is NOT deleted there, and a
+  tag made there is left. The far side sets the tags of a run in one `git update-ref --stdin`, all or none, each from
+  the object that was read. A tag is carried when its name is letters, digits and `. _ / + @ -`; another one stays,
+  and the run says so. Two things a trial of releases through a site's git door showed: a far branch that was set
+  back there since the last run is fast-forwarded again, and the dry run and the verdict now say so (to take commits
+  back, revert them at the source); a far clone parked at a commit or a tag by hand (a detached HEAD) is refused with
+  words that fit - it said "or name its branch in the pair (branch: a detached HEAD)". `task/sync/api_v1.py`, its
+  README; 29 tests in `tests/cmeta_aops_basic_tests/test_sync_mode_git_tags.py`.
 - **sync: a pair of `mode: git` carries a git clone's history to a clone on the far side.** A file sync never
   carries a `.git`, so a repository without a git remote reached another machine as files without history, and a
   site's git door (served from a real clone) could not serve it. A named sync pair of mode git takes the commits of a
