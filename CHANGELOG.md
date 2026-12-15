@@ -3,6 +3,17 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.91.0.1)
+- **ai.gateway: a gateway that answers with an error is a refusal with its reason, never "start it".** A gateway
+  whose account ran out of its monthly budget answered `http 403` with its own code and words, and `cx ai.gateway
+  connect` (and so every run through that gateway) said "the gateway does not answer; start it: cx task run
+  run-ai-gateway-server ..." - a server to start on this machine, for a gateway that runs somewhere else and said
+  why it refused. A gateway that ANSWERS is now told from one that does not: the message says "the gateway answers
+  and refuses", what that usually means (a used-up quota or budget of the account behind it, a key it does not take
+  - with the command that renews the secret -, a rate limit, a service behind it that does not answer), the status,
+  the address, and the gateway's own code and words (an OpenAI- or Anthropic-style `error` block, or plain text, cut
+  at 300 characters). The start command is kept for what it is for: nothing listens, or no answer at all.
+  `category/ai.gateway/api/v1.py` (`_refusal`, `_catalog(..., answer=)`); one test with a stand-in on 127.0.0.1 in
+  `tests/cmeta_aops_basic_tests/test_ai_gateway.py`.
 - **secret: a token sealed for keys - no plain file, opened by a machine by itself.** A token was a plain owner-only
   file (`files/token`), readable in every copy of the repository that holds it, or a password-protected one that a
   person opens at each use - which a server cannot. `cx secret store <alias> --for=<key> --for+=<key>` keeps the

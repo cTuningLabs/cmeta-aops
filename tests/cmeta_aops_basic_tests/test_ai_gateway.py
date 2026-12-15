@@ -90,6 +90,61 @@ def test_a_gateway_that_does_not_answer_is_an_error_with_its_start_command(cm, t
     assert r['return'] > 0 and 'does not answer' in r['error']
 
 
+def test_a_gateway_that_answers_and_refuses_says_why_and_never_start_it(cm, tmp_path):
+    """A gateway that ANSWERS with an error runs: connect says what it refused in its own words - a used-up budget of
+    the account behind it, a key it does not take (with the command that renews it), a rate limit, a service behind
+    it that does not answer - and never "does not answer; start it" (2026-12-15: an upstream's monthly budget read as a
+    stopped local gateway). A local stand-in on 127.0.0.1 answers each case."""
+    import http.server
+    import json
+    import threading
+
+    answers = {}
+
+    class Stand(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            status, body = answers['now']
+            data = json.dumps(body).encode() if not isinstance(body, str) else body.encode()
+            self.send_response(status)
+            self.send_header('Content-Type', 'application/json' if not isinstance(body, str) else 'text/plain')
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Stand)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        base = 'http://127.0.0.1:%d' % server.server_address[1]
+        name = gateway(cm, tmp_path, 'gw-' + uuid.uuid4().hex[:8], base_url=base, catalog='/v1/models',
+                       provided_by={'task': 'run-ai-gateway-server', 'params': {'port': 8401}})
+        budget = {'type': 'error', 'error': {'type': 'permission_error', 'code': 'monthly_token_budget_exceeded',
+                  'message': "Monthly token budget of 100 tokens exceeded for subscription 'someone'. It resets at 2027-01-01T00:00:00Z."}}
+        cases = [((403, budget), ('quota or budget', 'monthly_token_budget_exceeded', 'It resets at 2027-01-01T00:00:00Z.')),
+                 ((401, {'statusCode': 401, 'message': 'Access denied due to invalid subscription key.'}),
+                  ('does not take the key', 'cx secret store %s-key --force' % name, 'invalid subscription key')),
+                 ((429, {'error': {'type': 'rate_limit_error', 'message': 'slow down'}}), ('rate limit', 'slow down')),
+                 ((502, 'Bad Gateway'), ('what it passes requests on to does not answer', 'Bad Gateway')),
+                 ((403, {'error': 'forbidden'}), ('refuses this account', 'forbidden'))]
+        for (status, body), said in cases:
+            answers['now'] = (status, body)
+            for harness in ('claude', 'codex'):
+                r = cm.access({'category': 'ai.gateway', 'command': 'connect', 'arg1': name, 'harness': harness, 'con': False})
+                assert r['return'] > 0 and 'answers and refuses' in r['error'] and 'http %d' % status in r['error'], r
+                assert 'the gateway does not answer' not in r['error'] and 'start it' not in r['error'], r
+                for words in said:
+                    assert words in r['error'], (words, r['error'])
+        # ... and a gateway that answers 200 again is taken as before
+        answers['now'] = (200, {'data': [{'id': 'claude-opus-x'}, {'id': 'gpt-x'}]})
+        r = cm.access({'category': 'ai.gateway', 'command': 'connect', 'arg1': name, 'harness': 'claude', 'con': False})
+        assert r['return'] == 0, r
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def test_connect_without_a_key_and_without_the_secret(cm, tmp_path):
     name = gateway(cm, tmp_path, 'gw-' + uuid.uuid4().hex[:8], auth={'header': 'none'}, wires={'anthropic': '', 'openai': '/v1'})
     r = cm.access({'category': 'ai.gateway', 'command': 'connect', 'arg1': name, 'harness': 'claude', 'con': False})
