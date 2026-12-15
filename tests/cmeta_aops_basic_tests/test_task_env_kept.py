@@ -41,7 +41,7 @@ def rule():
 SECRET = '''ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN OPENAI_API_KEY AZURE_OPENAI_API_KEY GEMINI_API_KEY GOOGLE_API_KEY HF_TOKEN
 HUGGING_FACE_HUB_TOKEN GITHUB_TOKEN GH_TOKEN GITHUB_PAT FORGE_TOKEN CI_JOB_TOKEN NPM_TOKEN NODE_AUTH_TOKEN TWINE_PASSWORD
 UV_PUBLISH_TOKEN CLOUD_ACCESS_KEY_ID CLOUD_SECRET_ACCESS_KEY CLOUD_SESSION_TOKEN AZURE_CLIENT_SECRET AZURE_STORAGE_KEY
-AZURE_STORAGE_CONNECTION_STRING GOOGLE_APPLICATION_CREDENTIALS DOCKER_PASSWORD DOCKER_AUTH_CONFIG VAULT_TOKEN TS_AUTHKEY
+AZURE_STORAGE_CONNECTION_STRING DOCKER_PASSWORD DOCKER_AUTH_CONFIG VAULT_TOKEN TS_AUTHKEY
 CLOUDFLARE_API_TOKEN TRACKER_API_KEY ERRORS_DSN CHAT_WEBHOOK_URL PAYMENTS_SECRET_KEY SMS_AUTH_TOKEN SMTP_PASSWORD SMTP_PASS
 PGPASSWORD MYSQL_PWD RESTIC_PASSWORD BORG_PASSPHRASE SSHPASS SSH_PRIVATE_KEY KEYSTORE_PASSWORD LICENSE_KEY
 CMETA_AI_GATEWAY_KEY CMETA_AI_GATEWAY_CLIENT_KEY CMETA_PROTECTION_PASSPHRASE CLAUDE_CODE_OAUTH_TOKEN CODEX_API_KEY JWT_SECRET
@@ -49,10 +49,13 @@ SESSION_SECRET COOKIE_SECRET CSRF_TOKEN ACCESS_TOKEN BEARER_TOKEN OAUTH_TOKEN CL
 HTTP_AUTHORIZATION BASIC_AUTH HTPASSWD API_KEY APIKEY X_APIKEY KEY TOKEN SECRET PASSWORD AUTH DB_PASS WIFI_PSK MY_JWT
 PUZZLE_SESSION PHPSESSID JSESSIONID ORG_GRADLE_PROJECT_signingKey ORG_GRADLE_PROJECT_signingPassword API_KEY_2 TOKEN1
 OPENCODE_CONFIG_CONTENT ZQ_CANARY_TOKEN +HF_TOKEN x-api-key Authorization Cookie Proxy-Authorization X-Auth-Token
-RCLONE_CONFIG_PASS SIGNATURE_KEY PRIVATE_REGISTRY MONITOR_LICENSE_KEY DATA_SITE_KEY COMPUTE_TOKEN_ID METRICS_APP_KEY'''.split()
+RCLONE_CONFIG_PASS SIGNATURE_KEY PRIVATE_REGISTRY MONITOR_LICENSE_KEY DATA_SITE_KEY COMPUTE_TOKEN_ID METRICS_APP_KEY
+ANTHROPIC_CUSTOM_HEADERS TRACES_EXPORTER_HEADERS REGISTRY_PRIVATE MYAPP_SESSION GPG_KEY CACHE_KEY'''.split()
 
 # The false friends: the working directory, the sockets and terminals of ssh and gpg, the X authority file (a path),
-# keyboards, sessions of a desktop and a terminal, counts of tokens, programs that ask for a password, paths
+# keyboards, sessions of a desktop and a terminal, counts of tokens, programs that ask for a password, paths; the
+# name of a setting of git, public keys, names that end with a word for a place or for a setting (where a key is,
+# how long a token lives), the identifiers of sessions
 STAY = '''PATH +PATH LD_LIBRARY_PATH DYLD_LIBRARY_PATH LIBRARY_PATH CPATH PYTHONPATH CLASSPATH PKG_CONFIG_PATH CMAKE_PREFIX_PATH
 HOME USERPROFILE APPDATA LOCALAPPDATA TEMP TMP TMPDIR PWD OLDPWD SHELL TERM LANG LC_ALL USER USERNAME LOGNAME HOSTNAME
 COMPUTERNAME SESSIONNAME DISPLAY XAUTHORITY SSH_AUTH_SOCK SSH_AGENT_PID GPG_TTY GPG_AGENT_INFO XDG_SESSION_ID XDG_SESSION_TYPE
@@ -68,7 +71,12 @@ __VSCMD_PREINIT_PATH VSCMD_ARG_app_plat MSYSTEM WSL_DISTRO_NAME TERM_PROGRAM CLO
 AZURE_CLIENT_ID ANTHROPIC_BASE_URL ANTHROPIC_MODEL OPENAI_BASE_URL OLLAMA_HOST LLAMA_CACHE DEBSIGN_KEYID KEYMAP_FILE
 PASSTHROUGH BYPASS_CHECKS TWINE_USERNAME DATA_SITE_USERNAME ProgramFiles(x86) CommonProgramW6432 Content-Type Accept User-Agent
 ONEAPI_ROOT MKLROOT TBBROOT CMPLR_ROOT INTEL_TARGET_ARCH SETVARS_COMPLETED WindowsSdkDir VCToolsInstallDir UCRTVersion
-JAVA_PATH ANDROID_SDK_ROOT OCL_ICD_VENDORS _OLD_VIRTUAL_PATH PS1 CONDA_DEFAULT_ENV CMETA_TARGETS PIP_INDEX_URL'''.split()
+JAVA_PATH ANDROID_SDK_ROOT OCL_ICD_VENDORS _OLD_VIRTUAL_PATH PS1 CONDA_DEFAULT_ENV CMETA_TARGETS PIP_INDEX_URL
+GIT_CONFIG_KEY_0 GIT_CONFIG_COUNT GIT_CONFIG_VALUE_0 GOPRIVATE HF_TOKEN_PATH BIGTOKEN_CACHE_DIR BUILD_CACHE_KEY_PREFIX
+SSH_KEY_PATH DEPLOY_PRIVATE_KEY_FILE CLOUD_SHARED_CREDENTIALS_FILE GOOGLE_APPLICATION_CREDENTIALS LESSKEY
+CIBW_ENVIRONMENT_PASS_LINUX APT_KEY_DONT_WARN_ON_DANGEROUS_USAGE CLAUDE_CODE_API_KEY_HELPER_TTL_MS SSH_PUBLIC_KEY
+SIGNING_PUBKEY KEY_ALIAS OAUTH_CALLBACK_PORT SECURITYSESSIONID GNOME_SHELL_SESSION_MODE PI_CODING_AGENT_SESSION_DIR
+CLAUDE_CODE_SESSION_ID AUTH_MODE TOKEN_TYPE TOKEN_TIMEOUT SESSION_TOKEN_TTL'''.split()
 
 
 def test_the_names_that_carry_a_secret_and_the_false_friends(rule):
@@ -79,12 +87,34 @@ def test_the_names_that_carry_a_secret_and_the_false_friends(rule):
     assert rule.carries_secret('hf_token') == 'name' and rule.carries_secret('Gh_Token', '') == 'name'
     assert rule.carries_secret('') == '' and rule.carries_secret(None) == ''
 
+    # ... but for a switch: it says yes or no, whatever it is called (the same name with another value is a secret's)
+    for name in ('HF_HUB_DISABLE_IMPLICIT_TOKEN', 'DEPLOY_HOST_KEY_CHECKING', 'CLAUDE_CODE_SKIP_BEDROCK_AUTH'):
+        assert [rule.carries_secret(name, v) for v in ('1', '0', 'true', 'False', ' no ', 'x')] == [''] * 5 + ['name'], name
+
+    # a session is the last word of a name (MYAPP_SESSION); its identifier, its folder, its kind are not one
+    assert rule.carries_secret('ZQ_SESSION', 'x') == 'name' and rule.carries_secret('ZQ_SESSION_KIND', 'x') == ''
+
 
 def test_a_value_says_it(rule):
     assert rule.carries_secret('PIP_INDEX_URL', 'https://someone:' + VALUE + '@example.org/simple') == 'value'
     assert rule.carries_secret('HTTPS_PROXY', 'http://someone:' + VALUE + '@proxy.example.org:8080') == 'value'
     assert rule.carries_secret('REDIS', 'redis://:' + VALUE + '@example.org:6379/0') == 'value'       # no user, a password
     assert rule.carries_secret('DEPLOY', 'x\n-----BEGIN OPENSSH PRIVATE KEY-----\nabc') == 'value'
+    assert rule.carries_secret('DEPLOY', '-----BEGIN PGP PRIVATE KEY BLOCK-----\nabc') == 'value'
+
+    # a token alone before the @, a password that is empty, a connection string, a signed URL, a header
+    assert rule.carries_secret('GIT_URL', 'https://' + VALUE + '@example.org/x/y.git') == 'value'
+    assert rule.carries_secret('GIT_URL', 'https://someone:@example.org/x/y.git') == 'value'
+    assert rule.carries_secret('STORE', 'DefaultEndpointsProtocol=https;AccountName=zq;AccountKey=' + VALUE) == 'value'
+    assert rule.carries_secret('DATABASE', 'Server=db.example.org;User Id=zq;Password=' + VALUE + ';') == 'value'
+    assert rule.carries_secret('MODEL_URL', 'https://example.org/m.bin?X-Zq-Date=1&X-Zq-Signature=' + VALUE) == 'value'
+    assert rule.carries_secret('MODEL_URL', 'https://example.org/m.bin?access_token=' + VALUE + '&page=2') == 'value'
+    assert rule.carries_secret('MODEL_URL', 'https://example.org/m.bin?max_tokens=5&sort_key=name&designature=x') == ''
+    assert rule.carries_secret('MODEL_URL', 'https://example.org/m.bin?key=' + VALUE) == 'value'
+    assert rule.carries_secret('GIT_CONFIG_VALUE_0', 'Authorization: Bearer ' + VALUE) == 'value'
+    assert rule.carries_secret('ZQ_EXTRA', 'x-api-key: ' + VALUE) == 'value'
+    assert rule.carries_secret('STORE', 'AccountName=zq;EndpointSuffix=example.org') == ''
+    assert rule.carries_secret('NOTE', 'the password = is not said here') == 'value', 'a text that names a password is taken for one'
 
     # a URL without a password, a user alone (ssh://git@...), a path with a colon and an @: no secret
     assert rule.carries_secret('HTTPS_PROXY', 'http://proxy.example.org:8080') == ''
@@ -111,6 +141,9 @@ def test_marks_and_the_machines_own_words(rule):
 
     assert rule.env_names('a, B;c  d') == ['A', 'B', 'C', 'D'] and rule.env_names(['x', ' y ']) == ['X', 'Y'] and rule.env_names(None) == []
 
+    # a key of a config that holds something else names nothing (and takes no run down)
+    assert [rule.env_names(x) for x in (True, 5, 1.5, {'a': 1})] == [[]] * 4 and rule.env_names(['a', 5, None, True]) == ['A']
+
 
 def test_env_rule_reads_the_environment_the_host_copy_and_the_config(rule):
     ctx = {'tasks': {'global': {'host': {'os_env': {'CMETA_AI_GATEWAY_VARS': 'ZQ_GW'}},
@@ -127,13 +160,31 @@ def test_env_rule_reads_the_environment_the_host_copy_and_the_config(rule):
     assert rule.env_rule({}, CM(), environ = {})['secret'] == ['ZQ_ONE']
     assert rule.env_rule(None, None, environ = {}) == {'marked': set(), 'secret': [], 'not_secret': []}
 
+    # a config that holds something else, that is not there (16), that cannot be read: no names, and the run goes on -
+    # who can say it (cx task clean-env) is told that the machine's words were not read
+    class Odd:
+        def __init__(self, answer):
+            self.answer = answer
+
+        def access(self, request):
+            if isinstance(self.answer, Exception):
+                raise self.answer
+            return self.answer
+
+    assert rule.env_rule({}, Odd({'return': 0, 'config_cmeta': {'secret_variables': True, 'not_secret_variables': 5}}), environ = {}) == \
+        {'marked': set(), 'secret': [], 'not_secret': []}
+    assert rule.env_rule({}, Odd({'return': 16, 'error': 'not found'}), environ = {}) == {'marked': set(), 'secret': [], 'not_secret': []}
+    assert rule.env_rule({}, Odd({'return': 1, 'error': 'zq-broken'}), environ = {})['config_unread'] == 'zq-broken'
+    assert rule.env_rule({}, Odd(RuntimeError('zq')), environ = {})['config_unread'] == 'RuntimeError'
+
 
 def test_which_keys_hold_variables(rule):
-    assert [rule.env_block(k) for k in ('os_env', 'cur_env', 'collected_env_before', 'collected_env_after')] == ['whole'] * 4
-    assert [rule.env_block(k) for k in ('secrets', 'env_secrets')] == ['secrets'] * 2
+    assert [rule.env_block(k) for k in ('os_env', 'cur_env', 'collected_env_before', 'collected_env_after', 'os_environ', 'OS_ENV')] == ['whole'] * 6
+    assert [rule.env_block(k) for k in ('secrets', 'env_secrets', 'Secrets')] == ['secrets'] * 3
     assert [rule.env_block(k) for k in ('env', 'envs', 'genv', 'env_added', 'env_removed', 'run_time_env', 'venv_extra_env',
-                                        'pip_install_env', 'headers', 'request_headers', 'tool_caches')] == ['set'] * 11
-    assert [rule.env_block(k) for k in ('venv', 'environment', 'detect-python-env', 'params', 'tool_path', 'key', 7, None)] == [''] * 8
+                                        'pip_install_env', 'headers', 'request_headers', 'tool_caches', 'ENV', 'environ',
+                                        'environment', 'extra_envs')] == ['set'] * 15
+    assert [rule.env_block(k) for k in ('venv', 'detect-python-env', 'params', 'tool_path', 'key', 'variables', 7, None)] == [''] * 8
 
 
 def context():
@@ -187,8 +238,9 @@ def test_a_context_as_a_file_keeps_it(rule):
     assert cmd['env'] == {'ZQ_SET': '1'} and cmd['env_added'] == {'ZQ_ADDED': 'added'} and cmd['cmd'] == 'echo zq'
     assert kept['origin']['params'] == {'env': {'ZQ_PLAIN': 'plain'}, 'arg1': 'x'}
 
-    # what was handed over as secrets keeps no value; a list of names, a switch and an empty text are no values
-    assert kept['tasks']['params']['secrets'] == {'names': ['A', 'B'], 'on': True, 'none': ''}
+    # what was handed over as secrets keeps no value - a list under a name is one too; a switch and an empty text are none
+    assert kept['tasks']['params']['secrets'] == {'on': True, 'none': ''}
+    assert set(left['tasks/params/secrets']) == {'ZQ_BUILD', 'names'}
     assert kept['tasks']['params']['env_secrets'] == {} and left['tasks/params/env_secrets'] == {'ZQ_RUN': len(VALUE)}
     assert kept['tasks']['params']['headers'] == {'Accept': 'text/plain'}
 
@@ -466,3 +518,149 @@ def test_data_that_holds_itself_is_refused_and_data_held_twice_is_kept_twice(rul
     kept, left = rule.kept({'a': {'env': env}, 'b': {'env': env}, 'twice': [env, env]})
     assert kept == {'a': {'env': {'ZQ_PLAIN': 'x'}}, 'b': {'env': {'ZQ_PLAIN': 'x'}}, 'twice': [env, env]}
     assert left == {'a/env': {'ZQ_CANARY_TOKEN': len(VALUE)}, 'b/env': {'ZQ_CANARY_TOKEN': len(VALUE)}}
+
+
+def test_the_words_as_the_command_line_of_the_engine_reads_them(rule):
+    # the engine reads a "-" in the first part of a key as "_", a "+" or a "," at the end of a key as "one more item"
+    # and "a list", and a variable may stand in a group (--env.linux.<NAME>=...)
+    n = '<left out: 20 characters>'
+    words = ['--env-secrets.DB=' + VALUE, '--run-time-env.API_TOKEN=' + VALUE, '--env.linux.API_TOKEN=' + VALUE,
+             '--env.GH_TOKEN+=' + VALUE, '--env.ZQ_MARKED,=' + VALUE, '--use.tool.env.HF_TOKEN=' + VALUE,
+             '--env.ZQ_PLAIN,=a,b', '--run-time-env.ZQ_PLAIN=1', '--venv.API_TOKEN=not-a-block']
+    kept, left = rule.kept_words(words, {'marked': {'ZQ_MARKED'}})
+    assert kept == ['--env-secrets.DB=' + n, '--run-time-env.API_TOKEN=' + n, '--env.linux.API_TOKEN=' + n,
+                    '--env.GH_TOKEN+=' + n, '--env.ZQ_MARKED,=' + n, '--use.tool.env.HF_TOKEN=' + n,
+                    '--env.ZQ_PLAIN,=a,b', '--run-time-env.ZQ_PLAIN=1', '--venv.API_TOKEN=not-a-block']
+    assert left == {'DB': 20, 'API_TOKEN': 20, 'GH_TOKEN': 20, 'ZQ_MARKED': 20, 'HF_TOKEN': 20}
+
+
+def test_a_text_that_holds_the_words_of_a_command_line(rule):
+    # the line of a run delegated to another machine, the README of a reproduction folder: one text, not a list
+    n = '<left out: 20 characters>'
+    text = 'CMETA_ON=1 cx task run x --env.HF_TOKEN=%s --env.ZQ_NOTE=\'a b\' --secrets.ZQ_ANY="%s" --env.ZQ_PLAIN=1 -q' % (VALUE, VALUE)
+    kept, left = rule.kept_text(text, {})
+    assert kept == 'CMETA_ON=1 cx task run x --env.HF_TOKEN=' + n + ' --env.ZQ_NOTE=\'a b\' --secrets.ZQ_ANY=' + n + ' --env.ZQ_PLAIN=1 -q'
+    assert left == {'HF_TOKEN': 20, 'ZQ_ANY': 20}
+
+    # a whole word in quotes (a value with a space, as a shell is given it; a quote inside it, as a shell escapes one)
+    # loses its whole value
+    for word, length in (("'--env.DB_PASS=zq a b'", 6), ("'--env.DB_PASS=zq'\"'\"'s a'", 10), ('"--env.DB_PASS=zq a b"', 6)):
+        kept, left = rule.kept_text('cx task run x ' + word + ' -q\nnext line', {})
+        assert kept == 'cx task run x %s--env.DB_PASS=<left out: %d characters>%s -q\nnext line' % (word[0], length, word[0]), word
+        assert left == {'DB_PASS': length} and rule.kept_text(kept, {}) == (kept, {}), 'once'
+
+    # once: a text that says "left out" already is not cleaned again; a text without such words, and what is no text
+    kept, _ = rule.kept_text(text, {})
+    assert rule.kept_text(kept, {}) == (kept, {})
+    assert rule.kept_text('no words here', {}) == ('no words here', {}) and rule.kept_text(None, {}) == (None, {})
+
+
+def test_the_shapes_a_variable_may_take(rule):
+    # a variable blanked on purpose stays blank (a reuse must not let the command inherit the real one)
+    data = {'env': {'GH_TOKEN': '', 'ZQ_PLAIN': '1'}, 'secrets': {'ZQ_ANY': ''}}
+    assert rule.for_file(data, {}) == (data, {})
+
+    # a variable given as a structure, a list handed over as a secret, bytes: what a secret would stand under goes whole
+    data = {'env': {'API_TOKEN': {'value': VALUE}, 'ZQ_GROUP': {'ZQ_PLAIN': '1', 'HF_TOKEN': VALUE}, 'GH_TOKEN': VALUE.encode(),
+                    'ZQ_BYTES': b'zq-plain'},
+            'secrets': {'ZQ_LIST': [VALUE, 'zq-b'], 'ZQ_DICT': {'a': VALUE}}}
+    kept, left = rule.for_file(data, {}, record = False)
+    assert kept == {'env': {'ZQ_GROUP': {'ZQ_PLAIN': '1'}, 'ZQ_BYTES': b'zq-plain'}, 'secrets': {}}
+    assert set(left) == {'env', 'env/ZQ_GROUP', 'secrets'} and set(left['env']) == {'API_TOKEN', 'GH_TOKEN'}
+    assert left['env/ZQ_GROUP'] == {'HF_TOKEN': 20} and set(left['secrets']) == {'ZQ_LIST', 'ZQ_DICT'}
+
+    # variables as a list of NAME=value (the way the file of a container names them), keys in other cases and names
+    data = {'ENV': {'HF_TOKEN': VALUE, 'ZQ_PLAIN': '1'}, 'Environ': {'API_KEY': VALUE},
+            'environment': ['HF_TOKEN=' + VALUE, 'ZQ_PLAIN=1', 'ZQ_NAME_ALONE', 'ZQ_URL=https://a:b@example.org', 'GH_TOKEN=', 7],
+            'extra_envs': {'DB_PASS': VALUE}, 'os_environ': {'PATH': 'zq-path'}, 'hide_in_env': ['HF_TOKEN', 'ZQ_PLAIN']}
+    kept, left = rule.for_file(data, {}, record = False)
+    assert kept == {'ENV': {'ZQ_PLAIN': '1'}, 'Environ': {}, 'environment': ['ZQ_PLAIN=1', 'ZQ_NAME_ALONE', 'GH_TOKEN=', 7],
+                    'extra_envs': {}, 'os_environ': {}, 'hide_in_env': ['HF_TOKEN', 'ZQ_PLAIN']}
+    assert left == {'ENV': {'HF_TOKEN': 20}, 'Environ': {'API_KEY': 20}, 'environment': {'HF_TOKEN': 20, 'ZQ_URL': 23},
+                    'extra_envs': {'DB_PASS': 20}, 'os_environ': {'PATH': 7}}
+    assert VALUE not in repr(kept)
+
+
+def test_a_key_that_holds_a_credential_the_line_of_a_delegated_run_and_a_record_of_before(rule):
+    # the key of a gateway among the providers of a harness: in the result of the task that chose the gateway (--save_here)
+    # and, in a debug run, in the calls a context keeps
+    gateway = {'return': 0, 'opencode_config': {'provider': {'zq': {'options': {'apiKey': VALUE, 'baseURL': 'https://example.org/v1'}}}}}
+    kept, left = rule.for_file({'tasks': {'calls': [{'task': 'zq', 'result': gateway}]}, 'result': gateway}, {})
+    assert VALUE not in json.dumps(kept) and kept['result']['opencode_config']['provider']['zq']['options'] == {'baseURL': 'https://example.org/v1'}
+    assert left == {'result/opencode_config/provider/zq/options': {'apiKey': 20},
+                    'tasks/calls/0/result/opencode_config/provider/zq/options': {'apiKey': 20}}
+    why = {}
+    rule.kept(gateway, {}, why = why)
+    assert why == {'apiKey': 'key'}
+
+    # the line of a run delegated with --on, kept in the context (on) and in the result (run_on) as one text
+    line = "CMETA_ON=1 cx task run x --env.HF_TOKEN=%s '--env.DB_PASS=zq a b' -q" % VALUE
+    data = {'on': {'host': 'zq-host', 'words': line}, 'result': {'run_on': {'host': 'zq-host', 'words': line, 'returncode': 0}}}
+    kept, left = rule.for_file(data, {}, record = False)
+    said = "CMETA_ON=1 cx task run x --env.HF_TOKEN=<left out: 20 characters> '--env.DB_PASS=<left out: 6 characters>' -q"
+    assert kept == {'on': {'host': 'zq-host', 'words': said}, 'result': {'run_on': {'host': 'zq-host', 'words': said, 'returncode': 0}}}
+    assert left == {'on/words': {'HF_TOKEN': 20, 'DB_PASS': 6}, 'result/run_on/words': {'HF_TOKEN': 20, 'DB_PASS': 6}}
+    assert data['on']['words'] == line, 'the run goes on with its own line'
+
+    # a record that came with the data (a result read from a file) is names and lengths, at any depth - nothing else
+    # passes under its key
+    data = {'_env_left_out': {'os_env': {'ZQ_A': 3, 'ZQ_B': VALUE, 'ZQ_C': True}, 'zq': VALUE, 'env': [VALUE]},
+            'deep': {'_env_left_out': VALUE}}
+    kept, left = rule.for_file(data, {})
+    assert kept == {'_env_left_out': {'os_env': {'ZQ_A': 3, 'ZQ_B': 0, 'ZQ_C': 0}}, 'deep': {'_env_left_out': {}}} and left == {}
+
+
+def test_a_command_gets_the_left_out_variables_of_a_host_result_and_hidden_ones_are_shown_as_stars(monkeypatch, capsys):
+    """task/cmd: every command builds its environment from the host task's os_env. A host result that came from a
+    file has an os_env without the variables that carry a secret (the file names them): the command gets them from
+    this process - also under the task engine v1, whose reuse of an entry does not ask the host task (v2 does, and
+    the host task gives them back itself). And a variable a caller hides (hide_in_env) is shown under -v as its name
+    and three stars, as before, never with its value."""
+    import types
+
+    source = (REPO_ROOT / 'task' / 'cmd' / 'api_v1.py').read_text(encoding = 'utf-8')
+    spec = importlib.util.spec_from_file_location('deadlines_under_test', str(REPO_ROOT / 'category' / 'task' / 'api' / 'deadlines.py'))
+    deadlines = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(deadlines)
+    for line, stand_in in (('from task_c36be4b9314a45e0.api.ctask import InitCTask', 'InitCTask = object'),
+                           ('from task_c36be4b9314a45e0.api import deadlines', 'deadlines = _deadlines')):
+        assert source.count(line) == 1
+        source = source.replace(line, stand_in)
+    namespace = {'__file__': str(REPO_ROOT / 'task' / 'cmd' / 'api_v1.py'), '__name__': 'task_cmd_under_test', '_deadlines': deadlines}
+    exec(compile(source, namespace['__file__'], 'exec'), namespace)
+
+    calls = []
+
+    def run(cmd, **params):
+        calls.append(params)
+        return {'return': 0, 'returncode': 0}
+
+    task = namespace['CTask'].__new__(namespace['CTask'])
+    task.logger = types.SimpleNamespace(debug = lambda *a, **k: None)
+    task.cm = types.SimpleNamespace(utils = types.SimpleNamespace(sys = types.SimpleNamespace(run = run)),
+                                    catch_error = lambda result, **k: result['return'] > 0)
+    task.secret_variables = lambda ctx, envs, hide_in_env = None: sorted(hide_in_env or [])
+
+    monkeypatch.setenv('ZQ_CANARY_TOKEN', 'zq-of-today')
+    monkeypatch.setenv('ZQ_KEPT_TOKEN', 'zq-of-today')
+    monkeypatch.delenv('ZQ_GONE_TOKEN', raising = False)
+    host = {'os_env': {'PATH': 'zq-path', 'ZQ_KEPT_TOKEN': 'zq-kept'},
+            '_env_left_out': {'os_env': {'ZQ_CANARY_TOKEN': 20, 'ZQ_GONE_TOKEN': 5, 'ZQ_KEPT_TOKEN': 7}}}
+    ctx = {'control': {'con': True, 'verbose': True}, 'tasks': {'nested_call': 0, 'global': {'host': host}, 'aggregated': {}}}
+
+    r = task.run(ctx, cmd = 'zq-command', env = {'ZQ_HIDDEN': VALUE, 'ZQ_SHOWN': 'zq-shown'}, hide_in_env = ['ZQ_HIDDEN'],
+                 skip_print_env = False)
+    assert r['return'] == 0 and len(calls) == 1
+    assert calls[0]['os_env'] == {'PATH': 'zq-path', 'ZQ_KEPT_TOKEN': 'zq-kept', 'ZQ_CANARY_TOKEN': 'zq-of-today'}
+    assert host['os_env'] == {'PATH': 'zq-path', 'ZQ_KEPT_TOKEN': 'zq-kept'}, 'the result of the host task is not changed'
+    assert calls[0]['print_env_keys'] == ['ZQ_SHOWN'] and calls[0]['env']['ZQ_HIDDEN'] == VALUE, 'the command itself gets every variable'
+    out = capsys.readouterr().out
+    assert 'ENV ZQ_HIDDEN=***' in out and VALUE not in out
+
+    # a host result made in this run (no record), and a record that is no dict: the os_env as it is
+    for odd in ({'os_env': {'PATH': 'zq-path'}}, {'os_env': {'PATH': 'zq-path'}, '_env_left_out': 'zq'},
+                {'os_env': {'PATH': 'zq-path'}, '_env_left_out': {'os_env': ['ZQ_CANARY_TOKEN']}}):
+        ctx['tasks']['global']['host'] = odd
+        task.run(ctx, cmd = 'zq-command')
+        assert calls[-1]['os_env'] is odd['os_env']
+    assert 'ENV ZQ_HIDDEN' not in capsys.readouterr().out

@@ -1235,8 +1235,7 @@ class Category(InitCategory):
 
                 # the parameters as a file keeps them (the task category's rule): the run secrets by their names
                 # alone (run.env_secrets), as they are printed above, and no variable of run.env that carries one
-                rk = self.cm.access({'category': TASK_CATEGORY, 'command': 'kept', 'con': False,
-                                     'data': {'image': s['image'], 'params': s['cmeta'], 'run': s['run'], 'tests': s['tests']}})
+                rk = self._kept({'image': s['image'], 'params': s['cmeta'], 'run': s['run'], 'tests': s['tests']})
                 if rk['return'] > 0:
                     return rk
                 with open(os.path.join(d, 'cmeta-params.json'), 'w', encoding='utf-8') as f:
@@ -1245,6 +1244,23 @@ class Category(InitCategory):
             print(f'written to {out}')
         return {'return': 0, 'image': spec['image'], 'base_image': spec['base_image'], 'params': spec['cmeta'], 'tests': spec['tests'],
                 'params_hash': spec['params_hash'], 'files': spec['files']}
+
+    def _kept(self, data):
+        """
+        `data` as a file keeps it - the rule of the task category (category/task/api/ctask.py, "What a file keeps of
+        an environment"), asked of the rule's own file beside this category, so that no value passes through a call
+        (which a debug log would record); only where that file is not there, through the task category's command.
+        """
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'task', 'api', 'ctask.py')
+        try:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location('cmeta_aops_ctask_for_container', path)
+            ctask = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(ctask)
+            kept, left_out = ctask.for_file(data, ctask.env_rule(None, self.cm))
+        except (OSError, ImportError, AttributeError):
+            return self.cm.access({'category': TASK_CATEGORY, 'command': 'kept', 'con': False, 'data': data})
+        return {'return': 0, 'data': kept, 'left_out': left_out}
 
     def build_(self, ctx, arg1=None, distro='', engine='', compute='', template={}, secret=None, platform='',
                rebuild=False, pull=False, no_clone=False, port=None, copy_repo=None, copy_repos=None, refresh_cmeta=False,

@@ -77,6 +77,13 @@ class CTask(InitCTask):
         os_env = _global['host']['os_env']
         envs = _aggregated.get('env', {})
 
+        # A result of the host task that came from a file (the task run with a cache) has an os_env without the
+        # variables that carry a secret - no file keeps them, and the result names them in its record: the command
+        # gets them from this process, where it has them (ctask.py, "What a file keeps of an environment")
+        left_out = (_global['host'].get('_env_left_out') or {}).get('os_env') if isinstance(_global['host'].get('_env_left_out'), dict) else None
+        if isinstance(left_out, dict) and any(name not in os_env and name in os.environ for name in left_out):
+            os_env = dict(os_env, **{name: os.environ[name] for name in left_out if name not in os_env and name in os.environ})
+
 #        print ('===')
 #        print ('os_env_PATH=', os_env.get('PATH'))
 #        print ('===')
@@ -158,6 +165,9 @@ class CTask(InitCTask):
                     [k[1:].strip() if k.startswith('+') else k for e in (envs, env, genv) for k in (e or {}) if isinstance(k, str)]
             upper = {n.upper() for n in hidden}
             print_env_keys = [k for k in names if str(k).upper() not in upper]
+            if con and verbose and not skip_print_env:
+                for k in sorted(k for k in names if str(k).upper() in upper):
+                    print (f'{space}ENV {k}=***')
 
         started = time.monotonic()              # not the wall clock: NTP or a VM's clock sync can set it meanwhile
 

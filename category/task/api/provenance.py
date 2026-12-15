@@ -468,8 +468,8 @@ def write_repro(cm, ctx, result, cmeta_version = None):
     # the words of the command line keep its name alone; run.json names what was left out (env_left_out)
     rule = ctask.env_rule(ctx, cm)
     request, left_out = ctask.for_file(request, rule, record = False)
-    if isinstance(argv, list):
-        argv, left_words = ctask.kept_words(argv, rule)
+    if isinstance(argv, (list, str)):
+        argv, left_words = ctask.kept_words(argv, rule) if isinstance(argv, list) else ctask.kept_text(argv, rule)
         if left_words:
             left_out = dict(left_out, command_line = left_words)
 

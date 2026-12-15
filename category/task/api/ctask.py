@@ -1033,9 +1033,13 @@ def harness_takes(harnesses, harness, word, fallback = ()):
 #       the secret category or a gateway put it into the environment - they say so by name: the lists of names in the
 #       variables ENV_MARKS, which travel with the environment to every process below;
 #       the machine names it (the key secret_variables of config::task: names or wildcards);
-#       its value is a URL with a password inside or a credential among its parameters, or a private key;
-#       its name says so (SECRET_NAMES, SECRET_WORDS, SECRET_PARTS, SECRET_ENDS) and it is no false friend
-#       (NOT_SECRET, and the key not_secret_variables of config::task).
+#       its value says it (SECRET_VALUES: a URL with a password or a token inside, a credential among the parameters
+#       of a URL or of a connection string, an authorization header, a private key);
+#       its name says so (SECRET_NAMES, SECRET_WORDS, SECRET_PARTS, SECRET_ENDS, SECRET_LAST) and it is no false
+#       friend: a name of NOT_SECRET or of the key not_secret_variables of config::task, a name that ends with a
+#       word for a place (NOT_SECRET_LAST: ..._PATH, ..._FILE, ..._DIR), a switch (its value is yes or no).
+#     An empty value carries nothing and stays: a variable that a run blanked on purpose is blank at the reuse too.
+#   - A key that holds a credential by its very name (SECRET_KEYS: apiKey) is left out wherever it stands.
 #   - A word of a command line that sets such a variable (--env.<NAME>=<value>, kept in a context as the words of
 #     the command) keeps its name, and LEFT_OUT in the place of its value: words are a text for people, never an
 #     environment.
@@ -1054,34 +1058,57 @@ SECRET_VARS = 'CMETA_SECRET_VARS'
 ENV_MARKS = (SECRET_VARS, GATEWAY_VARS)
 
 # The keys of a context or a result that hold variables (a dict <name>: <value>)
-ENV_WHOLE = ('os_env', 'cur_env', 'collected_env_before', 'collected_env_after')    # a copy of a whole environment
+ENV_WHOLE = ('os_env', 'cur_env', 'collected_env_before', 'collected_env_after', 'os_environ')   # a copy of a whole environment
 ENV_SECRETS = ('secrets', 'env_secrets')                                            # handed over as secrets
-ENV_SET = ('env', 'envs', 'genv', 'headers', 'request_headers', 'tool_caches')      # set by a task, a tool, a caller
-                                                                                    # (and env_<...>, <...>_env)
+ENV_SET = ('env', 'envs', 'genv', 'environ', 'environment', 'headers', 'request_headers', 'tool_caches')
+                                                    # set by a task, a tool, a caller (and env_<...>, <...>_env, <...>_envs)
+
+# A key that holds a credential by its very name, wherever it stands (the key of a gateway among OpenCode's providers)
+SECRET_KEYS = ('apiKey',)
 
 # A name says that its variable carries a secret (names are compared in upper case; a part is what stands between
 # "_", "-", "." and the ends of the name, without the digits at its end):
 SECRET_NAMES = ('SSHPASS', 'OPENCODE_CONFIG_CONTENT')            # these very names (the second holds a gateway's key)
-SECRET_WORDS = ('SECRET', 'PASSWORD', 'PASSWD', 'PASSPHRASE', 'PASSCODE', 'CREDENTIAL', 'COOKIE', 'BEARER', 'PRIVATE',
+SECRET_WORDS = ('SECRET', 'PASSWORD', 'PASSWD', 'PASSPHRASE', 'PASSCODE', 'CREDENTIAL', 'COOKIE', 'BEARER',
                 'SIGNATURE', 'AUTHORIZATION', 'WEBHOOK', 'CONNECTION_STRING', 'CONNECTIONSTRING')   # anywhere in the name
-SECRET_PARTS = ('KEYS', 'PAT', 'DSN', 'PASS', 'PWD', 'PSK', 'JWT', 'SESSION')   # a whole part: GITHUB_PAT, MYSQL_PWD, DB_PASS
+SECRET_PARTS = ('KEYS', 'PAT', 'DSN', 'PASS', 'PWD', 'PSK', 'JWT', 'PRIVATE')   # a whole part: GITHUB_PAT, MYSQL_PWD, DB_PASS
 SECRET_ENDS = ('KEY', 'TOKEN', 'AUTH', 'SESSID', 'SESSIONID')    # a part, or the end of one: API_KEY, APIKEY, TS_AUTHKEY,
                                                                  # GH_TOKEN, ACCESSTOKEN, OAUTH, PHPSESSID
+SECRET_LAST = ('SESSION', 'HEADERS')    # the last part alone: MYAPP_SESSION holds a session (..._SESSION_ID,
+                                        # ..._SESSION_DIR, XDG_SESSION_TYPE name one), ..._HEADERS the headers of a
+                                        # request, an authorization among them
 
 # ... and the false friends that stay (names or wildcards): the working directory, the sockets and terminals of ssh
 # and gpg, the sessions of a desktop and a terminal, the lists of names themselves. Names that the words above do not
 # catch need no line here (OLDPWD, GPG_TTY, XAUTHORITY, SESSIONNAME, KEYBOARD_LAYOUT, TOKENIZERS_PARALLELISM,
 # GIT_ASKPASS, MAX_TOKENS: the tests name them).
-NOT_SECRET = ('PWD', 'SSH_AUTH_SOCK', 'DBUS_SESSION_BUS_ADDRESS', 'DESKTOP_SESSION', 'SESSION_MANAGER', 'XDG_SESSION_*',
-              'KDE_SESSION_*', 'GNOME_DESKTOP_SESSION_ID', 'TERM_SESSION_ID', 'ITERM_SESSION_ID', 'WT_SESSION',
-              'CMETA_TEST_SESSION', 'CMETA_SECRET_VARS')
+NOT_SECRET = ('PWD', 'SSH_AUTH_SOCK', 'DESKTOP_SESSION', 'WT_SESSION', 'SECURITYSESSIONID', 'CMETA_TEST_SESSION',
+              'CMETA_SECRET_VARS',
+              # the name of a setting of git (its value: GIT_CONFIG_VALUE_<n>), a public key, the file with the
+              # credentials of an application, and settings of tools whose names hold one of the words
+              'GIT_CONFIG_KEY_*', '*PUBLIC_KEY', '*PUBKEY', 'GOOGLE_APPLICATION_CREDENTIALS', 'LESSKEY',
+              'CIBW_ENVIRONMENT_PASS_*', 'APT_KEY_DONT_WARN_ON_DANGEROUS_USAGE', 'CLAUDE_CODE_API_KEY_HELPER_TTL_MS')
 
-# A value says it: a URL with a password inside (scheme://user:password@host) or with a credential among its
-# parameters (?sig=..., &token=...), a private key. Each of them starts at a fixed text and reads on once: the time
-# grows with the length of a value and no faster, however long the value is.
-SECRET_VALUES = (re.compile(r'://[^/\s:@]*:[^/\s@]+@'),
-                 re.compile(r'[?&](?:password|passwd|pwd|secret|token|access_token|api_key|apikey|sig|signature)=[^&\s]', re.I),
-                 re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----'))
+# ... a name that ends with a word for a place or for a setting holds where the thing is or how it is used, not the
+# thing (SSH_KEY_PATH, HF_TOKEN_PATH, ..._CREDENTIALS_FILE, ..._SESSION_DIR, ..._KEY_PREFIX, ..._AUTH_MODE), and a
+# switch holds yes or no (HF_HUB_DISABLE_IMPLICIT_TOKEN=1)
+NOT_SECRET_LAST = ('PATH', 'FILE', 'DIR', 'FOLDER', 'HOME', 'PREFIX', 'PORT', 'ALIAS', 'MODE', 'TYPE', 'TTL', 'TIMEOUT')
+SWITCH_VALUES = ('0', '1', 'true', 'false', 'yes', 'no', 'on', 'off')
+
+# A value says it: a URL with a password inside (scheme://user:password@host, the password may be empty) or with a
+# long text alone before the @ (a token), a credential among the parameters of a URL (?sig=..., &access_token=...,
+# &<a provider's>-signature=...: the word, or a name that ends with it after "_" or "-"; a long
+# value of ?key=, ?auth=, ?code= - a short one is a word: &key=map) or of a connection string (AccountKey=...;
+# Password=...), an authorization header, a private key. Each of them starts at a
+# fixed text and reads on once: the time grows with the length of a value and no faster, however long the value is.
+SECRET_VALUES = (re.compile(r'://[^/\s:@]*:[^/\s@]*@'),
+                 re.compile(r'://[^/\s:@]{16,}@'),
+                 re.compile(r'[?&](?:[A-Za-z0-9_\-]*[_\-])?(?:password|passwd|pwd|secret|token|apikey|api_key|sig|signature)'
+                            r'=[^&\s]', re.I),
+                 re.compile(r'[?&](?:key|auth|code)=[^&\s]{16,}', re.I),
+                 re.compile(r'(?<![A-Za-z0-9_])(?:accountkey|sharedaccesskey|sharedaccesssignature|password|pwd)\s*=\s*[^;\s]', re.I),
+                 re.compile(r'(?<![A-Za-z0-9_])(?:authorization|x-api-key)\s*:\s*\S', re.I),
+                 re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY'))
 
 
 def env_block(key):
@@ -1090,11 +1117,12 @@ def env_block(key):
     variables)."""
     if not isinstance(key, str):
         return ''
+    key = key.lower()
     if key in ENV_WHOLE:
         return 'whole'
     if key in ENV_SECRETS:
         return 'secrets'
-    if key in ENV_SET or key.startswith('env_') or key.endswith('_env'):
+    if key in ENV_SET or key.startswith('env_') or key.endswith(('_env', '_envs')):
         return 'set'
     return ''
 
@@ -1104,7 +1132,9 @@ def env_names(names):
     or spaces (a key of a config, a list variable of the environment)."""
     if isinstance(names, str):
         names = re.split(r'[,;\s]+', names)
-    return [str(n).strip().upper() for n in (names or ()) if str(n).strip()]
+    elif not isinstance(names, (list, tuple, set, frozenset)):
+        names = ()                      # a key of a config that holds something else (true, a number): no names
+    return [str(n).strip().upper() for n in names if isinstance(n, str) and n.strip()]
 
 
 def env_marked(env):
@@ -1122,9 +1152,10 @@ def carries_secret(name, value = None, marked = (), secret = (), not_secret = ()
     """
     Why the variable `name` carries a secret, or '' when nothing says so: 'marked' (the secret category or a gateway
     put it into the environment: `marked`, the names of ENV_MARKS), 'configured' (the machine names it: `secret`),
-    'value' (its value is a URL with a password or a credential inside, or a private key), 'name' (its name says so and it is no
-    false friend: NOT_SECRET and `not_secret`). Names are compared in upper case, a "+" in front (the engine's word
-    for "put in front of the variable") is not part of a name; `secret` and `not_secret` take wildcards.
+    'value' (its value says it: SECRET_VALUES), 'name' (its name says so and it is no false friend: NOT_SECRET and
+    `not_secret`, a name that ends with a word for a place, a switch). Names are compared in upper case, a "+" in
+    front (the engine's word for "put in front of the variable") is not part of a name; `secret` and `not_secret`
+    take wildcards.
     """
     import fnmatch
 
@@ -1139,12 +1170,18 @@ def carries_secret(name, value = None, marked = (), secret = (), not_secret = ()
         return 'value'
     if any(fnmatch.fnmatchcase(n, p) for p in tuple(not_secret) + NOT_SECRET):
         return ''
-    if n in SECRET_NAMES or any(w in n for w in SECRET_WORDS):
+    if isinstance(value, str) and value.strip().lower() in SWITCH_VALUES:
+        return ''
+    parts = [part.rstrip('0123456789') for part in re.split(r'[^A-Z0-9]+', n)]
+    parts = [part for part in parts if part]
+    if n in SECRET_NAMES:
         return 'name'
-    for part in re.split(r'[^A-Z0-9]+', n):
-        part = part.rstrip('0123456789')
-        if part in SECRET_PARTS or part.endswith(SECRET_ENDS):
-            return 'name'
+    if parts and parts[-1] in NOT_SECRET_LAST:
+        return ''
+    if any(w in n for w in SECRET_WORDS):
+        return 'name'
+    if any(part in SECRET_PARTS or part.endswith(SECRET_ENDS) for part in parts) or (parts and parts[-1] in SECRET_LAST):
+        return 'name'
     return ''
 
 
@@ -1161,13 +1198,23 @@ def env_rule(ctx = None, cm = None, environ = None):
     marked |= env_marked(host.get('os_env'))
 
     config = found.get('init') if isinstance(found.get('init'), dict) else None
+    unread = ''
     if config is None and cm is not None:
-        r = cm.access({'category': 'config,cc6bfe174be847ed', 'command': 'get', 'arg1': 'task', 'con': False})
-        config = r.get('config_cmeta') if r.get('return', 1) == 0 else None
+        try:
+            r = cm.access({'category': 'config,cc6bfe174be847ed', 'command': 'get', 'arg1': 'task', 'con': False})
+            config = r.get('config_cmeta') if r.get('return', 1) == 0 else None
+            if r.get('return', 1) not in (0, 16):       # 16: there is no such config - it names nothing
+                unread = str(r.get('error') or 'an error')
+        except Exception as e:
+            config = None               # a config that cannot be read names nothing: the run goes on
+            unread = type(e).__name__
 
     config = config if isinstance(config, dict) else {}
-    return {'marked': marked, 'secret': env_names(config.get('secret_variables')),
+    rule = {'marked': marked, 'secret': env_names(config.get('secret_variables')),
             'not_secret': env_names(config.get('not_secret_variables'))}
+    if unread:
+        rule['config_unread'] = unread          # for who can say it (cx task clean-env)
+    return rule
 
 
 def left_out(value):
@@ -1191,8 +1238,14 @@ def kept_words(words, rule = None):
             break
         if isinstance(word, str) and '=' in word:
             key, value = word.split('=', 1)
-            parts = key.lstrip('-').split('.')
-            kind = env_block(parts[-2]) if len(parts) > 1 else ''
+            # a key as the engine's command line reads it: "+" and "," at its end say "one more item" and "a list",
+            # a "-" in its first part is a "_", and a variable may stand in a group (--env.linux.<NAME>=...)
+            bare = key.lstrip('-')
+            bare = bare[:-1] if bare.endswith('+') else bare
+            bare = bare[:-1] if bare.endswith(',') else bare
+            parts = bare.split('.')
+            kinds = [env_block(p.replace('-', '_') if j == 0 else p) for j, p in enumerate(parts[:-1])]
+            kind = ([k for k in kinds if k] or [''])[0]
             if kind and value and not LEFT_OUT_RE.fullmatch(value):
                 name = parts[-1].strip('+')
                 if kind == 'secrets' or carries_secret(name, value, rule.get('marked') or (), rule.get('secret') or (),
@@ -1201,6 +1254,36 @@ def kept_words(words, rule = None):
                     word = key + '=' + left_out(value)
         out.append(word)
     return out, left
+
+
+# A word of a command line inside a text: a whole word in quotes ('--<key>=<value>', as a shell is given a value
+# with a space: its value ends at the quote that ends the word, whatever stands inside), or -<key>=<value> /
+# --<key>=<value> after a space, a quote or the start of the text, whose value may stand in quotes. A value that
+# says "left out" already is one value: a text is cleaned once.
+WORD_IN_TEXT = re.compile(r'(?P<q>["\'])(?P<qk>-{1,2}[A-Za-z0-9_.+,\-]+=)(?P<qv>.*?)(?P=q)(?=\s|$)'
+                          r'|(?<![^\s"\'`(])(?P<k>-{1,2}[A-Za-z0-9_.+,\-]+=)'
+                          r'(?P<v>(?:<left out: \d+ characters?>|"(?:[^"\\]|\\.)*"|\'[^\']*\'|[^\s"\'`])+)', re.M)
+
+
+def kept_text(text, rule = None):
+    """
+    A text that holds the words of a command line - the line of a delegated run, the README of a reproduction
+    folder - as a file keeps it: (the text, what was left out as {<name>: <length>}). Each word that gives a
+    variable its value is judged as kept_words() judges it; the rest of the text is not touched.
+    """
+    left = {}
+
+    def one(m):
+        q = m.group('q') or ''
+        key, value = (m.group('qk'), m.group('qv')) if q else (m.group('k'), m.group('v'))
+        bare = value[1:-1] if not q and len(value) > 1 and value[0] == value[-1] and value[0] in '"\'' else value
+        words, gone = kept_words([key + bare], rule)
+        if not gone:
+            return m.group(0)
+        left.update(gone)
+        return q + words[0] + q
+
+    return (WORD_IN_TEXT.sub(one, text), left) if isinstance(text, str) else (text, left)
 
 
 def kept(data, rule = None, keep_os_env = False, why = None):
@@ -1240,26 +1323,66 @@ def kept(data, rule = None, keep_os_env = False, why = None):
     said = why
 
     def plain(value):
-        return value is None or isinstance(value, (str, int, float))
+        return value is None or isinstance(value, (str, int, float, bytes, bytearray))
+
+    def as_text(value):
+        if isinstance(value, (bytes, bytearray)):
+            return bytes(value).decode('utf-8', 'replace')
+        return '' if value is None else str(value)
+
+    def judge(name, text, kind, key, switch = False):
+        """Why the variable `name` with the value `text` is left out of a block of this kind, or ''."""
+        if kind == 'whole' and not (keep_os_env and key == 'os_env'):
+            # no value of such a copy is kept: why a variable would carry a secret is asked only for who asks (why)
+            return (carries_secret(name, text, marked, secret, not_secret) if said is not None else '') or 'whole'
+        if not text:
+            return ''                   # an empty value carries nothing: a variable blanked on purpose stays blank
+        if kind == 'secrets':
+            return '' if switch else 'secrets'
+        return carries_secret(name, text, marked, secret, not_secret)
+
+    def items(env, path, kind, key):
+        """Variables as a list of texts NAME=value (the way the file of a container names them): each is judged as
+        a variable of a block; a text without "=" is a name alone and stays, as does everything that is no text."""
+        out, gone = [], {}
+        for n, item in enumerate(env):
+            if isinstance(item, str) and '=' in item:
+                name, text = item.split('=', 1)
+                reason = judge(name, text, kind, key)
+                if reason:
+                    gone[name] = len(text)
+                    if said is not None and said.get(name, 'whole') == 'whole':
+                        said[name] = reason
+                else:
+                    out.append(item)
+            else:
+                out.append(walk(item, f'{path}/{n}'))
+        if gone:
+            left.setdefault(path, {}).update(gone)
+        return out
 
     def block(env, path, kind, key):
         out, gone = {}, {}
         for name, value in env.items():
             several = isinstance(value, (list, tuple)) and all(plain(v) for v in value)
-            if isinstance(value, dict) and isinstance(name, str):
-                out[name] = block(value, f'{path}/{name}', kind, key)       # variables in groups (per system ...)
+            if isinstance(name, str) and not (plain(value) or several):
+                # a structure under a name. One that a secret would stand under is left out whole (a variable
+                # given as {value: ...}; anything handed over as a secret); another is variables in a group (per
+                # system ...) or no variable at all
+                if value and (kind == 'secrets' or carries_secret(name, None, marked, secret, not_secret)):
+                    gone[name] = len(str(value))
+                    if said is not None and said.get(name, 'whole') == 'whole':
+                        said[name] = 'secrets' if kind == 'secrets' else carries_secret(name, None, marked, secret, not_secret)
+                elif isinstance(value, dict):
+                    out[name] = block(value, f'{path}/{name}', kind, key)
+                else:
+                    out[name] = walk(value, f'{path}/{name}')
                 continue
-            if not isinstance(name, str) or not (plain(value) or several):
-                out[name] = walk(value, f'{path}/{name}')            # no variable: a structure under such a key
+            if not isinstance(name, str):
+                out[name] = walk(value, f'{path}/{name}')
                 continue
-            text = os.pathsep.join(str(v) for v in value) if several else ('' if value is None else str(value))
-            if kind == 'secrets':
-                reason = 'secrets' if text and not several and not isinstance(value, bool) else ''
-            elif kind == 'whole' and not (keep_os_env and key == 'os_env'):
-                # no value of such a copy is kept: why a variable would carry a secret is asked only for who asks (why)
-                reason = (carries_secret(name, text, marked, secret, not_secret) if said is not None else '') or 'whole'
-            else:
-                reason = carries_secret(name, text, marked, secret, not_secret)
+            text = os.pathsep.join(as_text(v) for v in value) if several else as_text(value)
+            reason = judge(name, text, kind, key, isinstance(value, bool))
             if reason:
                 gone[name] = len(text)
                 if said is not None and said.get(name, 'whole') == 'whole':
@@ -1290,9 +1413,24 @@ def kept(data, rule = None, keep_os_env = False, why = None):
                 p = f'{path}/{k}' if path else str(k)
                 kind = env_block(k) if isinstance(v, dict) else ''
                 if k == ENV_LEFT_OUT:
-                    out[k] = v
+                    # a record of before (a result read from a file): names and lengths, nothing else
+                    out[k] = {str(b): {str(n): (c if isinstance(c, int) and not isinstance(c, bool) else 0) for n, c in names.items()}
+                              for b, names in v.items() if isinstance(names, dict)} if isinstance(v, dict) else {}
                 elif kind:
                     out[k] = block(v, p, kind, k)
+                elif isinstance(v, (list, tuple)) and env_block(k) and any(isinstance(i, str) and '=' in i for i in v):
+                    out[k] = items(v, p, env_block(k), k)
+                elif k in SECRET_KEYS and isinstance(v, (str, bytes, bytearray)) and v:
+                    left.setdefault(path or '.', {})[k] = len(v)
+                    if said is not None:
+                        said[k] = 'key'
+                elif k in ('on', 'run_on') and isinstance(v, dict) and isinstance(v.get('words'), str):
+                    text, gone = kept_text(v['words'], words_rule)      # the line of a run delegated with --on
+                    out[k] = {kk: (text if kk == 'words' else walk(vv, f'{p}/{kk}')) for kk, vv in v.items()}
+                    if gone:
+                        left.setdefault(f'{p}/words', {}).update(gone)
+                        if said is not None:
+                            said.update({name: 'word' for name in gone if said.get(name, 'whole') == 'whole'})
                 elif k in ('cli', '_cli') and isinstance(v, dict) and isinstance(v.get('cmd'), list):
                     words, gone = kept_words(v['cmd'], words_rule)
                     out[k] = {kk: (words if kk == 'cmd' else walk(vv, f'{p}/{kk}')) for kk, vv in v.items()}
@@ -1304,7 +1442,7 @@ def kept(data, rule = None, keep_os_env = False, why = None):
                     out[k] = walk(v, p)
             return out
         if isinstance(x, (list, tuple)):
-            return [walk(v, f'{path}/{i}') for i, v in enumerate(x)]
+            return [walk(v, f'{path}/{i}' if path else str(i)) for i, v in enumerate(x)]
         return x
 
     return walk(data, ''), left
