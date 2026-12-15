@@ -3,6 +3,28 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.91.0.1)
+- **secret: a token sealed for keys - no plain file, opened by a machine by itself.** A token was a plain owner-only
+  file (`files/token`), readable in every copy of the repository that holds it, or a password-protected one that a
+  person opens at each use - which a server cannot. `cx secret store <alias> --for=<key> --for+=<key>` keeps the
+  value sealed FOR keys of the engine's category `protection.key` in `files/token.fpk` and keeps no plain file: this
+  machine's own key (a person's key kept without a passphrase) opens it by itself, a person's or a team's key with
+  its passphrase. Only the engine seals and opens (`seal_for_stream` with public halves, in memory; `cx protection
+  open` in this process). The keys are kept in `_desc.yaml` (`token.for`, as `alias,UID`): `store --force` seals a
+  renewed value for the same keys, found by their UIDs. `--for` without `--force` takes in the value that is kept -
+  a plain token of before, a value sealed for other keys - and removes the plain file only after the sealed one was
+  written and proven to open with this machine's own key; with keys that open here with a passphrase only, the
+  command says what was proven (the file is whole and names the keys) and what was not (that it opens). `--for`
+  alone is the default key of this machine, as `cx protection encode` and the task `lock-file` take it (the key to
+  lock for, else who I am); `--plain` is the way back; `cx secret add ... --for=...` makes the artifact and its
+  sealed value in one step. Every reader of a token goes through one function: `run`, `call` and the tasks that use
+  them (`upload-to-pypi`, `upload-to-hf`, `check-secret`) open a sealed value by itself or - with a person at a
+  terminal - ask the passphrase the engine's way, and refuse without a terminal before the command starts; `check`
+  (and so the table at the end of `cx host push --secrets`) says "sealed for N key(s)" and whether it opens here,
+  never a mode that is wrong; `show` and `ls` say for how many keys; `generate` leaves such a token alone. An engine
+  without `cx protection open` (cMeta 0.48.1 and before) refuses `--for` and the reading of a sealed value in so
+  many words; everything else is unchanged on it. A plain and a password-protected token are what they were.
+  `category/secret/` (`api/v1.py`, README); 15 tests in `tests/cmeta_aops_basic_tests/test_secret_for_keys.py` (13
+  need the newer engine and a libsodium).
 - **sync: a pair of `mode: git` carries the tags of the branch too.** The mode (new in this DEV VERSION, in no
   release yet) fetched with `--no-tags`: a release named on one machine (`git tag v1.4.0`) never reached the clone on
   the far side, and a site whose git door serves that clone had no version with a name. A run now carries, by

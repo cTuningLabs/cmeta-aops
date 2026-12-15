@@ -19,7 +19,8 @@ built; the artifacts stay private. `cx secret ls` and `cx secret show` print ref
 kind: git       a whole git identity: identity (name, email, accounts), ssh (transport key, passphrase policy,
                 hosts), signing (format, key, allowed signers, sign_commits)
 kind: ssh       one ssh key: key, public_key, passphrase, hosts, users
-kind: token     one secret value by reference: env: NAME, or a file inside: files/token
+kind: token     one secret value by reference: env: NAME, or a file inside: files/token (plain, owner-only),
+                files/token.sealed (encrypted with a password), files/token.fpk (sealed for keys)
 kind: file      any file by reference (a certificate, a keystore, a dotenv): file: {path: files/<name>}
 ```
 
@@ -75,6 +76,63 @@ the encrypted value (encrypt-then-MAC). `files/token.sealed` is a small JSON tex
 that holds no trace of the value or the password; a wrong password and a changed file are both refused by the tag.
 A short password keeps the value from a casual reader, not from someone who copies the file and tries passwords for
 long: prefer a passphrase, and a token with the narrowest scope the service offers (a PyPI token for one project).
+
+## A token sealed for keys: no plain file, opened by a machine by itself
+
+A plain `files/token` is readable in every copy of the repository that holds it - a backup, a second machine - and
+a password-protected one needs a person at each use, which a server does not have. `cx secret store <alias>
+--for=<key> --for+=<key>` keeps the value **sealed for keys** of the engine's category `protection.key` instead, in
+`files/token.fpk`, and keeps **no plain file**:
+
+```
+cx protection.key person machine-keys:vm1-key --no_passphrase --who="this machine"   # the machine's own key, in a
+                                                                # repository that no backup or sync copies
+cx secret store mailbox --for=vm1-key --for+=site-admins        # the value typed at the hidden prompt, sealed
+cx secret store mailbox --force                                 # a renewed value: sealed for the same keys again
+cx secret check mailbox                                         # sealed for 2 key(s); opens here by itself with vm1-key
+```
+
+```
+# secret/mailbox/_desc.yaml
+kind: token
+token:
+  file: files/token.fpk         # sealed for keys: it starts with CMLOCK1, the form of "cx protection encode --for"
+  stored: '2026-12-15T15:10+01:00'
+  for:                          # the keys it is sealed for, as alias,UID: a renewed value is sealed for them again
+    - vm1-key,0123456789abcdef
+    - site-admins,fedcba9876543210
+```
+
+- **Who opens it.** *This machine's own key* - a person's key kept here **without a passphrase** - opens it by
+  itself: `cx secret run`, a task, a server, with nothing asked and no terminal. *A person's or a team's key* opens
+  it with its passphrase, which the engine asks its own way when a person is at a terminal (not `-q`); without a
+  terminal such a use is refused, with the keys the file is sealed for, and the command never starts. A team's key
+  opens nothing by itself.
+- **Only the engine seals and opens** (`protection`: its `seal_for_stream` with the public halves alone, and `cx
+  protection open` in this process). The value is sealed in memory: no plain file is written on the way. It needs a
+  cMeta newer than 0.48.1 (one that has `cx protection open`) and libsodium (`pip install -U "cmeta[secure]"`); an
+  older cMeta refuses `--for` and the reading of a sealed value in so many words, and everything else works on it as
+  before - `ls`, `show` and `check` still say for which keys a file is sealed.
+- **Proven before it takes its place.** The sealed file is written beside its place and opened there with this
+  machine's own key, when one of the keys is that: it must give the value back, or nothing changes. When none of
+  the keys opens here without a passphrase, the command says so: proven - the file is whole and names these keys;
+  not proven - that it opens (`cx secret check <alias> --unlock` opens it with your own key and passphrase).
+- **A value that is kept already is taken in.** `--for` without `--force` asks no new value: the one that is kept -
+  a plain token of before, a value sealed for other keys - is sealed for the keys named, and a plain file is
+  removed only after the sealed one was written and proven. A removed file is not wiped from the disk, and the
+  copies made before still hold it: renew a value whose plain file has travelled. One more machine: name all the
+  keys again with its key among them (`--for=vm1-key --for+=vm2-key --for+=site-admins`); that machine's public
+  half is enough for it (`cx protection.key person vm2-key --public=<its public half>`).
+- **`--for` alone**, with no key named, is the default key of this machine, as `cx protection encode <file>` and
+  the task `lock-file` take it: the key to lock for when this machine says one (`cx protection.key lock_for`), else
+  who I am (`cx protection.key identity`); a warning names it. Without `--for`, and for a secret that names no
+  keys, the value is kept plain as before.
+- **`--plain`** is the way back: the value that is kept becomes a plain owner-only file again, and the keys are
+  forgotten. `--password_protected` on a later `store --force` changes to a password in the same way.
+- **What reads the file itself** must be a file sealed for keys' reader too: the engine's cserver app does
+  (`login_smtp_password_file: "{{{secret::mailbox,<UID>}}}/files/token.fpk"` - it opens the sealed file by itself
+  at each mail). Code that reads `files/token` as text does not open a sealed value: give it the value through `cx
+  secret run` or the command `call`.
 
 ## A value that cMeta makes, shown once when asked
 
@@ -138,6 +196,9 @@ cx secret use <alias> --git_global             # gpg.format, user.signingkey, co
 cx secret render <alias> --out=<file>          # a standalone git config include file (+ the ssh config stanza)
 cx secret store <alias> [--password_protected] # a token typed at a hidden prompt, kept owner-only or encrypted;
                  [--generate [--print_key]]    # --generate: a random value instead, --print_key: shown once
+cx secret store <alias> --for=<key> [--for+=<key>]   # ... or sealed FOR keys of protection.key, no plain file: opened
+                 [--force] [--plain]           # by a machine's own key by itself, by a person's with its passphrase;
+                                               # --force: a renewed value for the same keys; --plain: the way back
 cx secret add <repo>:<alias> --yaml [--password_protected] [--generate [--print_key]] [--store]
                                                # the artifact and, with one of these words, its value in one step
 cx secret run <alias> --env.<NAME>={secret} [--window] -- <command>   # the value in the command's environment alone
