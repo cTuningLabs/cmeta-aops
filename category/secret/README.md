@@ -176,6 +176,13 @@ console window of its own: the password is typed there, the command runs there, 
 until Enter, and the output and the verdict come back to the process that waited. The task `upload-to-pypi` uses it
 for twine (`TWINE_PASSWORD`), taking the token secret that declares `service: pypi` when `--secret` names none.
 
+The command also gets the NAMES of the variables that carry the value, in `CMETA_SECRET_VARS` (a list with commas:
+the variables given `{secret}`, the secret's own `token.env`, and the names a `cx secret run` above it gave). It
+travels with the environment to everything the command starts, and what writes an environment into a file leaves
+these variables out whatever they are called - the task engine in its cache entries, in what `--save` writes and in
+a program's build folder (`docs/cmeta-aops/task-engine.md`, "What a file keeps of an environment"). A list of
+names, never a value.
+
 ## Commands
 
 ```

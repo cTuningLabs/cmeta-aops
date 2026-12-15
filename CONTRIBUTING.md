@@ -170,9 +170,11 @@ Conventions that matter:
 
 Please do **not** include local paths, credentials, API keys, machine environment
 dumps, or personal workflow scripts in commits. cMeta run artifacts
-(`tmp*/`, `tmp-cmeta-*`, `cmeta-task-saved-*`, `_repro_ctx_*`) capture the full
-environment of the machine that produced them and are gitignored for that reason —
-please keep it that way.
+(`tmp*/`, `tmp-cmeta-*`, `cmeta-task-saved-*`, `_repro_ctx_*`) describe the machine
+that produced them - its paths, the names of its environment variables, the values of
+the variables a run set (files made before 2026-12-15 hold the full environment, values
+included; `cx task clean-env --path=<folder>` cleans them) - and are gitignored for that
+reason — please keep it that way.
 
 ---
 

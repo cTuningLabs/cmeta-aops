@@ -282,7 +282,13 @@ program.run  →  task compile-and-run-program (--name=test-nmm-c-cpu --compute=
 
 The driver persists three JSON snapshots in `target_path` and reuses them to skip work:
 `_repro_ctx_all.json`, `_repro_ctx_compile.json`, `_repro_ctx_run.json` — each is
-`{'ctx': <full ctx>, 'result': <r>}` (written `safe_dump`).
+`{'ctx': <ctx>, 'result': <r>}` (written `safe_dump`) as a file keeps them
+([task-engine.md](task-engine.md#what-a-file-keeps-of-an-environment-since-2026-12-15)): the copies of
+the whole environment keep their names and no value, and no variable that carries a secret is
+kept - the file names them in its record `_env_left_out`. The compile context is the one that is
+read back (merged into the context of the next run that reuses the build), so its `os_env` keeps
+the values that carry no secret, as that reuse always had them; a variable that was left out comes
+from the environment of the reusing process.
 
 **target_path** is where compile+run happen and where these files live. The program artifact
 stays clean: by default every build goes to the program's cache entry. Resolution:

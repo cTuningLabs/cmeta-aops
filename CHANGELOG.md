@@ -3,6 +3,48 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.91.0.1)
+- **task: the files of a run no longer keep the values of the environment, and never a secret.** A context holds the
+  environment of the process that ran a task - the host task's `os_env`, the `cur_env` of every command - and the task
+  engine wrote it whole, values included, into every cache entry (`cmeta-task-cached-ctx.json`), into what `--save`
+  and `--save_here` write and into a program's build folder (`_repro_ctx_*.json`): the key of an AI gateway a session
+  runs through, a token that `cx secret run` gave the process, the secrets a server holds - in files that backups and
+  syncs copy. Nothing read those values back: a reuse reads the result of an entry, and the key of an entry never held
+  a value of an environment. The rule is now in one place for every writer (`category/task/api/ctask.py`, "What a file
+  keeps of an environment"): the NAMES are kept; a VALUE only where something reads it back (the variables a task sets
+  for the commands after it, the `os_env` of a file that is used again), and never when the variable carries a secret
+  - because the secret category or a gateway put it into the environment (`cx secret run` now names the variables it
+  fills in `CMETA_SECRET_VARS`, as a gateway run does in `CMETA_AI_GATEWAY_VARS`: lists of names that travel with the
+  environment), because this machine names it (`secret_variables` of `config::task`,
+  `--use.init.secret_variables=<names>` for one run), because its value is a URL with a password or a credential
+  inside or a private key, or because its name says so (`KEY`, `TOKEN`, `AUTH`, `SECRET`, `PASSWORD`, `PASSPHRASE`,
+  `CREDENTIAL`, `COOKIE`, `SESSION`, `PRIVATE`, `SIGNATURE`, `BEARER`, `PAT`, `DSN` ... as a part of the name; `PWD`,
+  `SSH_AUTH_SOCK`, `GPG_TTY`, `XAUTHORITY`, `KEYBOARD_LAYOUT`, the sessions of a desktop and every `..._PATH` stay,
+  and `not_secret_variables` names a false friend of your own). A variable that is left out is REMOVED from its block
+  and named, with the length of its value, in the file's record `_env_left_out`; nothing stands in the place of a
+  value, because a kept result hands its variables to the next commands and a program's compile context is merged back
+  into the next run - only the words of a command line keep `--env.<NAME>=<left out: N characters>`. A reused entry
+  gives the commands what its result kept; a variable that was left out comes from the environment of the reusing
+  process, so a token is never taken from a cache and a renewed one is used at once; the same entry is found whatever
+  the variables are. The same rule for a reproduction folder (`-r`: the request has no such variable, `run.json` names
+  them in `env_left_out`), for `cx container render --out` (`cmeta-params.json`: the run secrets by name alone), for
+  the script a command keeps of itself (`save_script`: such a variable is named in its last line, not set - before,
+  `hide_in_env` hid a value on the screen and still wrote it into the script) and for the result of the gateway task,
+  which no longer stays in the context of the harness task that asked for it. A writer of its own asks the task
+  category (`cm.access({'category': 'task', 'command': 'kept', 'data': {...}})`). The files made before are read as
+  they are, and **`cx task clean-env`** cleans them in place: a plan by default (counts of files by kind and of
+  variables by NAME, never a value), the change with `--apply` (each file written beside itself and put in place, the
+  rest of its text byte for byte, once), for the cache entries of the home (under the lock of each entry; one that a
+  process is building is passed over) or with `--path=<folder>` for a copy elsewhere, a folder where `--save_here`,
+  `-r` or `--dump` wrote, a program's build folder. It does not reach backups, other machines and the git history of a
+  cache repository: a secret that was in such a file is renewed, not cleaned. Not covered: what the cMeta engine
+  itself writes on request (`cmeta-repro-input.json` and `cmeta-repro-output.json` of `-r`, `--dump`, `-j`) until
+  `clean-env` is run there, a secret given as an ordinary parameter, what a command prints. Measured: the context file
+  of a tool's entry 22536 -> 14231 bytes with a 36-name environment; a program build kept a made-up token in 8 files
+  before (5 cache entries, 3 `_repro_ctx_*.json`) and in none after, and reuses its build before, after, and after the
+  clean-up of the entries of before. `category/task/api/` (`ctask.py`, `v2.py`, `v1.py`, `provenance.py`),
+  `category/secret/api/v1.py`, `category/container/api/v1.py`, `task/cmd`, `task/host`, `task/init`,
+  `task/compile-and-run-program`; [docs/cmeta-aops/task-engine.md](docs/cmeta-aops/task-engine.md); 36 tests in
+  `tests/cmeta_aops_basic_tests/` (`test_task_env_kept.py`, `test_task_clean_env.py`, `test_task_env_kept_runs.py`).
 - **ai.gateway: a gateway that answers with an error is a refusal with its reason, never "start it".** A gateway
   whose account ran out of its monthly budget answered `http 403` with its own code and words, and `cx ai.gateway
   connect` (and so every run through that gateway) said "the gateway does not answer; start it: cx task run
