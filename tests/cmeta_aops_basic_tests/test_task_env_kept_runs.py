@@ -3,7 +3,7 @@ Licensed under the Apache License, Version 2.0.
 See the COPYRIGHT and LICENSE files in the project root for details.
 
 What the files of a run keep of an environment, end to end (category/task/api/ctask.py; the task engine v2 and v1,
-the secret category, the container category), with a made-up tool in a made-up
+the secret category, the container category, the clean-up "cx task clean-env"), with a made-up tool in a made-up
 repository, made-up secrets in a made-up vault and a throwaway home of this module alone. Every run is a process of
 its own (python -m cmeta) with the environment the test gives it, and its CMETA_HOME is always that throwaway home:
 
@@ -18,7 +18,9 @@ its own (python -m cmeta) with the environment the test gives it, and its CMETA_
 - the machine's own words: for one run (--use.init.secret_variables, --use.init.not_secret_variables) and kept in
   config::task;
 - the task engine v1 keeps the same;
-- a reproduction folder (-r) and the parameters of a rendered container (--out) keep no secret.
+- a reproduction folder (-r) and the parameters of a rendered container (--out) keep no secret;
+- the clean-up of an entry made before: a plan that changes nothing and shows no value, the change, once; an entry
+  that a process is building is passed over; --path for a copy elsewhere.
 
 The secrets are made-up texts (zq-...): never a real one. A failed check shows names and these made-up texts only.
 """
@@ -27,6 +29,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -488,12 +491,15 @@ def test_a_reproduction_folder_keeps_no_secret(place):
     assert place.no_secret(work / 'repro') == {}
 
     # Beside the folder, the cMeta engine itself writes the request and the result of a run with -r as they are
-    # (cmeta-repro-input.json, cmeta-repro-output.json: its files, not the task category's): removed here, for the
-    # checks below that walk the whole home
-    for name in ('cmeta-repro-input.json', 'cmeta-repro-output.json'):
-        if (work / name).is_file():
-            (work / name).unlink()
+    # (cmeta-repro-input.json, cmeta-repro-output.json: its files, not the task category's). The clean-up knows them
+    # by their names: the request stays a request (no key but its parameters), the result names what was left out.
+    place.cx('task', 'clean-env', f'--path={work}', '--apply')
     assert place.no_secret() == {}
+    if (work / 'cmeta-repro-input.json').is_file():
+        again = read(work / 'cmeta-repro-input.json')
+        assert again['env'] == {'ZQ_WORD_PLAIN': 'zq-word-plain'} and '_env_left_out' not in again
+    if (work / 'cmeta-repro-output.json').is_file():
+        assert 'ZQ_TOOL_TOKEN' not in read(work / 'cmeta-repro-output.json')['_aggregate']['env']
 
     # the rerun from the request takes the variable from its own environment
     place.cx('@' + str(folder / 'repro.json'), cwd = work, env = {'ZQ_WORD_TOKEN': OTHER})
@@ -513,3 +519,119 @@ def test_the_parameters_of_a_rendered_container_keep_no_secret(place):
 
     code, out = place.cx('task', 'kept', ok = False)
     assert code != 0 and 'is for a Python caller' in out
+
+
+def old_text(data):
+    """A file as the task engine wrote it before the rule: every value in it."""
+    return (json.dumps(data, indent = 2, sort_keys = True) + '\n').encode('utf-8')
+
+
+def lines_that_went(old, new):
+    """The lines of a text that are not in the new one (a comma at the end of a line is no difference)."""
+    kept = {x.rstrip(',') for x in new.splitlines()}
+    return [x for x in old.splitlines() if x.rstrip(',') not in kept]
+
+
+def test_the_clean_up_of_an_entry_made_before(place):
+    # an entry of today, given back the files of before: the environment with its values in the context of the
+    # entry, a secret among the variables of its result, a program's build folder inside it, and what --save wrote
+    place.show('before')
+    entry, = place.entries('before')
+    process = {'PATH': 'zq-path-of-before', 'ZQ_CANARY_TOKEN': CANARY, 'ZQ_INNOCENT': INNOCENT, 'CMETA_SECRET_VARS': 'ZQ_INNOCENT'}
+
+    ctx = read(entry / 'cmeta-task-cached-ctx.json')
+    ctx.pop('_env_left_out')
+    ctx['tasks']['global']['host']['os_env'] = dict(process)
+    ctx['tasks']['local']['cmd']['cur_env'] = dict(process)
+    result = read(entry / 'cmeta-task-cached-result.json')
+    result.pop('_env_left_out')
+    result['_aggregate']['env']['ZQ_TOOL_TOKEN'] = TOOL_TOKEN
+
+    (entry / 'tmp').mkdir()
+    files = {entry / 'cmeta-task-cached-ctx.json': old_text(ctx), entry / 'cmeta-task-cached-result.json': old_text(result),
+             entry / 'cmeta-task-saved-ctx.json': old_text(ctx), entry / 'tmp' / '_repro_ctx_compile.json': old_text({'ctx': ctx, 'result': result}),
+             entry / 'tmp' / '_repro_ctx_run.json': old_text({'ctx': ctx, 'result': {'return': 0}})}
+    for file, text in files.items():
+        file.write_bytes(text)
+    assert place.count(CANARY) == 4 and place.count(INNOCENT) == 4 and place.count(TOOL_TOKEN) == 2
+
+    # an entry made before is read as it is: its result still hands on what it kept
+    assert place.show('before')['variables']['ZQ_TOOL_TOKEN'] == TOOL_TOKEN
+
+    # a copy of the entry outside the home, with a reproduction folder beside it: for --path
+    copy = place.root / 'copy-of-a-cache'
+    shutil.copytree(entry, copy / 'cache' / entry.name)
+    repro = copy / 'repro' / '20261215-200000'
+    repro.mkdir(parents = True)
+    words = ['task', 'run', 'x', f'--env.ZQ_WORD_TOKEN={WORD}']
+    (repro / 'repro.json').write_bytes(old_text({'arg1': 'x', 'env': {'ZQ_WORD_TOKEN': WORD}}))
+    (repro / 'run.json').write_bytes(old_text({'command_line': words, 'return': 0}))
+    (repro / 'tools.json').write_bytes(b'{}\n')
+    (repro / 'README.md').write_text('# Reproduce this run\n\n    ' + ' '.join(words) + '\n', encoding = 'utf-8')
+
+    # the plan: counts by file and by the NAME of a variable, no value, nothing changed
+    code, plan = place.cx('task', 'clean-env')
+    assert not any(s in plan for s in SECRETS), 'a plan never shows a value'
+    assert '5 file(s) hold what is no longer kept' in plan and 'Nothing was changed' in plan and 'Not reached' in plan
+    for name in ('cmeta-task-cached-ctx.json', 'cmeta-task-cached-result.json', 'cmeta-task-saved-ctx.json', '_repro_ctx_compile.json', '_repro_ctx_run.json'):
+        assert re.search(r'^\s+1\s+\d+\s+%s$' % re.escape(name), plan, re.M), name
+    assert re.search(r'^\s+4\s+ZQ_CANARY_TOKEN  \(its name\)$', plan, re.M) and re.search(r'^\s+2\s+ZQ_TOOL_TOKEN  \(its name\)$', plan, re.M)
+    assert re.search(r'^\s+4\s+ZQ_INNOCENT  \(named by the secret category or a gateway\)$', plan, re.M)
+    assert all(file.read_bytes() == text for file, text in files.items())
+
+    # a word the command does not know is refused: nothing is cleaned by a mistyped line
+    code, out = place.cx('task', 'clean-env', '--aply', ok = False)
+    assert code != 0 and all(file.read_bytes() == text for file, text in files.items())
+
+    # an entry that a process is building is passed over, and said
+    from cmeta.utils import files as engine_files
+    lock = engine_files.PathLock(engine_files._get_lockfile_path(os.path.normpath(str(entry))))
+    lock.acquire(timeout = 0)
+    try:
+        code, out = place.cx('task', 'clean-env', '--apply')
+        assert re.search(r'passed over: %s \(a process is building it\)' % re.escape(entry.name.split(',')[0]), out), out[-2000:]
+        assert 'Nothing to leave out' in out and all(file.read_bytes() == text for file, text in files.items())
+    finally:
+        lock.release()
+
+    # the change
+    code, out = place.cx('task', 'clean-env', '--apply')
+    assert 'Changed: 5 file(s)' in out and not any(s in out for s in SECRETS)
+    assert place.no_secret() == {}
+    assert not list(entry.rglob('*.new')), 'nothing is left beside the files'
+    assert place.blocks_with_a_left_out_text() == []
+
+    # ... and the rest of each file is what it was: the lines that went are the variables that were left out and the
+    # first lines of their blocks, the text ends as it did
+    for file, text in files.items():
+        went = lines_that_went(text.decode('utf-8'), file.read_text(encoding = 'utf-8'))
+        assert went and all(re.search(r'^\s*"(PATH|ZQ_CANARY_TOKEN|ZQ_INNOCENT|CMETA_SECRET_VARS|ZQ_TOOL_TOKEN|os_env|cur_env)": ', x) for x in went), (file.name, went)
+        assert file.read_bytes().endswith(b'}\n') and b'\r' not in file.read_bytes()
+
+    # a file that is used again keeps the values of its os_env that carry no secret; a file nothing reads keeps none
+    kept = read(entry / 'tmp' / '_repro_ctx_compile.json')
+    assert kept['ctx']['tasks']['global']['host']['os_env'] == {'PATH': 'zq-path-of-before', 'CMETA_SECRET_VARS': 'ZQ_INNOCENT'}
+    assert kept['_env_left_out']['ctx/tasks/global/host/os_env'] == {'ZQ_CANARY_TOKEN': len(CANARY), 'ZQ_INNOCENT': len(INNOCENT)}
+    kept = read(entry / 'tmp' / '_repro_ctx_run.json')
+    assert kept['ctx']['tasks']['global']['host']['os_env'] == {} and len(kept['_env_left_out']['ctx/tasks/global/host/os_env']) == 4
+
+    # once: a second run finds nothing, and the entry is still the tool's
+    code, out = place.cx('task', 'clean-env', '--apply')
+    assert 'Nothing to leave out' in out
+    saw = place.show('before')
+    assert (entry / 'runs.txt').read_text().strip() == '1' and saw['left_out'] == [] and 'ZQ_TOOL_TOKEN' not in saw['variables']
+
+    # --path: every such file under a folder, and a reproduction folder; the plan first
+    assert place.count(CANARY, copy) == 4 and place.count(WORD, copy) == 3
+    code, plan = place.cx('task', 'clean-env', f'--path={copy}')
+    assert '7 file(s) hold what is no longer kept' in plan and place.count(CANARY, copy) == 4 and not any(s in plan for s in SECRETS)
+    code, out = place.cx('task', 'clean-env', f'--path={copy}', '--apply')
+    assert 'Changed: 7 file(s)' in out and place.no_secret(copy) == {}
+    assert (repro / 'README.md').read_text(encoding = 'utf-8') == \
+        f'# Reproduce this run\n\n    task run x --env.ZQ_WORD_TOKEN=<left out: {len(WORD)} characters>\n'
+    assert read(repro / 'repro.json') == {'arg1': 'x', 'env': {}}
+    code, out = place.cx('task', 'clean-env', f'--path={copy}', '--apply')
+    assert 'Nothing to leave out' in out
+
+    code, out = place.cx('task', 'clean-env', f'--path={copy / "none"}', ok = False)
+    assert code != 0 and 'is not a folder' in out

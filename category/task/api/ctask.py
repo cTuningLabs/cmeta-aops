@@ -1328,6 +1328,173 @@ def for_file(data, rule = None, keep_os_env = False, record = True, why = None):
     return copy_, left
 
 
+# The files that keep a context or a result, by their names - what "cx task clean-env" looks for when it leaves out, in
+# the files made before the rule, what the rule no longer keeps: the task engine's own (a cache entry, --save and
+# --save_here), a program's build folder, "cx container render --out", and the engine's own --dump and -r.
+# keep_os_env: the file is used again (kept() says what that means); record: False for a request - its keys are the
+# parameters of a command.
+KEPT_FILES = {
+    'cmeta-task-cached-ctx.json':    {},
+    'cmeta-task-cached-result.json': {'keep_os_env': True},
+    'cmeta-task-saved-ctx.json':     {},
+    'cmeta-task-saved-result.json':  {'keep_os_env': True},
+    '_repro_ctx_all.json':           {},
+    '_repro_ctx_compile.json':       {'keep_os_env': True},
+    '_repro_ctx_run.json':           {},
+    'cmeta-params.json':             {},
+    'cmeta-ctx.json':                {},
+    'cmeta-repro-input.json':        {'record': False},
+    'cmeta-repro-output.json':       {'keep_os_env': True},
+}
+
+# ... and a reproduction folder of "cx ... -r" (repro/<stamp>/ with these four files): the request, the words of the
+# command line in run.json and in the README
+REPRO_REQUEST, REPRO_RUN, REPRO_TOOLS, REPRO_README = 'repro.json', 'run.json', 'tools.json', 'README.md'
+
+
+def is_repro_folder(folder):
+    """Whether a folder is a reproduction folder of the task engine: repro/<stamp>/ with its four files."""
+    return os.path.basename(os.path.dirname(os.path.abspath(folder))) == 'repro' and \
+           all(os.path.isfile(os.path.join(folder, n)) for n in (REPRO_REQUEST, REPRO_RUN, REPRO_TOOLS, REPRO_README))
+
+
+def json_style(text, data):
+    """How a JSON text was written, among the ways the writers of cMeta write one: (indent, sort_keys, ensure_ascii,
+    what ends it) such that writing `data` (the text, read) so gives the text again - or None: no such way."""
+    import json
+
+    for indent in (2, 1, 4, None):
+        for sort_keys in (True, False):
+            for ascii_only in (True, False):
+                body = json.dumps(data, indent = indent, sort_keys = sort_keys, ensure_ascii = ascii_only)
+                for end in ('\n', ''):
+                    if body + end == text:
+                        return indent, sort_keys, ascii_only, end
+    return None
+
+
+def clean_kept_text(text, name, rule = None, repro = False):
+    """
+    The text of a file that keeps a context or a result (`name`: its file name, one of KEPT_FILES; with `repro`, a
+    file of a reproduction folder), as the rule keeps it. Returns {'text': the new text - None when the rule leaves
+    nothing out: a file is cleaned once -, 'left_out': {<path of a block>: {<variable>: <length>}}, 'why':
+    {<variable>: the reason}, 'as_written': whether the rest of the text is byte for byte what it was (the file was
+    written one of the ways json_style() knows; otherwise it is written again the task engine's way)} or {'error'}.
+    Only the blocks named in left_out change, and the record ENV_LEFT_OUT is added where the file takes one.
+    """
+    import json
+
+    bom = text.startswith('\ufeff')
+    body = text[1:] if bom else text
+    crlf = '\r\n' in body
+    if crlf:
+        body = body.replace('\r\n', '\n')
+
+    try:
+        data = json.loads(body)
+    except ValueError as e:
+        return {'error': f'not JSON ({e})'}
+    if not isinstance(data, dict):
+        return {'text': None, 'left_out': {}, 'why': {}, 'as_written': True}
+
+    why = {}
+    if repro and name == REPRO_RUN:
+        # the words of the command line, a list (a text is a line someone typed: left as it is)
+        words = data.get('command_line')
+        cleaned, left = dict(data), {}
+        if isinstance(words, list):
+            words, gone = kept_words(words, rule)
+            if gone:
+                left = {'command_line': gone}
+                why.update({n: 'word' for n in gone})
+                cleaned['command_line'] = words
+                cleaned['env_left_out'] = dict(data.get('env_left_out') or {}, command_line = gone)
+    else:
+        spec = {'record': False} if repro else KEPT_FILES.get(name, {})
+        cleaned, left = for_file(data, rule, spec.get('keep_os_env', False), spec.get('record', True), why)
+
+    if not left:
+        return {'text': None, 'left_out': {}, 'why': {}, 'as_written': True}
+
+    style = json_style(body, data)
+    indent, sort_keys, ascii_only, end = style or (2, True, True, '\n')
+    new = json.dumps(cleaned, indent = indent, sort_keys = sort_keys, ensure_ascii = ascii_only) + end
+    if json.loads(new) != json.loads(json.dumps(cleaned)):
+        return {'error': 'the cleaned text does not read back as what was meant'}
+    if crlf:
+        new = new.replace('\n', '\r\n')
+
+    return {'text': ('\ufeff' if bom else '') + new, 'left_out': left, 'why': why, 'as_written': style is not None,
+            'words': (data.get('command_line'), cleaned.get('command_line')) if repro and name == REPRO_RUN else None}
+
+
+def clean_kept_file(path, rule = None, apply = False, repro = False):
+    """
+    One file made before the rule, cleaned in place (clean_kept_text): read, and with `apply` written beside itself
+    (<file>.new, with the file's mode) and put in its place with one replace - a reader never sees half a file, and a
+    failure leaves the file as it was. Returns what clean_kept_text() says, with 'changed' (the file was replaced)
+    and without the text.
+    """
+    try:
+        with open(path, 'rb') as f:
+            raw = f.read()
+        text = raw.decode('utf-8')
+    except (OSError, UnicodeDecodeError) as e:
+        return {'error': f'cannot be read ({e})', 'changed': False}
+
+    r = clean_kept_text(text, os.path.basename(path), rule, repro)
+    new = r.pop('text', None)
+    r['changed'] = False
+    if r.get('error') or new is None or not apply:
+        return r
+
+    beside = path + '.new'
+    try:
+        with open(beside, 'wb') as f:
+            f.write(new.encode('utf-8'))
+        try:
+            import shutil
+            shutil.copymode(path, beside)
+        except OSError:
+            pass
+        os.replace(beside, path)
+    except OSError as e:
+        try:
+            os.remove(beside)
+        except OSError:
+            pass
+        r['error'] = f'cannot be written ({e})'
+        return r
+
+    r['changed'] = True
+    return r
+
+
+def clean_repro_readme(path, before, after, apply = False):
+    """The README of a reproduction folder names the command by its words: the line of the words as they were
+    (`before`, a list) becomes the line of the words as they are kept (`after`). Returns whether it changed (or
+    would, without `apply`)."""
+    if not isinstance(before, list) or not isinstance(after, list) or before == after:
+        return False
+    old, new = ' '.join(str(a) for a in before), ' '.join(str(a) for a in after)
+    try:
+        with open(path, 'rb') as f:
+            text = f.read().decode('utf-8')
+    except (OSError, UnicodeDecodeError):
+        return False
+    if old not in text:
+        return False
+    if apply:
+        beside = path + '.new'
+        try:
+            with open(beside, 'wb') as f:
+                f.write(text.replace(old, new).encode('utf-8'))
+            os.replace(beside, path)
+        except OSError:
+            return False
+    return True
+
+
 class InitCTask:
     """
     """
