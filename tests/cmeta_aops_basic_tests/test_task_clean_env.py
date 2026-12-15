@@ -5,8 +5,8 @@ See the COPYRIGHT and LICENSE files in the project root for details.
 The clean-up of the files made before the task engine kept less of an environment ("cx task clean-env"; the helpers of
 category/task/api/ctask.py), offline (no engine): a text is cleaned once and the rest of it stays byte for byte, in
 the style the file was written in (indent, order of keys, line endings, a mark at its start); a text that is no such
-file is left alone; a file is written beside itself and replaced only when asked; a reproduction folder (the
-request, the words of the command line in run.json and in the README).
+file is left alone; a file is written beside itself and replaced only when asked - never through a link, a
+read-only file too; a reproduction folder (the request, the words of the command line in run.json and in the README).
 
 The rule itself: test_task_env_kept.py. End to end, through the command: test_task_env_kept_runs.py.
 """
@@ -14,7 +14,9 @@ The rule itself: test_task_env_kept.py. End to end, through the command: test_ta
 import difflib
 import importlib.util
 import json
+import os
 import pathlib
+import stat
 
 import pytest
 
@@ -111,10 +113,24 @@ def test_line_endings_a_mark_at_the_start_and_texts_that_are_no_such_file(rule):
     r = rule.clean_kept_text(odd, 'cmeta-task-cached-ctx.json', {})
     assert not r['as_written'] and r['text'] == text_of(rule.for_file(OLD_CTX, {})[0])
 
-    # not JSON: an error, no text; JSON that is no dict, or holds no variable: nothing to do
+    # both ways of ending a line in one file: cleaned, written again with one of them - and said
+    r = rule.clean_kept_text(old.replace('\n', '\r\n', 3), 'cmeta-task-cached-ctx.json', {})
+    assert not r['as_written'] and VALUE not in r['text'] and '\n' not in r['text'].replace('\r\n', '')
+
+    # not JSON (a text nested deeper than can be read too): an error, no text; JSON that holds no variable: nothing to do
     assert 'not JSON' in rule.clean_kept_text('{not json', 'cmeta-task-cached-ctx.json', {})['error']
+    assert 'not JSON' in rule.clean_kept_text('[' * 200000 + ']' * 200000, 'cmeta-task-cached-ctx.json', {})['error']
     assert rule.clean_kept_text('[1, 2]\n', 'cmeta-task-cached-ctx.json', {})['text'] is None
+    assert rule.clean_kept_text('7\n', 'cmeta-task-cached-ctx.json', {})['text'] is None
     assert rule.clean_kept_text(text_of({'return': 0, 'path': 'zq'}), 'cmeta-task-cached-result.json', {})['text'] is None
+
+    # a file that is a list is cleaned as well (without a record: a list takes none)
+    r = rule.clean_kept_text(text_of([{'env': {'HF_TOKEN': VALUE, 'ZQ_PLAIN': '1'}}]), 'cmeta-ctx.json', {})
+    assert r['as_written'] and json.loads(r['text']) == [{'env': {'ZQ_PLAIN': '1'}}] and r['left_out'] == {'0/env': {'HF_TOKEN': 20}}
+
+    # what the helper gives back never holds a value: names and lengths (the text aside, which is the file's)
+    r = rule.clean_kept_text(old, 'cmeta-task-cached-ctx.json', {})
+    assert VALUE not in repr({k: v for k, v in r.items() if k != 'text'}) and 'words' not in r
 
 
 def test_a_file_is_cleaned_beside_itself_and_only_when_asked(rule, tmp_path):
@@ -135,6 +151,61 @@ def test_a_file_is_cleaned_beside_itself_and_only_when_asked(rule, tmp_path):
     assert 'cannot be read' in rule.clean_kept_file(str(tmp_path / 'none.json'), {}, apply = True)['error']
 
 
+def test_a_file_left_beside_by_a_stopped_run_and_a_read_only_file(rule, tmp_path):
+    file = tmp_path / 'cmeta-task-cached-ctx.json'
+    old = text_of(OLD_CTX).encode('utf-8')
+
+    # <file>.new left by a clean-up that was stopped: made new, not written into
+    file.write_bytes(old)
+    (tmp_path / (file.name + '.new')).write_bytes(b'zq-left-over')
+    r = rule.clean_kept_file(str(file), {}, apply = True)
+    assert r['changed'] and [p.name for p in tmp_path.iterdir()] == [file.name] and VALUE.encode() not in file.read_bytes()
+
+    # a folder where <file>.new would be: refused, the file stays as it was
+    file.write_bytes(old)
+    (tmp_path / (file.name + '.new')).mkdir()
+    r = rule.clean_kept_file(str(file), {}, apply = True)
+    assert not r['changed'] and 'no plain file' in r['error'] and file.read_bytes() == old
+    (tmp_path / (file.name + '.new')).rmdir()
+
+    # a read-only file is cleaned and stays read-only; nothing is left beside it
+    os.chmod(str(file), stat.S_IREAD)
+    try:
+        r = rule.clean_kept_file(str(file), {}, apply = True)
+        assert r['changed'] and VALUE.encode() not in file.read_bytes(), r.get('error')
+        assert not stat.S_IMODE(os.stat(str(file)).st_mode) & stat.S_IWRITE, 'still read-only'
+        assert [p.name for p in tmp_path.iterdir()] == [file.name]
+    finally:
+        os.chmod(str(file), stat.S_IREAD | stat.S_IWRITE)
+
+
+def test_a_link_is_never_followed_or_written_through(rule, tmp_path):
+    real = tmp_path / 'real' / 'cmeta-task-cached-ctx.json'
+    real.parent.mkdir()
+    old = text_of(OLD_CTX).encode('utf-8')
+    real.write_bytes(old)
+    (tmp_path / 'linked').mkdir()
+    link = tmp_path / 'linked' / 'cmeta-task-cached-ctx.json'
+    try:
+        os.symlink(str(real), str(link))
+    except (OSError, NotImplementedError):
+        pytest.skip('this system lets this user make no links')
+
+    # a file that is a link: said, not replaced by a plain file (the file it names is cleaned where it lies)
+    r = rule.clean_kept_file(str(link), {}, apply = True)
+    assert not r['changed'] and 'a link' in r['error'] and link.is_symlink() and real.read_bytes() == old
+    r = rule.clean_repro_readme(str(link), {}, apply = True)
+    assert not r['changed'] and 'a link' in r['error']
+
+    # a link planted where <file>.new would be: what it names is never written
+    target = tmp_path / 'target.txt'
+    target.write_bytes(b'zq-not-to-be-touched')
+    os.symlink(str(target), str(real) + '.new')
+    r = rule.clean_kept_file(str(real), {}, apply = True)
+    assert not r['changed'] and 'no plain file' in r['error']
+    assert target.read_bytes() == b'zq-not-to-be-touched' and real.read_bytes() == old
+
+
 def test_a_reproduction_folder(rule, tmp_path):
     folder = tmp_path / 'repro' / '20261215-200000'
     folder.mkdir(parents = True)
@@ -153,10 +224,38 @@ def test_a_reproduction_folder(rule, tmp_path):
     run = json.loads((folder / 'run.json').read_text(encoding = 'utf-8'))
     kept = ['task', 'run', 'x', '--env.ZQ_WORD_TOKEN=<left out: 20 characters>', '-q']
     assert r['changed'] and run == {'stamp': 'zq', 'command_line': kept, 'return': 0, 'env_left_out': {'command_line': {'ZQ_WORD_TOKEN': 20}}}
+    assert 'words' not in r and VALUE not in repr(r)
 
-    assert rule.clean_repro_readme(str(folder / 'README.md'), r['words'][0], r['words'][1], apply = True)
-    assert (folder / 'README.md').read_text(encoding = 'utf-8') == '# Reproduce this run\n\n    ' + ' '.join(kept) + '\n\nRerun it.\n'
+    # the README is a file of its own: cleaned whatever run.json says by now (a clean-up stopped between the two
+    # files is finished by the next one), a plan first
+    readme = folder / 'README.md'
+    r = rule.clean_repro_readme(str(readme), {}, apply = False)
+    assert not r['changed'] and r['left_out'] == {'README.md': {'ZQ_WORD_TOKEN': 20}} and VALUE in readme.read_text(encoding = 'utf-8')
+    r = rule.clean_repro_readme(str(readme), {}, apply = True)
+    assert r['changed'] and r['why'] == {'ZQ_WORD_TOKEN': 'word'}
+    assert readme.read_text(encoding = 'utf-8') == '# Reproduce this run\n\n    ' + ' '.join(kept) + '\n\nRerun it.\n'
     assert not any(VALUE in p.read_text(encoding = 'utf-8') for p in folder.iterdir())
 
     # once
     assert not rule.clean_kept_file(str(folder / 'run.json'), {}, apply = True, repro = True)['changed']
+    r = rule.clean_repro_readme(str(readme), {}, apply = True)
+    assert not r['changed'] and r['left_out'] == {}
+    assert 'cannot be read' in rule.clean_repro_readme(str(folder / 'none.md'), {}, apply = True)['error']
+
+    # a value with a space in it is one word in run.json and many in the README: it goes whole, by the words of
+    # run.json, while that file still has them
+    words = ['task', 'run', 'x', '--env.DB_PASS=zq a b ' + VALUE, '-q']
+    (folder / 'run.json').write_text(json.dumps({'command_line': words, 'env_left_out': 'zq-no-dict'}, indent = 2) + '\n', encoding = 'utf-8')
+    readme.write_text('    ' + ' '.join(words) + '\n', encoding = 'utf-8')
+    r = rule.clean_repro_readme(str(readme), {}, apply = True)
+    assert r['changed'] and readme.read_text(encoding = 'utf-8') == '    task run x --env.DB_PASS=<left out: 27 characters> -q\n'
+
+    # ... and a record in run.json that is no dict is replaced by one
+    r = rule.clean_kept_file(str(folder / 'run.json'), {}, apply = True, repro = True)
+    assert r['changed'] and json.loads((folder / 'run.json').read_text(encoding = 'utf-8'))['env_left_out'] == {'command_line': {'DB_PASS': 27}}
+
+    # a command line kept as one text
+    (folder / 'run.json').write_text(json.dumps({'command_line': 'task run x --env.HF_TOKEN=' + VALUE}) + '\n', encoding = 'utf-8')
+    r = rule.clean_kept_file(str(folder / 'run.json'), {}, apply = True, repro = True)
+    assert r['changed'] and json.loads((folder / 'run.json').read_text(encoding = 'utf-8'))['command_line'] == \
+        'task run x --env.HF_TOKEN=<left out: 20 characters>'

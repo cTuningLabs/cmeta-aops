@@ -2943,8 +2943,9 @@ class Category(InitCategory):
     ############################################################
     # What clean_env_ says of a variable it leaves out (ctask.kept: why)
     CLEAN_ENV_WHY = {'marked': 'named by the secret category or a gateway', 'configured': 'named by this machine (secret_variables)',
-                     'value': 'its value (a URL with a password, a private key)', 'name': 'its name',
-                     'secrets': 'handed over as a secret', 'word': 'a word of a command line'}
+                     'value': 'its value (a URL with a password, a credential, a private key)', 'name': 'its name',
+                     'secrets': 'handed over as a secret', 'word': 'a word of a command line',
+                     'key': 'a key that holds a credential'}
 
     def clean_env_(
             self,
@@ -2967,9 +2968,11 @@ class Category(InitCategory):
         Without --path: every cache entry of every repository of this home (cx cache show) - the files of the entry's
         own folder, of the folders inside it two levels down (a program's build folders) and of the folder its meta
         names as its path; an entry that a process is building is passed over, and the change is made under the lock
-        of the entry's folder (the one an attempt of the task engine holds). With --path: every file with one of the names
-        below anywhere under the folder (a copy of a cache repository, a folder where --save_here or --dump wrote, a
-        program's build folder outside the cache), and the reproduction folders of "cx ... -r" (repro/<stamp>/).
+        of the entry's folder (the one an attempt of the task engine holds; one entry at a time). With --path: every
+        file with one of the names below anywhere under the folder (a copy of a cache repository, a folder where
+        --save_here or --dump wrote, a program's build folder outside the cache), and the reproduction folders of
+        "cx ... -r" (repro/<stamp>/: the request, run.json, the README). A file that is a link is never followed or
+        replaced, and a folder that is a link is not entered: each is cleaned where it really lies.
 
         The files, by their names: cmeta-task-cached-ctx.json, cmeta-task-cached-result.json, cmeta-task-saved-ctx.json,
         cmeta-task-saved-result.json, _repro_ctx_all.json, _repro_ctx_compile.json, _repro_ctx_run.json, cmeta-params.json
@@ -2984,7 +2987,8 @@ class Category(InitCategory):
         Returns:
             dict: return, applied, looked_at, files (a row per file that holds something: file, name, variables,
                   left_out {<path of a block>: {<variable>: <length>}}, changed, as_written, error), by_file
-                  ({<file name>: {files, variables}}), by_variable ({<name>: {files, why}}), skipped ({<entry>: why}).
+                  ({<file name>: {files, variables}}), by_variable ({<name>: {files, why}}), skipped ({<repository>:
+                  <entry>: why}), not_entered ({<folder>: 'a link' or why it cannot be read}).
         """
         from task_c36be4b9314a45e0.api import ctask
 
@@ -2994,35 +2998,56 @@ class Category(InitCategory):
         rule = ctask.env_rule(None, self.cm)
 
         found = []          # (file, in a reproduction folder)
+        cleaned = []        # (file, in a reproduction folder, what the clean-up of the file says)
         skipped = {}
+        not_entered = {}    # {<folder>: 'a link' or why it cannot be read}
         where = ''
+
+        def is_link(folder):
+            return os.path.islink(folder) or getattr(os.path, 'isjunction', lambda _: False)(folder)
+
+        def clean(items):
+            for file, repro in items:
+                if repro and os.path.basename(file) == ctask.REPRO_README:
+                    cleaned.append((file, repro, ctask.clean_repro_readme(file, rule, apply)))
+                else:
+                    cleaned.append((file, repro, ctask.clean_kept_file(file, rule, apply, repro)))
 
         def look(folder, deep):
             """The files of KEPT_FILES in a folder, and in the folders inside it `deep` levels down."""
             try:
                 entries = sorted(os.scandir(folder), key = lambda e: e.name)
-            except OSError:
+            except OSError as e:
+                not_entered[folder] = f'cannot be read ({type(e).__name__})'
                 return
             for e in entries:
                 if e.is_file() and e.name in ctask.KEPT_FILES:
                     found.append((e.path, False))
-                elif deep > 0 and e.is_dir() and not e.is_symlink():
-                    look(e.path, deep - 1)
-
-        locks = []          # the locks of the entries whose files are changed, held until the end of the change
+                elif deep > 0 and e.is_dir():
+                    if is_link(e.path):
+                        not_entered[e.path] = 'a link'
+                    else:
+                        look(e.path, deep - 1)
 
         if path:
             root = os.path.abspath(os.path.expanduser(str(path)))
             if not os.path.isdir(root):
                 return self.cm.error(f'cx task clean-env --path=<folder>: "{path}" is not a folder')
             where = f'under {root}'
-            for base, dirs, names in os.walk(root):
-                dirs.sort()
+            def unread(e):
+                not_entered[getattr(e, 'filename', None) or str(e)] = f'cannot be read ({type(e).__name__})'
+
+            for base, dirs, names in os.walk(root, onerror = unread):
+                links = [d for d in dirs if is_link(os.path.join(base, d))]
+                not_entered.update({os.path.join(base, d): 'a link' for d in links})
+                dirs[:] = sorted(d for d in dirs if d not in links)
                 for name in sorted(names):
                     if name in ctask.KEPT_FILES:
                         found.append((os.path.join(base, name), False))
                 if ctask.is_repro_folder(base):
-                    found += [(os.path.join(base, n), True) for n in (ctask.REPRO_REQUEST, ctask.REPRO_RUN)]
+                    # (the README first: it is cleaned by the words of run.json, while that file still has them)
+                    found += [(os.path.join(base, n), True) for n in (ctask.REPRO_README, ctask.REPRO_REQUEST, ctask.REPRO_RUN)]
+            clean(found)
         else:
             cache = self.cmeta['uses_categories']['cache']
             r = self.cm.access({'category': cache, 'command': 'classify', 'con': False})
@@ -3034,13 +3059,16 @@ class Category(InitCategory):
             seen = set()
             for a in sorted(entries, key = lambda a: a['path']):
                 parts = a.get('cmeta_ref_parts', {})
-                alias = parts.get('artifact_alias') or parts.get('artifact_uid')
+                # an entry is named with its repository: a command that is given a bare name of an entry looks for
+                # it in the repository "local" alone
+                alias = f"{parts.get('repo_alias') or parts.get('repo_uid') or ''}:{parts.get('artifact_alias') or parts.get('artifact_uid')}".lstrip(':')
                 if states.get(parts.get('artifact_uid'), {}).get('state') == 'running':
                     skipped[alias] = 'a process is building it'
                     continue
+                lock = None
                 if apply:
                     # the lock an attempt of the task engine holds on the entry's folder (zero wait): no run starts
-                    # to build in the entry while its files are changed
+                    # to build in the entry while its files are changed. One entry at a time: a lock is an open file
                     files = self.cm.utils.files
                     lock = files.PathLock(files._get_lockfile_path(os.path.normpath(a['path'])), logger = self.logger)
                     try:
@@ -3051,23 +3079,22 @@ class Category(InitCategory):
                     except Exception as e:
                         skipped[alias] = f'its folder cannot be locked ({e})'
                         continue
-                    locks.append(lock)
-                for folder in (a['path'], (a.get('cmeta') or {}).get('path')):
-                    key = os.path.normcase(os.path.abspath(folder)) if folder else None
-                    if key and key not in seen and os.path.isdir(folder):
-                        seen.add(key)
-                        look(folder, 2)
+                try:
+                    mark = len(found)
+                    for folder in (a['path'], (a.get('cmeta') or {}).get('path')):
+                        key = os.path.normcase(os.path.abspath(folder)) if folder else None
+                        if key and key not in seen and os.path.isdir(folder):
+                            seen.add(key)
+                            look(folder, 2)
+                    clean(found[mark:])
+                finally:
+                    if lock is not None:
+                        try:
+                            lock.release()
+                        except Exception:
+                            pass
 
         rows, by_file, by_variable = [], {}, {}
-        try:
-            cleaned = [(file, repro, ctask.clean_kept_file(file, rule, apply, repro)) for file, repro in found]
-        finally:
-            for lock in locks:
-                try:
-                    lock.release()
-                except Exception:
-                    pass
-
         for file, repro, r in cleaned:
             if not r.get('left_out') and not r.get('error'):
                 continue
@@ -3078,9 +3105,6 @@ class Category(InitCategory):
             if r.get('error'):
                 row['error'] = r['error']
             rows.append(row)
-            if repro and r.get('words') and ctask.clean_repro_readme(os.path.join(os.path.dirname(file), ctask.REPRO_README),
-                                                                      r['words'][0], r['words'][1], apply):
-                row['readme'] = True
             if names:
                 b = by_file.setdefault(name, {'files': 0, 'variables': 0})
                 b['files'] += 1
@@ -3092,7 +3116,9 @@ class Category(InitCategory):
                     v['why'] = (r.get('why') or {}).get(n, 'whole')
 
         result = {'return': 0, 'applied': apply, 'looked_at': len(found), 'files': rows, 'by_file': by_file,
-                  'by_variable': by_variable, 'skipped': skipped}
+                  'by_variable': by_variable, 'skipped': skipped, 'not_entered': not_entered}
+        links = sorted(p for p, why in not_entered.items() if why == 'a link')
+        unread = sorted(p for p in not_entered if p not in links)
 
         if con:
             holding = [row for row in rows if row['left_out']]
@@ -3101,6 +3127,16 @@ class Category(InitCategory):
             print (f'cx task clean-env: {len(found)} file(s) that keep a context or a result {where}')
             for alias, why in sorted(skipped.items()):
                 print (f'  passed over: {alias} ({why})')
+            if links:
+                print (f'  not entered: {len(links)} folder(s) that are links - each is cleaned where it really lies'
+                       + ('' if verbose else '  (-v names them)'))
+                if verbose:
+                    for p in links:
+                        print (f'    {p}')
+            for p in unread:
+                print (f'  NOT looked into: {p} ({not_entered[p]})')
+            if rule.get('config_unread'):
+                print (f'  the names this machine gives (secret_variables of config::task) could not be read: none is used ({rule["config_unread"]})')
             print ('')
             if not holding and not failed:
                 print ('  Nothing to leave out: no file holds a value that the task engine no longer keeps.')
@@ -3142,10 +3178,14 @@ class Category(InitCategory):
                 print ('  Not reached: the copies of these files elsewhere - a backup, another machine, a zip, the history of a cache')
                 print ('  repository kept in git. A secret that was in such a file is renewed, not cleaned.')
 
+        if unread and not any(row.get('error') for row in rows):
+            result['return'] = 1
+            result['error'] = f'{len(unread)} folder(s) could not be read: what they hold was not looked at'
+
         if any(row.get('error') for row in rows):
             result['return'] = 1
             result['error'] = f'{sum(1 for row in rows if row.get("error"))} file(s) could not be cleaned (the others were)' if apply \
-                              else f'{sum(1 for row in rows if row.get("error"))} file(s) cannot be read'
+                              else f'{sum(1 for row in rows if row.get("error"))} file(s) cannot be cleaned as they are (the plan names them)'
 
         return result
 

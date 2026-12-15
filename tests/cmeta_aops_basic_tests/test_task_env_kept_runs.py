@@ -589,7 +589,8 @@ def test_the_clean_up_of_an_entry_made_before(place):
     lock.acquire(timeout = 0)
     try:
         code, out = place.cx('task', 'clean-env', '--apply')
-        assert re.search(r'passed over: %s \(a process is building it\)' % re.escape(entry.name.split(',')[0]), out), out[-2000:]
+        # (named with its repository: a command that is given a bare name of an entry looks in "local" alone)
+        assert re.search(r'passed over: local:%s \(a process is building it\)' % re.escape(entry.name.split(',')[0]), out), out[-2000:]
         assert 'Nothing to leave out' in out and all(file.read_bytes() == text for file, text in files.items())
     finally:
         lock.release()
@@ -624,9 +625,10 @@ def test_the_clean_up_of_an_entry_made_before(place):
     # --path: every such file under a folder, and a reproduction folder; the plan first
     assert place.count(CANARY, copy) == 4 and place.count(WORD, copy) == 3
     code, plan = place.cx('task', 'clean-env', f'--path={copy}')
-    assert '7 file(s) hold what is no longer kept' in plan and place.count(CANARY, copy) == 4 and not any(s in plan for s in SECRETS)
+    assert '8 file(s) hold what is no longer kept' in plan and place.count(CANARY, copy) == 4 and not any(s in plan for s in SECRETS)
+    assert re.search(r'^\s+1\s+1\s+repro/README\.md$', plan, re.M), 'the README of a reproduction folder is a file of its own'
     code, out = place.cx('task', 'clean-env', f'--path={copy}', '--apply')
-    assert 'Changed: 7 file(s)' in out and place.no_secret(copy) == {}
+    assert 'Changed: 8 file(s)' in out and place.no_secret(copy) == {}
     assert (repro / 'README.md').read_text(encoding = 'utf-8') == \
         f'# Reproduce this run\n\n    task run x --env.ZQ_WORD_TOKEN=<left out: {len(WORD)} characters>\n'
     assert read(repro / 'repro.json') == {'arg1': 'x', 'env': {}}
@@ -635,3 +637,45 @@ def test_the_clean_up_of_an_entry_made_before(place):
 
     code, out = place.cx('task', 'clean-env', f'--path={copy / "none"}', ok = False)
     assert code != 0 and 'is not a folder' in out
+
+
+def test_the_clean_up_holds_the_lock_of_one_entry_at_a_time(place):
+    """A lock is an open file. The change locks each entry while its files are changed - and lets go of it before
+    the next: a home with more entries than a process may hold open files (hundreds; 256 on one system) is cleaned
+    like a small one, and no entry stays locked for the whole run."""
+    assert len(list((place.home / 'repos' / 'local' / 'cache').glob('*/_cmeta.json'))) >= 3, 'the tests before left entries'
+    code = '''
+import json
+import cmeta.utils.files as files
+from cmeta import CMeta
+
+held = {'now': 0, 'most': 0, 'all': 0}
+
+class Counting(files.PathLock):
+    def acquire(self, *args, **params):
+        r = super().acquire(*args, **params)
+        if 'clean-env' in str(params.get('note')):
+            self.counted = True
+            held['now'] += 1
+            held['all'] += 1
+            held['most'] = max(held['most'], held['now'])
+        return r
+
+    def release(self, *args, **params):
+        if getattr(self, 'counted', False):
+            self.counted = False
+            held['now'] -= 1
+        return super().release(*args, **params)
+
+files.PathLock = Counting
+r = CMeta().access({'category': 'task', 'command': 'clean_env', 'apply': True, 'con': False})
+print('ZQ-LOCKS ' + json.dumps(dict(held, **{'return': r['return'], 'skipped': len(r.get('skipped') or {})})))
+'''
+    p = subprocess.run([sys.executable, '-c', code], env = place.env(), cwd = str(place.work), stdin = subprocess.DEVNULL,
+                       stdout = subprocess.PIPE, stderr = subprocess.STDOUT, timeout = 900)
+    out = p.stdout.decode('utf-8', 'replace')
+    said = [line for line in out.splitlines() if line.startswith('ZQ-LOCKS ')]
+    assert p.returncode == 0 and said, out[-3000:]
+    held = json.loads(said[-1][len('ZQ-LOCKS '):])
+    assert held['return'] == 0 and held['skipped'] == 0 and held['all'] >= 3, held
+    assert held['most'] == 1 and held['now'] == 0, f'{held["most"]} entries were locked at once'

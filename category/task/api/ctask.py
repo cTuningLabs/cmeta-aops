@@ -1525,54 +1525,64 @@ def clean_kept_text(text, name, rule = None, repro = False):
     bom = text.startswith('\ufeff')
     body = text[1:] if bom else text
     crlf = '\r\n' in body
+    mixed = crlf and '\n' in body.replace('\r\n', '')      # both ways of ending a line: no way of writing gives it again
     if crlf:
         body = body.replace('\r\n', '\n')
 
     try:
         data = json.loads(body)
-    except ValueError as e:
+    except (ValueError, RecursionError) as e:
         return {'error': f'not JSON ({e})'}
-    if not isinstance(data, dict):
+    if not isinstance(data, (dict, list)):
         return {'text': None, 'left_out': {}, 'why': {}, 'as_written': True}
 
     why = {}
-    if repro and name == REPRO_RUN:
-        # the words of the command line, a list (a text is a line someone typed: left as it is)
+    if repro and name == REPRO_RUN and isinstance(data, dict):
+        # the words of the command line: a list, or one text
         words = data.get('command_line')
         cleaned, left = dict(data), {}
-        if isinstance(words, list):
-            words, gone = kept_words(words, rule)
+        if isinstance(words, (list, str)):
+            words, gone = kept_words(words, rule) if isinstance(words, list) else kept_text(words, rule)
             if gone:
                 left = {'command_line': gone}
                 why.update({n: 'word' for n in gone})
                 cleaned['command_line'] = words
-                cleaned['env_left_out'] = dict(data.get('env_left_out') or {}, command_line = gone)
+                before = data.get('env_left_out')
+                cleaned['env_left_out'] = dict(before if isinstance(before, dict) else {}, command_line = gone)
     else:
         spec = {'record': False} if repro else KEPT_FILES.get(name, {})
-        cleaned, left = for_file(data, rule, spec.get('keep_os_env', False), spec.get('record', True), why)
+        try:
+            cleaned, left = for_file(data, rule, spec.get('keep_os_env', False), spec.get('record', True), why)
+        except (RecursionError, ValueError) as e:
+            return {'error': f'cannot be walked ({type(e).__name__})'}
 
     if not left:
         return {'text': None, 'left_out': {}, 'why': {}, 'as_written': True}
 
-    style = json_style(body, data)
+    style = None if mixed else json_style(body, data)
     indent, sort_keys, ascii_only, end = style or (2, True, True, '\n')
-    new = json.dumps(cleaned, indent = indent, sort_keys = sort_keys, ensure_ascii = ascii_only) + end
-    if json.loads(new) != json.loads(json.dumps(cleaned)):
-        return {'error': 'the cleaned text does not read back as what was meant'}
+    try:
+        new = json.dumps(cleaned, indent = indent, sort_keys = sort_keys, ensure_ascii = ascii_only) + end
+        if json.loads(new) != json.loads(json.dumps(cleaned)):
+            return {'error': 'the cleaned text does not read back as what was meant'}
+    except (ValueError, TypeError, RecursionError) as e:
+        return {'error': f'cannot be written again ({e})'}
     if crlf:
         new = new.replace('\n', '\r\n')
 
-    return {'text': ('\ufeff' if bom else '') + new, 'left_out': left, 'why': why, 'as_written': style is not None,
-            'words': (data.get('command_line'), cleaned.get('command_line')) if repro and name == REPRO_RUN else None}
+    return {'text': ('\ufeff' if bom else '') + new, 'left_out': left, 'why': why, 'as_written': style is not None}
 
 
 def clean_kept_file(path, rule = None, apply = False, repro = False):
     """
     One file made before the rule, cleaned in place (clean_kept_text): read, and with `apply` written beside itself
     (<file>.new, with the file's mode) and put in its place with one replace - a reader never sees half a file, and a
-    failure leaves the file as it was. Returns what clean_kept_text() says, with 'changed' (the file was replaced)
-    and without the text.
+    failure leaves the file as it was. A file that is a link is not followed and not replaced (the file it names
+    is cleaned where it lies), and nothing is ever written through a link that stands where <file>.new would be.
+    Returns what clean_kept_text() says, with 'changed' (the file was replaced) and without the text.
     """
+    if os.path.islink(path):
+        return {'error': 'a link: not followed (the file it names is cleaned where it lies)', 'changed': False}
     try:
         with open(path, 'rb') as f:
             raw = f.read()
@@ -1586,51 +1596,98 @@ def clean_kept_file(path, rule = None, apply = False, repro = False):
     if r.get('error') or new is None or not apply:
         return r
 
-    beside = path + '.new'
-    try:
-        with open(beside, 'wb') as f:
-            f.write(new.encode('utf-8'))
-        try:
-            import shutil
-            shutil.copymode(path, beside)
-        except OSError:
-            pass
-        os.replace(beside, path)
-    except OSError as e:
-        try:
-            os.remove(beside)
-        except OSError:
-            pass
-        r['error'] = f'cannot be written ({e})'
+    error = write_beside(path, new.encode('utf-8'))
+    if error:
+        r['error'] = error
         return r
 
     r['changed'] = True
     return r
 
 
-def clean_repro_readme(path, before, after, apply = False):
-    """The README of a reproduction folder names the command by its words: the line of the words as they were
-    (`before`, a list) becomes the line of the words as they are kept (`after`). Returns whether it changed (or
-    would, without `apply`)."""
-    if not isinstance(before, list) or not isinstance(after, list) or before == after:
-        return False
-    old, new = ' '.join(str(a) for a in before), ' '.join(str(a) for a in after)
+def write_beside(path, data):
+    """
+    New content for a file, written beside it (<file>.new, made new: a file of that name left by a run that was
+    stopped is removed first, anything else of that name - a link, a folder - is refused) with the file's mode, and
+    put in its place with one replace. A file that is read-only on Windows is replaced too and stays read-only.
+    Returns '' or why it could not be done; the file is then as it was and nothing is left beside it.
+    """
+    import stat
+
+    beside = path + '.new'
+    try:
+        mode = stat.S_IMODE(os.stat(path).st_mode)
+        if os.path.lexists(beside):
+            if os.path.islink(beside) or not os.path.isfile(beside):
+                return f'cannot be written ({os.path.basename(beside)} stands beside it and is no plain file)'
+            os.chmod(beside, stat.S_IWRITE | stat.S_IREAD)
+            os.remove(beside)
+        fd = os.open(beside, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+        with os.fdopen(fd, 'wb') as f:
+            f.write(data)
+        try:
+            os.replace(beside, path)
+        except PermissionError:
+            if os.name != 'nt' or os.access(path, os.W_OK):
+                raise
+            os.chmod(path, stat.S_IWRITE | stat.S_IREAD)         # read-only on Windows: replaced, and read-only again
+            os.replace(beside, path)
+        os.chmod(path, mode)
+    except OSError as e:
+        try:
+            if os.path.isfile(beside) and not os.path.islink(beside):
+                os.chmod(beside, stat.S_IWRITE | stat.S_IREAD)
+                os.remove(beside)
+        except OSError:
+            pass
+        return f'cannot be written ({e})'
+    return ''
+
+
+def clean_repro_readme(path, rule = None, apply = False):
+    """
+    The README of a reproduction folder names the command by its words: each word that gives a variable a value
+    the rule does not keep gets LEFT_OUT in its place - first the very words of run.json beside it, while that file
+    still has them (a value with a space in it is one word there, and goes whole), then every such word the text
+    itself shows (kept_text), whatever the other files of the folder say: a clean-up that was stopped half way is
+    finished by the next one. Returns {'left_out': {'README.md': {<name>: <length>}} or {}, 'why', 'changed',
+    'as_written': True} or {'error', 'changed': False}.
+    """
+    import json
+
+    if os.path.islink(path):
+        return {'error': 'a link: not followed (the file it names is cleaned where it lies)', 'changed': False}
     try:
         with open(path, 'rb') as f:
-            text = f.read().decode('utf-8')
-    except (OSError, UnicodeDecodeError):
-        return False
-    if old not in text:
-        return False
-    if apply:
-        beside = path + '.new'
-        try:
-            with open(beside, 'wb') as f:
-                f.write(text.replace(old, new).encode('utf-8'))
-            os.replace(beside, path)
-        except OSError:
-            return False
-    return True
+            raw = f.read()
+        text = raw.decode('utf-8')
+    except (OSError, UnicodeDecodeError) as e:
+        return {'error': f'cannot be read ({e})', 'changed': False}
+
+    new, gone = text, {}
+    try:
+        with open(os.path.join(os.path.dirname(path), REPRO_RUN), encoding = 'utf-8') as f:
+            words = json.load(f).get('command_line')
+    except (OSError, ValueError, AttributeError, RecursionError):
+        words = None
+    for word in (words if isinstance(words, list) else []):
+        if word == '--':
+            break
+        if isinstance(word, str):
+            kept_word, left = kept_words([word], rule)
+            if left and word in new:
+                new = new.replace(word, kept_word[0])
+                gone.update(left)
+    new, left = kept_text(new, rule)
+    gone.update(left)
+    r = {'left_out': {REPRO_README: gone} if gone else {}, 'why': {name: 'word' for name in gone}, 'changed': False, 'as_written': True}
+    if gone and apply:
+        error = write_beside(path, new.encode('utf-8'))
+        if error:
+            r['error'] = error
+        else:
+            r['changed'] = True
+    return r
 
 
 class InitCTask:
