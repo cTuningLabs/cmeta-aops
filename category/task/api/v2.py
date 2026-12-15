@@ -1918,9 +1918,9 @@ class Category(InitCategory):
             else:
                 # No attempt of this process (the task was skipped: a usable result in --path): the files as before
                 result['_cmeta_entry_path'] = os.getcwd()
-                r = self.cm.utils.files.safe_write_file(self.CACHE_FILE_WITH_RESULTS, result)
+                r = self.cm.utils.files.safe_write_file(self.CACHE_FILE_WITH_RESULTS, self._for_file(result, ctx, keep_os_env = True))
                 if self.cm.catch_error(r): return r
-                r = self.cm.utils.files.safe_write_file(self.CACHE_FILE_WITH_CTX, ctx, safe_dump = True)
+                r = self.cm.utils.files.safe_write_file(self.CACHE_FILE_WITH_CTX, self._for_file(ctx, ctx), safe_dump = True)
                 if self.cm.catch_error(r): return r
 
         # Dynamic update to result (even if cached)
@@ -2578,6 +2578,19 @@ class Category(InitCategory):
         return {'return': 0, 'run_on': run_on}
 
     ############################################################
+    def _for_file(self, data, ctx, keep_os_env = False):
+        """
+        A context or a result as a file keeps it (ctask.py, "What a file keeps of an environment"): a copy without the
+        values of the environment that nothing reads back and without the variables that carry a secret, which the
+        file names with the length of their values in its record _env_left_out. The run itself goes on with every
+        value: `data` is not changed. `keep_os_env` for a file that is used again (a result): its os_env keeps the
+        values that carry no secret.
+        """
+        from task_c36be4b9314a45e0.api.ctask import env_rule, for_file
+
+        return for_file(data, env_rule(ctx, self.cm), keep_os_env)[0]
+
+    ############################################################
     def _relocate_cached_result(self, result, here):
         """
         A cached result reused from another place than it was saved in: the entry moved, or it is shared
@@ -2765,11 +2778,11 @@ class Category(InitCategory):
         # Where the result is saved: a reuse from another place (the entry moved, a data repository mounted
         # elsewhere) rewrites the paths of the result to the entry's path then (_relocate_cached_result)
         result['_cmeta_entry_path'] = os.getcwd()
-        r = files.safe_write_file(self.CACHE_FILE_WITH_RESULTS, result)
+        r = files.safe_write_file(self.CACHE_FILE_WITH_RESULTS, self._for_file(result, ctx, keep_os_env = True))
         if self.cm.catch_error(r): return r
 
         if not failed:
-            r = files.safe_write_file(self.CACHE_FILE_WITH_CTX, ctx, safe_dump = True)
+            r = files.safe_write_file(self.CACHE_FILE_WITH_CTX, self._for_file(ctx, ctx), safe_dump = True)
             if self.cm.catch_error(r): return r
 
         if con and verbose:
@@ -2857,9 +2870,9 @@ class Category(InitCategory):
                 print ('')
                 print (f'SAVE: context and result in path "{x}"')
 
-            r = self.cm.utils.files.write_file(self.SAVE_FILE_WITH_RESULTS, result)
+            r = self.cm.utils.files.write_file(self.SAVE_FILE_WITH_RESULTS, self._for_file(result, ctx, keep_os_env = True))
             if self.cm.catch_error(r): return r
-            r = self.cm.utils.files.write_file(self.SAVE_FILE_WITH_CTX, ctx)
+            r = self.cm.utils.files.write_file(self.SAVE_FILE_WITH_CTX, self._for_file(ctx, ctx))
             if self.cm.catch_error(r): return r
 
         if con and verbose and work_dir != cur_dir:
@@ -2874,9 +2887,9 @@ class Category(InitCategory):
                 print ('')
                 print (f'SAVE: in path "{cur_dir}"')
 
-            r = self.cm.utils.files.write_file(self.SAVE_FILE_WITH_RESULTS, result, safe_dump = True)
+            r = self.cm.utils.files.write_file(self.SAVE_FILE_WITH_RESULTS, self._for_file(result, ctx, keep_os_env = True), safe_dump = True)
             if self.cm.catch_error(r): return r
-            r = self.cm.utils.files.write_file(self.SAVE_FILE_WITH_CTX, ctx, safe_dump = True)
+            r = self.cm.utils.files.write_file(self.SAVE_FILE_WITH_CTX, self._for_file(ctx, ctx), safe_dump = True)
             if self.cm.catch_error(r): return r
 
         ctx['tasks']['params'] = saved_uparams if saved_uparams else {}
@@ -2895,6 +2908,37 @@ class Category(InitCategory):
                     ctx['tasks']['global'][k] = v
 
         return {'return':0}
+
+    ############################################################
+    def kept_(
+            self,
+            ctx: dict,
+            data = None,                    # a context, a result, or any dict with variables in it
+            keep_os_env: bool = False,      # the file's os_env is read back: it keeps the values that carry no secret
+            record: bool = True,            # the copy names what was left out in its record _env_left_out
+    ):
+        """
+        What a file keeps of an environment - the rule of the task category (api/ctask.py), for every program that
+        writes variables into a file: `data` (a context, a result, any dict that holds variables under env, envs,
+        os_env, cur_env, env_secrets, secrets, a key env_<...> or <...>_env ...) as a file keeps it - without the
+        values that nothing reads back, and without the variables that carry a secret (the secret category or a
+        gateway put them into the environment, the machine names them, their name or their value says so), which the
+        copy names with the length of their values. `data` itself is not changed. A Python caller only:
+
+            r = cm.access({'category': 'task,c36be4b9314a45e0', 'command': 'kept', 'data': {...}, 'con': False})
+
+        Returns:
+            dict: {'return': 0, 'data': the copy, 'left_out': {<path of a block>: {<variable>: <the length of its value>}}}
+        """
+        if not isinstance(data, (dict, list)):
+            return self.cm.error('cx task kept is for a Python caller: cm.access({"category": "task", "command": "kept", '
+                                 '"data": <a dict that holds variables>}) gives it back as a file keeps it')
+
+        from task_c36be4b9314a45e0.api.ctask import env_rule, for_file
+
+        kept, left_out = for_file(data, env_rule(ctx, self.cm), bool(keep_os_env), bool(record))
+
+        return {'return': 0, 'data': kept, 'left_out': left_out}
 
     ############################################################
     def harnesses_(

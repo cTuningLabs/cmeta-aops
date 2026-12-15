@@ -74,6 +74,14 @@ except ImportError:
     binary_deps = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(binary_deps)
 
+try:
+    from . import ctask
+except ImportError:
+    import importlib.util
+    _spec = importlib.util.spec_from_file_location('cmeta_aops_ctask', os.path.join(os.path.dirname(__file__), 'ctask.py'))
+    ctask = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(ctask)
+
 FORMAT = 1
 
 # The words that name a version instead of a number (task/setup resolves them): --use.<tool>.version=latest
@@ -455,6 +463,16 @@ def write_repro(cm, ctx, result, cmeta_version = None):
     argv = (origin.get('cli') or {}).get('cmd') or []
     pwd = origin.get('pwd') or os.getcwd()
 
+    # What these files keep of an environment (ctask.py): a variable of the request that carries a secret (--env.<NAME>=
+    # <value>) is not in the request that reruns the command - the rerun takes it from its own environment - and
+    # the words of the command line keep its name alone; run.json names what was left out (env_left_out)
+    rule = ctask.env_rule(ctx, cm)
+    request, left_out = ctask.for_file(request, rule, record = False)
+    if isinstance(argv, list):
+        argv, left_words = ctask.kept_words(argv, rule)
+        if left_words:
+            left_out = dict(left_out, command_line = left_words)
+
     run = {'stamp': stamp,
            'command_line': argv if isinstance(argv, list) else str(argv),
            'directory': pwd,
@@ -472,6 +490,9 @@ def write_repro(cm, ctx, result, cmeta_version = None):
     if os.environ.get('CMETA_ON_HOST'):
         run['run_on'] = {'host': os.environ.get('CMETA_ON_HOST'), 'from': os.environ.get('CMETA_ON_FROM', ''),
                          'engine': os.environ.get('CMETA_ON_ENGINE', ''), 'image': os.environ.get('CMETA_ON_IMAGE', '')}
+
+    if left_out:
+        run['env_left_out'] = left_out
 
     folder = os.path.join(pwd, REPRO_FOLDER, stamp)
     try:

@@ -50,6 +50,12 @@ TRIES = 3
 # What stands for the value in the text of a variable (cx secret run --env.TWINE_PASSWORD={secret})
 VALUE_MARK = '{secret}'
 
+# The variables that carry the value in the environment of the command of "cx secret run", by their names (a list with
+# commas): the command and every process below it know them, and what writes an environment into a file leaves them
+# out whatever they are called - the task engine in its cache entries (category/task/api/ctask.py: SECRET_VARS, "What a
+# file keeps of an environment"). A list of names, never a value.
+SECRET_VARS = 'CMETA_SECRET_VARS'
+
 # A value kept sealed FOR keys (cx secret store <alias> --for=<key> --for+=<key>; 2026-12-15): a file that the engine's
 # category protection seals and opens (the form of "cx protection encode --for": it starts with CMLOCK1) - for this
 # machine's own key, a person's key kept here without a passphrase, which opens it by itself, and for the keys of
@@ -157,6 +163,13 @@ def _get(d, dotted):
     for k in dotted.split('.'):
         d = d.get(k) if isinstance(d, dict) else None
     return d
+
+
+def secret_vars(env, names):
+    """The value of SECRET_VARS for an environment that gets a secret in the variables `names`: those names beside
+    the ones the environment names already (a command of "cx secret run" that runs another one), sorted."""
+    known = {n.strip() for n in str((env or {}).get(SECRET_VARS) or '').split(',') if n.strip()}
+    return ','.join(sorted(known | {str(n).strip() for n in names if str(n).strip()}))
 
 
 def _ref_key(ref):
@@ -1566,6 +1579,11 @@ class Category(InitCategory):
             for k, v in env.items():
                 child[str(k)] = str(v).replace(VALUE_MARK, opened['value'])
             del opened
+
+            # the variables that carry the value, named for the command and everything it starts: the ones given the
+            # value here, and the secret's own variable (token.env) that the command inherits
+            carriers = [k for k, v in env.items() if VALUE_MARK in str(v)] + [_get(s['desc'], 'token.env') or '']
+            child[SECRET_VARS] = secret_vars(child, carriers)
             result = self._command(words, child, log)
 
         verdict = 'SUCCESS' if result['return'] == 0 else f'FAILED: {result.get("error", "")}'

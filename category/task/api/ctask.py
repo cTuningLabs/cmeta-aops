@@ -104,9 +104,18 @@ def choose_gateway(cm, ctx, harness, gateway='', gw='', ln=False):
         if gateway_asked(gateway, gw):
             return {'return': 1, 'error': NO_GATEWAYS}
         return {'return': 0, 'gateway': 'login', 'how': 'no AI gateways on this machine'}
-    return cm.access({'category': 'task,c36be4b9314a45e0', 'command': 'run', 'arg1': GATEWAY_TASK, 'ctx': ctx,
-                      'harness': harness, 'gateway': gateway, 'gw': gw, 'ln': ln, 'con': False,
-                      'quiet': ctx['control'].get('quiet', False)})
+    r = cm.access({'category': 'task,c36be4b9314a45e0', 'command': 'run', 'arg1': GATEWAY_TASK, 'ctx': ctx,
+                   'harness': harness, 'gateway': gateway, 'gw': gw, 'ln': ln, 'con': False,
+                   'quiet': ctx['control'].get('quiet', False)})
+
+    # What a gateway gives - its key in "env" and in OpenCode's providers - is for this caller alone ("never for a
+    # record", the gateway category says): the task engine also keeps a task's result in the caller's context, which
+    # --save and --save_here write to a file. Nothing reads it there.
+    local = (ctx.get('tasks') or {}).get('local') if isinstance(ctx, dict) else None
+    if isinstance(local, dict):
+        local.pop(GATEWAY_TASK.split(',')[0], None)
+
+    return r
 
 
 # A terminal that keeps the history of what runs in it (2026-11-18). A program on the terminal's alternate screen
@@ -996,6 +1005,327 @@ def harness_takes(harnesses, harness, word, fallback = ()):
     if d is not None and d.get('takes') is not None:
         return word in d['takes']
     return str(harness or '').strip().lower() in tuple(fallback or ())
+
+
+###################################################################################################
+# What a file keeps of an environment (2026-12-15)
+#
+# The task engine writes its context and its results into files: a cache entry (cmeta-task-cached-ctx.json and
+# cmeta-task-cached-result.json), the folder of --save and --save_here (cmeta-task-saved-*.json), the build folder of a
+# program (_repro_ctx_*.json), a reproduction folder (repro/<stamp>/). A context holds the environment of the process -
+# the host task's os_env, the cur_env of every command - with whatever was in it: the key of an AI gateway a session
+# runs through, a token that "cx secret run" gave the process. A cache repository is copied by backups and syncs.
+# The rule, in this one place, for every writer:
+#
+#   - The NAMES of the variables are kept. A variable that is left out is REMOVED from its block, and the file says so
+#     in its record ENV_LEFT_OUT: {<path of the block>: {<name>: <the length of its value>}}. Nothing stands in the
+#     place of a value: a kept context is merged back into a running one (a program's build, _repro_ctx_compile.json)
+#     and a kept result gives its variables to the next commands - a text left there would become a command's
+#     environment, in this code and in every older one that reads the file.
+#   - A VALUE is kept only where something reads it back, and never when the variable carries a secret:
+#       a copy of a whole environment (ENV_WHOLE) keeps no value - nothing reads one back; the one exception is the
+#       os_env of a file whose content is used again (a cached result, the compile context of a program's build:
+#       keep_os_env), which keeps the values that carry no secret, as the reuse always had them;
+#       the variables a task, a tool or a caller sets (ENV_SET; a key that starts with env_ or ends with _env) keep
+#       their values - a reused result hands them to the next command - unless the variable carries a secret;
+#       what was handed over as secrets (ENV_SECRETS) keeps no value.
+#   - A variable CARRIES A SECRET when (carries_secret, in this order):
+#       the secret category or a gateway put it into the environment - they say so by name: the lists of names in the
+#       variables ENV_MARKS, which travel with the environment to every process below;
+#       the machine names it (the key secret_variables of config::task: names or wildcards);
+#       its value is a URL with a password inside or a credential among its parameters, or a private key;
+#       its name says so (SECRET_NAMES, SECRET_WORDS, SECRET_PARTS, SECRET_ENDS) and it is no false friend
+#       (NOT_SECRET, and the key not_secret_variables of config::task).
+#   - A word of a command line that sets such a variable (--env.<NAME>=<value>, kept in a context as the words of
+#     the command) keeps its name, and LEFT_OUT in the place of its value: words are a text for people, never an
+#     environment.
+#
+# The reusing process gets a variable that was left out from its own environment, when it has one: a token is never
+# taken from a cache.
+
+ENV_LEFT_OUT = '_env_left_out'              # the record of a file: {<path of a block>: {<variable>: <length of its value>}}
+LEFT_OUT = '<left out: {n} character{s}>'   # in the place of a value in a TEXT (a word of a command line), never in a block
+LEFT_OUT_RE = re.compile(r'<left out: \d+ characters?>')
+
+# The names of the variables that carry a secret, said by who put them into the environment (a list with commas):
+# "cx secret run" for the variables of its command (the secret category's SECRET_VARS), a gateway run for the
+# gateway's (GATEWAY_VARS above)
+SECRET_VARS = 'CMETA_SECRET_VARS'
+ENV_MARKS = (SECRET_VARS, GATEWAY_VARS)
+
+# The keys of a context or a result that hold variables (a dict <name>: <value>)
+ENV_WHOLE = ('os_env', 'cur_env', 'collected_env_before', 'collected_env_after')    # a copy of a whole environment
+ENV_SECRETS = ('secrets', 'env_secrets')                                            # handed over as secrets
+ENV_SET = ('env', 'envs', 'genv', 'headers', 'request_headers', 'tool_caches')      # set by a task, a tool, a caller
+                                                                                    # (and env_<...>, <...>_env)
+
+# A name says that its variable carries a secret (names are compared in upper case; a part is what stands between
+# "_", "-", "." and the ends of the name, without the digits at its end):
+SECRET_NAMES = ('SSHPASS', 'OPENCODE_CONFIG_CONTENT')            # these very names (the second holds a gateway's key)
+SECRET_WORDS = ('SECRET', 'PASSWORD', 'PASSWD', 'PASSPHRASE', 'PASSCODE', 'CREDENTIAL', 'COOKIE', 'BEARER', 'PRIVATE',
+                'SIGNATURE', 'AUTHORIZATION', 'WEBHOOK', 'CONNECTION_STRING', 'CONNECTIONSTRING')   # anywhere in the name
+SECRET_PARTS = ('KEYS', 'PAT', 'DSN', 'PASS', 'PWD', 'PSK', 'JWT', 'SESSION')   # a whole part: GITHUB_PAT, MYSQL_PWD, DB_PASS
+SECRET_ENDS = ('KEY', 'TOKEN', 'AUTH', 'SESSID', 'SESSIONID')    # a part, or the end of one: API_KEY, APIKEY, TS_AUTHKEY,
+                                                                 # GH_TOKEN, ACCESSTOKEN, OAUTH, PHPSESSID
+
+# ... and the false friends that stay (names or wildcards): the working directory, the sockets and terminals of ssh
+# and gpg, the sessions of a desktop and a terminal, the lists of names themselves. Names that the words above do not
+# catch need no line here (OLDPWD, GPG_TTY, XAUTHORITY, SESSIONNAME, KEYBOARD_LAYOUT, TOKENIZERS_PARALLELISM,
+# GIT_ASKPASS, MAX_TOKENS: the tests name them).
+NOT_SECRET = ('PWD', 'SSH_AUTH_SOCK', 'DBUS_SESSION_BUS_ADDRESS', 'DESKTOP_SESSION', 'SESSION_MANAGER', 'XDG_SESSION_*',
+              'KDE_SESSION_*', 'GNOME_DESKTOP_SESSION_ID', 'TERM_SESSION_ID', 'ITERM_SESSION_ID', 'WT_SESSION',
+              'CMETA_TEST_SESSION', 'CMETA_SECRET_VARS')
+
+# A value says it: a URL with a password inside (scheme://user:password@host) or with a credential among its
+# parameters (?sig=..., &token=...), a private key. Each of them starts at a fixed text and reads on once: the time
+# grows with the length of a value and no faster, however long the value is.
+SECRET_VALUES = (re.compile(r'://[^/\s:@]*:[^/\s@]+@'),
+                 re.compile(r'[?&](?:password|passwd|pwd|secret|token|access_token|api_key|apikey|sig|signature)=[^&\s]', re.I),
+                 re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----'))
+
+
+def env_block(key):
+    """What the dict under this key of a context or a result holds: 'whole' (a copy of a whole environment),
+    'secrets' (variables handed over as secrets), 'set' (variables a task, a tool or a caller sets), or '' (no
+    variables)."""
+    if not isinstance(key, str):
+        return ''
+    if key in ENV_WHOLE:
+        return 'whole'
+    if key in ENV_SECRETS:
+        return 'secrets'
+    if key in ENV_SET or key.startswith('env_') or key.endswith('_env'):
+        return 'set'
+    return ''
+
+
+def env_names(names):
+    """Names of variables (or wildcards) as a list in upper case, from a list or from a text with commas, semicolons
+    or spaces (a key of a config, a list variable of the environment)."""
+    if isinstance(names, str):
+        names = re.split(r'[,;\s]+', names)
+    return [str(n).strip().upper() for n in (names or ()) if str(n).strip()]
+
+
+def env_marked(env):
+    """The names that an environment itself says carry a secret: the lists of names in its variables ENV_MARKS."""
+    names = set()
+    if isinstance(env, dict) or hasattr(env, 'get'):
+        for mark in ENV_MARKS:
+            value = env.get(mark)
+            if isinstance(value, str):
+                names.update(env_names(value))
+    return names
+
+
+def carries_secret(name, value = None, marked = (), secret = (), not_secret = ()):
+    """
+    Why the variable `name` carries a secret, or '' when nothing says so: 'marked' (the secret category or a gateway
+    put it into the environment: `marked`, the names of ENV_MARKS), 'configured' (the machine names it: `secret`),
+    'value' (its value is a URL with a password or a credential inside, or a private key), 'name' (its name says so and it is no
+    false friend: NOT_SECRET and `not_secret`). Names are compared in upper case, a "+" in front (the engine's word
+    for "put in front of the variable") is not part of a name; `secret` and `not_secret` take wildcards.
+    """
+    import fnmatch
+
+    n = str(name or '').strip().strip('+').upper()
+    if not n:
+        return ''
+    if n in marked:
+        return 'marked'
+    if any(fnmatch.fnmatchcase(n, p) for p in secret):
+        return 'configured'
+    if isinstance(value, str) and value and any(p.search(value) for p in SECRET_VALUES):
+        return 'value'
+    if any(fnmatch.fnmatchcase(n, p) for p in tuple(not_secret) + NOT_SECRET):
+        return ''
+    if n in SECRET_NAMES or any(w in n for w in SECRET_WORDS):
+        return 'name'
+    for part in re.split(r'[^A-Z0-9]+', n):
+        part = part.rstrip('0123456789')
+        if part in SECRET_PARTS or part.endswith(SECRET_ENDS):
+            return 'name'
+    return ''
+
+
+def env_rule(ctx = None, cm = None, environ = None):
+    """
+    What a run knows about the variables that carry a secret, for kept(): {'marked': the names the environment of
+    this process and the host task's copy of it mark (ENV_MARKS), 'secret' and 'not_secret': the machine's own words -
+    the keys secret_variables and not_secret_variables of config::task, which the task init reads into global.init
+    (--use.init.secret_variables=<names> for one run); a run that had no init asks the config category (`cm`)}.
+    """
+    marked = env_marked(os.environ if environ is None else environ)
+    found = ((ctx.get('tasks') or {}).get('global') or {}) if isinstance(ctx, dict) else {}
+    host = found.get('host') if isinstance(found.get('host'), dict) else {}
+    marked |= env_marked(host.get('os_env'))
+
+    config = found.get('init') if isinstance(found.get('init'), dict) else None
+    if config is None and cm is not None:
+        r = cm.access({'category': 'config,cc6bfe174be847ed', 'command': 'get', 'arg1': 'task', 'con': False})
+        config = r.get('config_cmeta') if r.get('return', 1) == 0 else None
+
+    config = config if isinstance(config, dict) else {}
+    return {'marked': marked, 'secret': env_names(config.get('secret_variables')),
+            'not_secret': env_names(config.get('not_secret_variables'))}
+
+
+def left_out(value):
+    """What stands for a value in a text: that it was left out, and how long it was."""
+    n = len(str(value))
+    return LEFT_OUT.format(n = n, s = '' if n == 1 else 's')
+
+
+def kept_words(words, rule = None):
+    """
+    The words of a command line as a file keeps them, and what was left out ({<name>: <length>}): a word that gives a
+    variable its value - --env.<NAME>=<value>, --use.<key>.env.<NAME>=<value>, --secrets.<NAME>=<value> - keeps its
+    name and gets LEFT_OUT for a value that the rule does not keep. The words after "--" are another program's and
+    stay as they are, as does everything that is not a text.
+    """
+    rule = rule or {}
+    out, left = [], {}
+    for i, word in enumerate(words):
+        if word == '--':
+            out.extend(words[i:])
+            break
+        if isinstance(word, str) and '=' in word:
+            key, value = word.split('=', 1)
+            parts = key.lstrip('-').split('.')
+            kind = env_block(parts[-2]) if len(parts) > 1 else ''
+            if kind and value and not LEFT_OUT_RE.fullmatch(value):
+                name = parts[-1].strip('+')
+                if kind == 'secrets' or carries_secret(name, value, rule.get('marked') or (), rule.get('secret') or (),
+                                                       rule.get('not_secret') or ()):
+                    left[name] = len(value)
+                    word = key + '=' + left_out(value)
+        out.append(word)
+    return out, left
+
+
+def kept(data, rule = None, keep_os_env = False, why = None):
+    """
+    A context or a result as a file keeps it (the rule above): (the copy, what was left out as {<path of a block>:
+    {<variable>: <the length of its value>}}). `data` itself is not changed - the run goes on with every value: dicts
+    and lists are copied on the way down, everything else is the same object. `rule` is what env_rule() gives; the
+    names that a whole environment inside `data` marks itself (ENV_MARKS) count for all of `data`. `keep_os_env`: the
+    file's os_env is read back (a cached result, the compile context of a program's build) and keeps the values that
+    carry no secret. A record ENV_LEFT_OUT that `data` holds already (a result read from a file) is kept as it is.
+    `why` (a dict) is filled with the reason for each variable: {<variable>: 'whole' (a copy of a whole environment),
+    'secrets' (handed over as a secret), or what carries_secret() says}.
+    """
+    rule = rule or {}
+    marked = set(rule.get('marked') or ())
+    secret = tuple(rule.get('secret') or ())
+    not_secret = tuple(rule.get('not_secret') or ())
+
+    # the names that the whole environments of this data mark themselves (each dict and list is looked at once)
+    todo, looked = [data], set()
+    while todo:
+        x = todo.pop()
+        if id(x) in looked:
+            continue
+        looked.add(id(x))
+        if isinstance(x, dict):
+            for k, v in x.items():
+                if isinstance(v, dict) and env_block(k) == 'whole':
+                    marked |= env_marked(v)
+                if isinstance(v, (dict, list, tuple)) and k != ENV_LEFT_OUT:
+                    todo.append(v)
+        elif isinstance(x, (list, tuple)):
+            todo.extend(v for v in x if isinstance(v, (dict, list, tuple)))
+
+    words_rule = {'marked': marked, 'secret': secret, 'not_secret': not_secret}
+    left = {}
+    said = why
+
+    def plain(value):
+        return value is None or isinstance(value, (str, int, float))
+
+    def block(env, path, kind, key):
+        out, gone = {}, {}
+        for name, value in env.items():
+            several = isinstance(value, (list, tuple)) and all(plain(v) for v in value)
+            if isinstance(value, dict) and isinstance(name, str):
+                out[name] = block(value, f'{path}/{name}', kind, key)       # variables in groups (per system ...)
+                continue
+            if not isinstance(name, str) or not (plain(value) or several):
+                out[name] = walk(value, f'{path}/{name}')            # no variable: a structure under such a key
+                continue
+            text = os.pathsep.join(str(v) for v in value) if several else ('' if value is None else str(value))
+            if kind == 'secrets':
+                reason = 'secrets' if text and not several and not isinstance(value, bool) else ''
+            elif kind == 'whole' and not (keep_os_env and key == 'os_env'):
+                # no value of such a copy is kept: why a variable would carry a secret is asked only for who asks (why)
+                reason = (carries_secret(name, text, marked, secret, not_secret) if said is not None else '') or 'whole'
+            else:
+                reason = carries_secret(name, text, marked, secret, not_secret)
+            if reason:
+                gone[name] = len(text)
+                if said is not None and said.get(name, 'whole') == 'whole':
+                    said[name] = reason
+            else:
+                out[name] = value
+        if gone:
+            left.setdefault(path, {}).update(gone)
+        return out
+
+    inside = set()          # the dicts and lists on the way down: data that holds itself cannot be written anyway
+
+    def walk(x, path):
+        if isinstance(x, (dict, list, tuple)):
+            if id(x) in inside:
+                raise ValueError('Circular reference detected')
+            inside.add(id(x))
+            try:
+                return walk_in(x, path)
+            finally:
+                inside.discard(id(x))
+        return x
+
+    def walk_in(x, path):
+        if isinstance(x, dict):
+            out = {}
+            for k, v in x.items():
+                p = f'{path}/{k}' if path else str(k)
+                kind = env_block(k) if isinstance(v, dict) else ''
+                if k == ENV_LEFT_OUT:
+                    out[k] = v
+                elif kind:
+                    out[k] = block(v, p, kind, k)
+                elif k in ('cli', '_cli') and isinstance(v, dict) and isinstance(v.get('cmd'), list):
+                    words, gone = kept_words(v['cmd'], words_rule)
+                    out[k] = {kk: (words if kk == 'cmd' else walk(vv, f'{p}/{kk}')) for kk, vv in v.items()}
+                    if gone:
+                        left.setdefault(f'{p}/cmd', {}).update(gone)
+                        if said is not None:
+                            said.update({name: 'word' for name in gone if said.get(name, 'whole') == 'whole'})
+                else:
+                    out[k] = walk(v, p)
+            return out
+        if isinstance(x, (list, tuple)):
+            return [walk(v, f'{path}/{i}') for i, v in enumerate(x)]
+        return x
+
+    return walk(data, ''), left
+
+
+def for_file(data, rule = None, keep_os_env = False, record = True, why = None):
+    """
+    What a writer hands to its file in the place of a context or a result: the copy of kept(), with what was left out
+    in its record ENV_LEFT_OUT (beside what a record already there says). `record = False` for a file whose keys are
+    the parameters of a request (it is given to a command again: a key more would be a parameter more). Returns (the
+    copy, what was left out now).
+    """
+    copy_, left = kept(data, rule, keep_os_env, why)
+    if record and isinstance(copy_, dict):
+        before = copy_.get(ENV_LEFT_OUT)
+        merged = {str(p): dict(names) for p, names in before.items() if isinstance(names, dict)} if isinstance(before, dict) else {}
+        for p, names in left.items():
+            merged.setdefault(p, {}).update(names)
+        if merged:
+            copy_[ENV_LEFT_OUT] = merged
+    return copy_, left
 
 
 class InitCTask:

@@ -1232,8 +1232,15 @@ class Category(InitCategory):
                         f.write(content)
                 for c in s['copy_files']:
                     shutil.copy2(c['src'], os.path.join(d, c['dst']))
+
+                # the parameters as a file keeps them (the task category's rule): the run secrets by their names
+                # alone (run.env_secrets), as they are printed above, and no variable of run.env that carries one
+                rk = self.cm.access({'category': TASK_CATEGORY, 'command': 'kept', 'con': False,
+                                     'data': {'image': s['image'], 'params': s['cmeta'], 'run': s['run'], 'tests': s['tests']}})
+                if rk['return'] > 0:
+                    return rk
                 with open(os.path.join(d, 'cmeta-params.json'), 'w', encoding='utf-8') as f:
-                    json.dump({'image': s['image'], 'params': s['cmeta'], 'run': s['run'], 'tests': s['tests']}, f, indent=2, default=str)
+                    json.dump(rk['data'], f, indent=2, default=str)
             print('')
             print(f'written to {out}')
         return {'return': 0, 'image': spec['image'], 'base_image': spec['base_image'], 'params': spec['cmeta'], 'tests': spec['tests'],

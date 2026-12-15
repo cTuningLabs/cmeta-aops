@@ -1142,6 +1142,20 @@ class CTask(InitCTask):
         return {'return': 0}
 
     ############################################################
+    def kept_state(self, ctx, result, read_back = False):
+        """
+        What a _repro_ctx_*.json of the build folder keeps of a step: {'ctx': the context, 'result': the step's} as a
+        file keeps them (ctask.py, "What a file keeps of an environment") - without the values of the environment
+        that nothing reads back, and without the variables that carry a secret, which the file names in its record
+        _env_left_out. `read_back`: the compile context, merged into the context of the next run that reuses the
+        build - its os_env keeps the values that carry no secret, as that reuse always had them; a variable that was
+        left out comes from the environment of the reusing process, when it has one.
+        """
+        from task_c36be4b9314a45e0.api.ctask import env_rule, for_file
+
+        return for_file({'ctx': ctx, 'result': result}, env_rule(ctx, self.cm), keep_os_env = read_back)[0]
+
+    ############################################################
     def write_provenance(self,
                          ctx: dict,
                          params: dict,
@@ -1496,7 +1510,7 @@ class CTask(InitCTask):
 
             r = self.cm.access(p)
 
-            rx = self.cm.utils.files.write_file(path_repro_all, {'ctx':ctx, 'result':r}, safe_dump = True)
+            rx = self.cm.utils.files.write_file(path_repro_all, self.kept_state(ctx, r), safe_dump = True)
             if self.cm.catch_error(rx): return rx
 
             if self.cm.catch_error(r): return r
@@ -1801,7 +1815,7 @@ class CTask(InitCTask):
                         _impact['disk_compute'] = list(selected_compute or [])
                         build_disk_gb = _impact['disk_gb']
 
-                    rx = self.cm.utils.files.write_file(path_repro_compile, {'ctx':ctx, 'result':r}, safe_dump = True)
+                    rx = self.cm.utils.files.write_file(path_repro_compile, self.kept_state(ctx, r, read_back = True), safe_dump = True)
                     if self.cm.catch_error(rx): return rx
 
                     if self.cm.catch_error(r): return r
@@ -1931,7 +1945,7 @@ class CTask(InitCTask):
 
                     r = self.cm.access(p)
 
-                    rx = self.cm.utils.files.write_file(path_repro_run, {'ctx':ctx, 'result':r}, safe_dump = True)
+                    rx = self.cm.utils.files.write_file(path_repro_run, self.kept_state(ctx, r), safe_dump = True)
                     if self.cm.catch_error(rx): return rx
 
                     if self.cm.catch_error(r):

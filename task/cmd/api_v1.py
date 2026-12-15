@@ -148,6 +148,17 @@ class CTask(InitCTask):
                 timeout = left
                 by_deadline = True
 
+        # The variables this command sets that carry a secret (ctask.py, "What a file keeps of an environment"; the
+        # names of hide_in_env too) are not written into the script kept for a rerun by hand (save_script), nor in
+        # the ENV lines of -v: the engine writes and prints the variables it is given the names of. The command itself
+        # gets every one of them. Nothing changes for a command that sets none.
+        hidden = self.secret_variables(ctx, (envs, env, genv), hide_in_env)
+        if hidden:
+            names = print_env_keys if print_env_keys is not None else \
+                    [k[1:].strip() if k.startswith('+') else k for e in (envs, env, genv) for k in (e or {}) if isinstance(k, str)]
+            upper = {n.upper() for n in hidden}
+            print_env_keys = [k for k in names if str(k).upper() not in upper]
+
         started = time.monotonic()              # not the wall clock: NTP or a VM's clock sync can set it meanwhile
 
         result = self.cm.utils.sys.run(
@@ -176,6 +187,9 @@ class CTask(InitCTask):
         )
 
         elapsed = time.monotonic() - started
+
+        if hidden and save_script:
+            self.say_left_out(save_script, hidden)
 
         if chdir:
             os.chdir(cur_dir)
@@ -210,4 +224,38 @@ class CTask(InitCTask):
         result['cmd'] = cmd
 
         return result
+
+    ############################################################
+    def secret_variables(self, ctx, envs, hide_in_env = None):
+        """The names (as they are written, sorted) of the variables of these environments - what a command sets: a "+"
+        in front of a name is the engine's word for "put in front" - that carry a secret by the rule of ctask.py, and
+        the names a caller hides (hide_in_env)."""
+        from task_c36be4b9314a45e0.api.ctask import env_rule, carries_secret
+
+        rule = None
+        names = {str(k) for k in (hide_in_env or [])}
+        for e in envs:
+            for k, v in (e or {}).items():
+                if not isinstance(k, str):
+                    continue
+                if rule is None:
+                    rule = env_rule(ctx, self.cm)
+                text = os.pathsep.join(str(x) for x in v) if isinstance(v, (list, tuple)) else ('' if v is None else str(v))
+                if carries_secret(k, text, rule['marked'], rule['secret'], rule['not_secret']):
+                    names.add(k.strip().strip('+').strip())
+        return sorted(names)
+
+    ############################################################
+    @staticmethod
+    def say_left_out(save_script, names):
+        """One more line at the end of a saved script: the variables that are not in it, to set before it is run."""
+        path = save_script.replace('{{file_ext_bat}}', '.bat' if os.name == 'nt' else '.sh')
+        if not os.path.isfile(path):
+            return
+        note = ('rem' if os.name == 'nt' else '#') + ' cMeta: not written here (they carry a secret) - set before running this script: ' + ', '.join(names)
+        try:
+            with open(path, 'a', encoding = 'utf-8', newline = '\n') as f:
+                f.write(note + '\n')
+        except OSError:
+            pass
 
