@@ -4792,10 +4792,17 @@ class Category(InitCategory):
     @staticmethod
     def _archive_paths_script(block):
         """The lines of bash that turn the block's paths and exclusions into arrays relative to / (~: $HOME), the paths
-        that do not exist left out (MISSING)."""
-        lines = ['P=(' + ' '.join(_archive_rel(p) for p in block['paths']) + ')',
+        that do not exist left out (MISSING).
+
+        A path exists when tar will find it: tar reads through sudo (sudo -n "$TAR" in _archive_stream), so EXISTS asks
+        sudo too - a path inside another account's home of mode 700 is not seen by the login user, and such a part was
+        "none of the paths exists on the host" with nothing sent. The user's own test comes first (no sudo call for a
+        path the user sees); where sudo -n does not answer (no sudo there, a password asked) it alone decides, as before.
+        The estimate's test of an excluded path is EXISTS as well."""
+        lines = ['EXISTS() { [ -e "$1" ] || sudo -n test -e "$1" 2>/dev/null; }',
+                 'P=(' + ' '.join(_archive_rel(p) for p in block['paths']) + ')',
                  'X=(' + ' '.join(_archive_rel(p) for p in block['exclude']) + ')',
-                 'E=(); MISSING=(); for p in "${P[@]}"; do if [ -e "/$p" ]; then E+=("$p"); else MISSING+=("/$p"); fi; done']
+                 'E=(); MISSING=(); for p in "${P[@]}"; do if EXISTS "/$p"; then E+=("$p"); else MISSING+=("/$p"); fi; done']
         return '\n'.join(lines) + '\n'
 
     def _archive_estimate(self, h, block, con=False):
@@ -4804,7 +4811,7 @@ class Category(InitCategory):
         script = ('cd / || exit 9\n' + self.ARCHIVE_DU + self._archive_paths_script(block) +
                   'for p in "${E[@]}"; do printf "MEASURING /%s\\n" "$p"; printf "SIZE %s /%s\\n" "$(DU "/$p")" "$p"; done\n'
                   # an excluded path counts only inside an archived one (~/.cache is no part of /etc)
-                  'for p in "${X[@]}"; do for e in "${E[@]}"; do if [[ "$p" == "$e"/* ]] && [ -e "/$p" ]; then '
+                  'for p in "${X[@]}"; do for e in "${E[@]}"; do if [[ "$p" == "$e"/* ]] && EXISTS "/$p"; then '
                   'printf "MEASURING /%s\\n" "$p"; printf "EXCL %s /%s\\n" "$(DU "/$p")" "$p"; fi; done; done\n'
                   'for p in "${MISSING[@]}"; do printf "MISSING %s\\n" "$p"; done\n'
                   'sudo -n true 2>/dev/null || echo NOSUDO\n')

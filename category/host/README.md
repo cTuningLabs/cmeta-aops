@@ -719,7 +719,9 @@ next ones a copy). The host's `archive:` block says what and where:
   them with all the host's cores. The stream comes over ssh straight into
   `<drive>/cmeta-backup/<host>/<host>-<YYYYMMDD-HHMM>.tar.zst.part` (`cmeta_backup` before 2026-12-11: a drive that
   has only that folder keeps it, a drive with both is refused): the many small files of a home travel as one
-  stream instead of a round trip each, and a host with a full disk can still be archived.
+  stream instead of a round trip each, and a host with a full disk can still be archived. A path is there when
+  tar will find it - the user sees it, or sudo does: one inside another account's home of mode 700 is archived
+  (before 2026-12-15 it was missing). The paths missing on the host are named and left out; none there: nothing is sent.
 - **A line every 10 s.** The size is estimated first (`du` of the paths, less the excluded ones); tar's checkpoints
   say how much it has read, so each line gives the percentage, the speed of the last 30 s and the time left. A drive
   with less than half the estimate free is refused before anything is sent.

@@ -2,6 +2,16 @@
 
 All notable changes to cMeta AOps are documented here, newest first.
 
+## DEV VERSION (0.91.0.1)
+- **cx host archive: a path inside another account's home of mode 700 is archived.** tar reads the paths through
+  sudo, but the script asked whether each one exists as the login user, who cannot enter such a home: a part made of
+  such a path was "none of the paths exists on the host" and nothing was sent (beside other paths, it was left out as
+  missing). A path is there now when the user sees it or `sudo -n test -e` does - as tar will find it; the estimate
+  tests an excluded path so too. Where sudo does not answer without a password, or there is none, the user's own test
+  decides, as before. `category/host/api/v1.py`, its README; two tests in
+  `tests/cmeta_aops_basic_tests/test_host_archive.py` (one runs the script in bash with a folder the user cannot
+  enter and a stand-in sudo, on Linux and macOS).
+
 ## 0.91.0
 - **lock-file `--repeat=<n>`: a passphrase mistyped at the console is asked again.** cMeta 0.48.1 asks a passphrase
   typed at the console three times in all when it does not open the key; `--repeat` of an unlock (one file or

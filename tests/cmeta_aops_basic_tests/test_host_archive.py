@@ -19,6 +19,8 @@ exit codes on stderr), never from ssh.
   with --yes, the script sent to the host (tools of cMeta, --listed-incremental for a chain, the folder, the
   names asked for); the untar task's chains (their parts in order, who made them, the Python archiver's
   deletions applied).
+- (2026-12-15) a path exists when tar, which reads through sudo, will find it: one inside another account's home of
+  mode 700 is archived (real bash, a folder the user cannot enter and a stand-in sudo, on Linux and macOS).
 Nothing of the user's cMeta is touched: the engine runs on a home under tmp_path.
 """
 import datetime
@@ -29,6 +31,9 @@ import io
 import logging
 import os
 import pathlib
+import shlex
+import shutil
+import subprocess
 import sys
 import tarfile
 import threading
@@ -92,6 +97,95 @@ def test_the_paths_become_arrays_relative_to_the_root(host):
     assert 'P=("${HOME#/}" etc var/www ' in s and "srv/it" in s
     assert 'X=("${HOME#/}"/.cache)' in s
     assert 'MISSING+=("/$p")' in s
+
+
+def test_a_path_exists_as_tar_reads_it_through_sudo(host, tmp_path):
+    # tar reads through sudo: a path inside another account's home of mode 700 is not seen by the login user, yet it
+    # is there for tar. EXISTS asks the user first, then sudo; no sudo there or a password asked: the user's test alone
+    s = host._archive_paths_script({'paths': ['~', '/home/other/site'], 'exclude': ['/home/other/site/cache']})
+    assert 'EXISTS() { [ -e "$1" ] || sudo -n test -e "$1" 2>/dev/null; }\n' in s
+    assert 'if EXISTS "/$p"; then E+=("$p"); else MISSING+=("/$p"); fi' in s and '[ -e "/$p" ]' not in s
+    seen = []
+
+    def popen(h, script):
+        seen.append(script)
+        return {'return': 0, 'process': FakeProcess(b'SIZE 4096 /home/other/site\n', b'')}
+    host._ssh_popen = popen
+    block = {'paths': ['/home/other/site'], 'exclude': ['/home/other/site/cache'], 'level': 3}
+    assert host._archive_estimate(HOST, block)['bytes'] == 4096
+    host._archive_stream(HOST, block, str(tmp_path / 'z.part'), 1000, False, TOOLS)
+    estimate, stream = seen
+    # the estimate takes off an excluded path inside an archived one when tar would find it
+    assert '[[ "$p" == "$e"/* ]] && EXISTS "/$p"; then' in estimate and '[ -e "/$p" ]' not in estimate
+    for script in (estimate, stream):
+        assert script.index('EXISTS() {') < script.index('if EXISTS "/$p"')
+    assert stream.index('if EXISTS "/$p"') < stream.index('sudo -n "$TAR" --create')
+
+
+@pytest.mark.skipif(os.name == 'nt' or not shutil.which('bash') or (hasattr(os, 'geteuid') and os.geteuid() == 0),
+                    reason='the script runs in bash on Linux and macOS hosts; root enters every folder')
+def test_a_folder_of_mode_700_is_found_through_sudo(host, tmp_path):
+    """A part inside another account's home of mode 700 (2026-12-15): the login user cannot enter it, tar reads it
+    through sudo. Real bash, a folder this user cannot enter, and a stand-in sudo that reads as root does (it opens
+    the folder for its command and closes it again)."""
+    other = tmp_path / 'other'                  # another account's home
+    site = other / 'site'
+    (site / 'cache').mkdir(parents=True)
+    (site / 'page.txt').write_bytes(b's' * 100000)
+    (site / 'cache' / 'tmp.bin').write_bytes(b'c' * 50000)
+    mine = tmp_path / 'mine'
+    mine.mkdir()
+    (mine / 'notes.txt').write_bytes(b'n' * 10)
+    nowhere = tmp_path / 'nowhere'
+    block = {'paths': [str(mine), str(site), str(nowhere)], 'exclude': [str(site / 'cache')], 'level': 3}
+    locked = shlex.quote(str(other))
+    root_reads = f'sudo() {{ [ "$1" = -n ] && shift; chmod 700 {locked}; "$@"; local rc=$?; chmod 000 {locked}; return $rc; }}\n'
+    asks_a_password = 'sudo() { echo "sudo: a password is required" >&2; return 1; }\n'
+    no_sudo = 'unset -f sudo; PATH=/nowhere-at-all\n'
+    show = ('cd / || exit 9\n' + host._archive_paths_script(block)
+            + 'for p in "${E[@]}"; do printf "E /%s\\n" "$p"; done; for p in "${MISSING[@]}"; do printf "M %s\\n" "$p"; done\n')
+
+    def bash(prefix, script):
+        return subprocess.run(['bash', '-s'], input=(prefix + script).encode('utf-8'), capture_output=True,
+                              timeout=120).stdout.decode('utf-8', 'replace').splitlines()
+
+    def popen(h, script):
+        p = subprocess.Popen(['bash', '-s'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        p.stdin.write((root_reads + script).encode('utf-8'))
+        p.stdin.close()
+        return {'return': 0, 'process': p}
+    os.chmod(other, 0)
+    try:
+        if os.path.exists(site):
+            pytest.skip('this user enters a folder of mode 000 (a capability): nothing is hidden from it')
+        out = bash(root_reads, show)
+        assert sorted(out) == sorted([f'E {mine}', f'E {site}', f'M {nowhere}']), out
+        # sudo that asks a password, or no sudo at all: what the user sees, as before
+        for prefix in (asks_a_password, no_sudo):
+            out = bash(prefix, show)
+            assert sorted(out) == sorted([f'E {mine}', f'M {site}', f'M {nowhere}']), (prefix, out)
+
+        # the estimate measures the folder through sudo and takes off its excluded cache
+        host._ssh_popen = popen
+        est = host._archive_estimate(HOST, block)
+        assert est['return'] == 0 and est['missing'] == [str(nowhere)], est
+        assert 100000 <= est['bytes'] < 150000, est
+
+        # the archive holds it (where GNU tar and zstd are on this machine)
+        tar = next((t for t in (shutil.which('gtar'), shutil.which('tar')) if t and
+                    b'GNU tar' in subprocess.run([t, '--version'], capture_output=True).stdout), None)
+        zstd = shutil.which('zstd')
+        if tar and zstd:
+            part = tmp_path / 'drive' / 'vm-a-20261215-1200.tar.zst.part'
+            part.parent.mkdir()
+            r = host._archive_stream(HOST, block, str(part), est['bytes'], False, {'TAR': tar, 'ZSTD': zstd})
+            assert r['return'] == 0 and r['tar_exit'] == 0, r
+            names = subprocess.run(f'{shlex.quote(zstd)} -dc {shlex.quote(str(part))} | {shlex.quote(tar)} -tf -', shell=True,
+                                   capture_output=True, timeout=120).stdout.decode('utf-8', 'replace').splitlines()
+            assert str(site / 'page.txt').lstrip('/') in names and str(mine / 'notes.txt').lstrip('/') in names, names
+            assert not [n for n in names if 'tmp.bin' in n], names
+    finally:
+        os.chmod(other, 0o700)
 
 
 class FakeProcess:
