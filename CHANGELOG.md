@@ -2,7 +2,7 @@
 
 All notable changes to cMeta AOps are documented here, newest first.
 
-## DEV VERSION (0.91.0.1)
+## 0.92.0
 - **run-website: a new repository of a state names the person who prepares it.** The first preparation of a
   website state creates its source and input repositories; their `_cmr.yaml` carried one fixed author's name,
   whoever ran the task. It now names the person at work - `CMETA_AUTHORS`, as for the artifacts cMeta creates (or
