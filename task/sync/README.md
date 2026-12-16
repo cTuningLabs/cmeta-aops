@@ -123,7 +123,7 @@ transfers: 4
   `/local/config/default/**` instead.
 * Endpoint selections must not overlap. A nested CMETA home is supported when
   the selected directories are disjoint, e.g. only the parent home's `local`
-  repository and a project home beneath its unselected `fgg` repository.
+  repository and a project home beneath its unselected `my-repo` repository.
 
 The task always excludes its reserved `sync--*` state directories and
 `.cmeta-sync*` locks/backups. Other exclusions are explicit in the definition;
@@ -194,6 +194,7 @@ a resync of an established baseline. It is a bisync option, not a copy/mirror on
 | `bisync` (default) | Changes and deletions propagate both ways relative to the last successful baseline. |
 | `copy` or `oneway` | Source → destination; extra destination files remain. |
 | `mirror` | Source → destination; selected destination files absent from source are deleted. |
+| `git` | A git clone here → a clone there: the commits of a branch with their history, never files ([below](#mode-git-a-clones-history)). |
 
 On its first real invocation, bisync creates a missing **destination** and runs
 `--resync`. A missing source is an error. During initialization, the union of both
@@ -299,6 +300,135 @@ being recreated. Rclone's other integrity checks stay enabled.
 for bisync, both roots must already exist. The ordinary first invocation prepares
 the destination before previewing and asking, so declining can leave empty
 directories but copies no files. Subsequent runs use the baseline automatically.
+
+## Mode git: a clone's history
+
+A file sync never carries a `.git`: under a two-way file sync a repository breaks
+while the sync says it succeeded, and a one-way copy leaves files without history.
+A repository is exchanged by git or under a file sync, never both. When the far
+side needs the history too - a site whose git door serves a repository that has no
+git remote and lives on one machine only - a pair of `mode: git` (since 2026-12-15)
+carries it by git's own exchange:
+
+```yaml
+description: The project repository, with its history, to the site's home.
+mode: git
+source:
+  path: /home/me/repos/my-repository        # a git clone here (its top folder)
+destination:
+  host: host::my-server,0123456789abcdef
+  path: ~/SITE/home/repos/my-repository     # the clone there, made when missing
+  cx: ~/SITE/venv/bin/cx                    # optional: the home's own cx, for the reindex
+# branch: main                              # optional: default, the source's current branch at each run
+# tags: no                                  # optional: the tags of the branch are NOT carried (default: they are)
+```
+
+```text
+cxt sync my-repository-to-site --plan      # the branch, the source's head, the range since the last run; no connection
+cxt sync my-repository-to-site --dry-run   # reads the far clone: "<old>..<new> (main): 3 commits, 7 files, 1 tag (v1.4.0) would travel"
+cxt sync my-repository-to-site -q          # carries them: SUCCESS or FAILED, with what to do
+cxt sync my-repository-to-site -q --force  # takes over other commits or uncommitted changes there (kept there)
+```
+
+A run brings the far clone to the **committed** state of the branch: uncommitted
+changes of the source are not carried (the plan and the verdict say how many there
+are). It reads the source's branch here and the far folder there, then:
+
+* **a missing or empty folder**: a new clone (`git init`, the branch, its whole history);
+* **a clone of this history at an older commit of the branch**, with nothing
+  uncommitted: a fast-forward of the commits it lacks;
+* **the same commit**: nothing to carry.
+
+Anything else is refused before a change, with what to do:
+
+| The far side | Without `--force` | With `--force` |
+|---|---|---|
+| uncommitted changes (`git status` there) | refused | put in a stash there (`git stash list`), then the branch is set |
+| commits the source lacks (ahead or diverged) | refused: bring them here first, merge, run again | the far head kept as `refs/cmeta-sync/before-<run id>`, then the branch is set |
+| a folder of files without a clone (what a file sync left) | refused: move it aside | made a clone in place; its files that differ from the commit go to a stash, the others stay |
+| one of the tags at another commit, or as another tag object | refused: the tag is never moved silently | moved; its old one kept as `refs/cmeta-sync/tags-before-<run id>/<tag>` |
+| another branch checked out | refused: check out the branch there, or name it in the pair | refused |
+| a commit or a tag checked out by hand (a detached HEAD: a release held back there) | refused: no run moves a parked clone - check out the branch there when the sync shall bring it up again | refused |
+| another history (no first commit in common) | refused: another repository | refused |
+| a bare repository, a file | refused | refused |
+
+`--force` never loses what the far side had: a stash, a ref, both named in the
+verdict. A run reads the far head again right before it changes anything: a far side
+that moved since it was read stops the run.
+
+**A far branch that was set back is moved forward again.** The far side is brought to
+the source's head: when somebody set the far branch back since the last run (`git reset`
+there, a restored copy), the next run fast-forwards it again - the dry run and the
+verdict say so (`the far branch main was set back there since the last run of this pair
+...`). To take commits back, revert them here (`git revert`) and run: history only
+goes forward. To hold the far clone at a release for a while, check the release out
+there (`git checkout <tag>`): a run then stops with what to do until its branch is
+checked out again.
+
+**Tags travel with the branch** (since 2026-12-15; `tags: no` in the pair: none). A
+version with a name is a tag (`git tag v1.4.0`), and a site's git door serves the tags
+of its clone: a release named here must reach the far side to be taken there by its
+name. A run carries the tags that point **into the history of the carried branch** -
+lightweight and annotated, at the head or at an older commit; a tag of a commit that
+only another branch holds stays here.
+
+* **A tag the far side lacks** is made there. A run with nothing but a new tag is a
+  run: `the far clone is at <commit> (main): 0 commits, 1 tag (v1.4.0) carried`.
+* **A tag the far side has at the same object** is left.
+* **A tag the far side has at another commit** (or as another tag object of the same
+  commit: a lightweight tag made again as an annotated one) is refused before any
+  change - the commits of that run do not travel either - with what to do: who took
+  that version would get another one under the same name. Give what changed a new name
+  (`git tag v1.4.1`) and set the old one back (`git tag -f v1.4.0 <what it is there>`),
+  or remove the far tag when it is the wrong one, and run again. `--force` moves it and
+  keeps the old one there as `refs/cmeta-sync/tags-before-<run id>/<tag>`.
+* **A tag deleted here is NOT deleted there**, and a tag made there is left as it is:
+  no run removes a tag. To take a release's name back, delete its tag here and in the
+  far clone (`git tag -d <tag>` in both): deleted there alone, the next run brings it
+  back.
+* `--plan` says how many tags the branch's history has and which are new since the
+  last run; `--dry-run` reads the far side and names the tags that would travel.
+* A tag is carried when its name is letters, digits and `. _ / + @ -` (`v1.4.0`,
+  `release/2026-12`, `pkg@1.2+b3`); a tag of another name stays here, and the plan and
+  the verdict say so.
+
+**How it travels.** Here: `git bundle create` of the branch without the commits the
+far clone has. The bundle goes where the file modes put their files - on a host, by
+rclone over the host's own ssh (`cx host sync_endpoint`: its address, key, jump
+host); here, by its path - into the far clone's `.git/`. Then, through `cx host run`
+(the host's login shell): `git fetch` from the bundle, a check that it brings the
+head that was read, and `git merge --ff-only` (or what `--force` says); the bundle is
+removed whatever happens. The tags: an annotated tag's object is in the bundle (a
+lightweight tag is only a name for a commit, and a run of lightweight tags alone sends
+no bundle); the far side then sets all the tags of the run in one `git update-ref
+--stdin` - all or none, each from the object that was read, so a tag that came or
+changed there in between stops them. The host needs git and a POSIX shell (`bash -l`);
+nothing is
+pushed, the far clone's config is not changed and it needs no remote. The source must
+be on this machine (`host: local`); the destination is a folder on a host or here.
+
+After a run that changed files, a far clone that is a repository of a cMeta home
+(`<home>/repos/<repository>`) is reindexed there, as the file modes do - with the cx
+the endpoint names (`cx:`), else the home's `.venv` cx, else the machine's;
+`reindex: false` turns it off. The pair keeps its record in its result artifact as
+the file modes do: `state.json` (with the far head of the last success),
+`last-result.json` (the verdict, the range, the tags, what `--force` kept) and
+`runs/<run-id>.log` (what each side was asked and answered).
+
+**Never with a file pair on the same folder.** A pair of mode git and a file pair
+(bisync, copy, mirror) never work on one folder, nor one inside the other: running
+either is refused, naming both. The git pair's source may be inside a file pair that
+leaves `.git` out (`exclude: ['.git/**', '**/.git/**']`); its destination - the clone
+it keeps - never. To move a repository from a file pair to a git pair: take its folder
+out of the file pair (or retire that pair), then run the git pair once with `--force`
+over the folder of files the file pair left there.
+
+The words of the file modes (`repos`, `dirs`, `exclude`, `exclude_categories`,
+`transfers`, `bwlimit`, `max_delete`, `resync_mode`, `initial_mode`,
+`initial_max_delete`, `remove_empty_dirs`) are refused in a pair of mode git, `branch`
+and `tags` in a file pair; `--resync` is for the file modes (a git pair keeps no baseline: it
+reads the far side at every run). `also:`, `sensitivity:`, `--initialize`,
+`--require-initialized` and `--names` work as for the other modes.
 
 ## State, recovery and concurrency
 
@@ -413,6 +543,10 @@ Real rclone integration checks run inside a cMeta test session:
 cxt test-session --start --type=sync-artifacts --title=Sync-checks -q
 python task/sync/tests/check_sync.py <printed-sandbox-path>
 ```
+
+`tests/cmeta_aops_basic_tests/test_sync_mode_git.py` checks mode git offline: the far
+side a folder here, and the script a host runs for it by a POSIX shell here;
+`test_sync_mode_git_tags.py` beside it, the tags of the branch.
 
 The script uses its own CMETA home and disposable files. It checks initialization,
 backups, edits/deletes/conflicts, ordered chains, copy/mirror, selection, preview

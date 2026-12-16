@@ -95,7 +95,7 @@ def log_tail(path, lines = 6):
 
 
 # What a sandbox prints when its supervisor (Docker host networking) cannot reach the gateway on the host's loopback:
-# Docker Desktop (macOS, Windows/WSL2) has host networking off by default (2026-10-17, the Mac mini)
+# Docker Desktop (macOS, Windows/WSL2) has host networking off by default (2026-10-17, a Mac)
 DESKTOP_HINT = ('Docker Desktop gives containers host networking only when it is switched on: Settings > Resources > '
                 'Network > Enable host networking (and no Enhanced Container Isolation) - OpenShell\'s supervisor needs it')
 
@@ -122,7 +122,7 @@ def pick_driver(env):
     """
     The driver when none is asked for: Docker when its daemon answers, else Podman 5 or newer, else '' (the gateway's
     own detection). The gateway's detection tries Podman before Docker - a Podman 4 without its socket made it exit
-    while Docker worked (the T470p) - and finds no Docker Desktop, whose socket is not /var/run/docker.sock (the Mac).
+    while Docker worked (a laptop) - and finds no Docker Desktop, whose socket is not /var/run/docker.sock (the Mac).
     Returns (driver, why).
     """
     def answer(args):

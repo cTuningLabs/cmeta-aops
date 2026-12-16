@@ -45,6 +45,20 @@ configs:
           do. --use.init.file_cache=<folders> for one run'
         type: path
         example: X:\cmeta-file-cache;D:\cmeta-file-cache
+      secret_variables:
+        desc: 'the variables of an environment that carry a secret on this machine, beside the ones the task engine
+          knows by who put them there (cx secret run, a gateway), by their values (a URL with a password inside, a
+          private key) and by their names (KEY, TOKEN, SECRET, PASSWORD ...): names or wildcards, with commas. No file
+          of a run keeps the value of such a variable - a cache entry, what --save writes, a program''s build folder,
+          a reproduction folder; cx task clean-env leaves them out of the files made before.
+          --use.init.secret_variables=<names> for one run'
+        example: CORP_LICENSE,MYAPP_*
+      not_secret_variables:
+        desc: 'the variables whose name only looks like a secret''s on this machine and whose value a file of a run may
+          keep: names or wildcards, with commas (a tool that reads a place from a variable called ..._KEY). It never
+          undoes what cx secret run or a gateway named, a name of secret_variables, or a value that says it.
+          --use.init.not_secret_variables=<names> for one run'
+        example: KEY_OF_THE_MAP
 
 # What the commands of the task category mean, for people: the cMeta CLI builder (cserver.cmeta.cli) and help read it,
 # the engine never does. The words of "cx task run <task>" are described by each task, in the cli_help of its _desc.yaml
@@ -56,9 +70,18 @@ cli_help:
     one: task
     desc: Run a ready automation - download a model, start a server, run an AI agent ...
     order: [run]
-    hide: [use]
+    hide: [use, kept]
 
   run:
     title: Run
     desc: Run a task
     artifact: task
+
+  clean_env:
+    title: Clean what files keep of an environment
+    desc: Leave out, in the files of runs made before, the values of an environment that are no longer kept - a plan
+      unless --apply
+    params:
+      path: Look in this folder, at any depth, instead of the cache entries of this home
+      apply: Change the files; without it the plan is shown and nothing is changed
+      dry_run: The plan, whatever else is said

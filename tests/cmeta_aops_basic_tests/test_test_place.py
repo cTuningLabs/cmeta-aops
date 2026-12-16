@@ -18,7 +18,7 @@ import sys
 
 import pytest
 
-RUN = "project=work%3A%3A20261211.finish%20cplatform%20updates%2C690e7c254db34813;conversation=20261211-120716;run=20261212-1500"
+RUN = "project=work%3A%3A20261201.my%20work%20item%2C0a1b2c3d4e5f6a7b;conversation=20261201-120000;run=20261202-1500"
 
 
 @pytest.fixture
@@ -57,23 +57,23 @@ def entry(place, day, name, **rec):
 
 def test_a_session_in_the_place_is_one_folder_with_its_record(session, tmp_path):
     place = tmp_path / "cmeta-tests"
-    r = session(start=True, place=str(place), type="Sign-in page", why="the one form of D345", title="a look")
+    r = session(start=True, place=str(place), type="Sign-in page", why="the one sign-in form", title="a look")
     assert r["return"] == 0, r.get("error")
     day, name = r["id"].split("/")
     assert r["sandbox"] == os.path.join(str(place), day, name) and os.path.isdir(r["sandbox"])
     assert re.fullmatch(r"\d{8}", day) and re.fullmatch(r"\d{4}\.sign-in-page", name)
     rec = json.load(open(os.path.join(r["sandbox"], "cmeta-test.json"), encoding="utf-8"))
-    assert rec["format"] == "cmeta-test/1" and rec["status"] == "running" and rec["why"] == "the one form of D345"
-    assert rec["for"]["ai_run"] == {"project": "work::20261211.finish cplatform updates,690e7c254db34813",
-                                    "conversation": "20261211-120716", "run": "20261212-1500"}
+    assert rec["format"] == "cmeta-test/1" and rec["status"] == "running" and rec["why"] == "the one sign-in form"
+    assert rec["for"]["ai_run"] == {"project": "work::20261201.my work item,0a1b2c3d4e5f6a7b",
+                                    "conversation": "20261201-120000", "run": "20261202-1500"}
     assert rec["place"] == str(place) and rec["keep"] is False and "artifacts" not in rec
     assert os.path.isfile(os.path.join(str(place), "README.md"))
-    assert r["log"] == os.path.join(r["sandbox"], "cmeta-test.md") and "the one form of D345" in open(r["log"], encoding="utf-8").read()
+    assert r["log"] == os.path.join(r["sandbox"], "cmeta-test.md") and "the one sign-in form" in open(r["log"], encoding="utf-8").read()
 
     # what held, what went wrong, for what else, kept until a date; then finished - the folder stays, whatever its size
     open(os.path.join(r["sandbox"], "big.bin"), "wb").write(b"x" * 3 * 2**20)
     r = session(id=r["id"], place=str(place), validated=["1273 passed on Windows", "Chrome: 17 checks"],
-                went_wrong="the phone's checkbox wrapped", **{"for": "{{{fgg.project::cPlatform,87eb461d20a3412b}}}"},
+                went_wrong="the phone's checkbox wrapped", **{"for": "{{{my.project::my-site,1a2b3c4d5e6f7a8b}}}"},
                 keep_until="2027-01-31")
     assert r["return"] == 0, r.get("error")
     r = session(finish=True, id=r["id"], place=str(place), status="partial", max_keep_mib="1", validated="the mix: 241")
@@ -82,7 +82,7 @@ def test_a_session_in_the_place_is_one_folder_with_its_record(session, tmp_path)
     assert rec["status"] == "partial" and rec["keep"] == "2027-01-31" and os.path.isfile(os.path.join(r["sandbox"], "big.bin"))
     assert rec["validated"] == ["1273 passed on Windows", "Chrome: 17 checks", "the mix: 241"]
     assert rec["went_wrong"] == ["the phone's checkbox wrapped"]
-    assert rec["for"]["refs"] == ["{{{fgg.project::cPlatform,87eb461d20a3412b}}}"]
+    assert rec["for"]["refs"] == ["{{{my.project::my-site,1a2b3c4d5e6f7a8b}}}"]
     md = open(r["log"], encoding="utf-8").read()
     assert "## Validated" in md and "- the mix: 241" in md and "## Went wrong" in md and "until 2027-01-31" in md
 
@@ -211,7 +211,7 @@ def test_the_place_without_cmeta(repo_root, tmp_path):
     folder = r.stdout.strip().splitlines()[-1]
     eid = os.path.relpath(folder, place).replace("\\", "/")
     rec = json.load(open(os.path.join(folder, "cmeta-test.json"), encoding="utf-8"))
-    assert rec["type"] == "no-cmeta-here" and rec["for"]["ai_run"]["conversation"] == "20261211-120716"
+    assert rec["type"] == "no-cmeta-here" and rec["for"]["ai_run"]["conversation"] == "20261201-120000"
 
     r = bare("finish", eid, "--status=failed", "--went_wrong=no GPU", "--validated=the layout")
     assert r.returncode == 0, r.stderr

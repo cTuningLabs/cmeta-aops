@@ -5,6 +5,9 @@ A `container` artifact is a template: an OS base with cMeta installed (`ubuntu`,
 web front-end with the AOps repository baked in). Every string of a template may use `{{cmeta.<key>}}` (the
 merged parameters) and `{{host.<key>}}`; the rendered Containerfile, entrypoint and build/run commands are plain
 files anyone can reuse without cMeta. The same words work with docker and podman, on Windows, Linux and macOS.
+`render --out=<dir>` also writes the parameters (`cmeta-params.json`) as a file keeps them: the run secrets by
+their names alone, and no variable of `--env` that carries a secret (the task category's rule; the file names what
+was left out in `_env_left_out`).
 
 ```
 cx container render <template> [--distro=debian] [--template.os_version=26.04] [--compute=cuda] [--out=<dir>]

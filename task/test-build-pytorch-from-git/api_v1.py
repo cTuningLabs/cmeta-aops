@@ -94,7 +94,7 @@ class CTask(InitCTask):
 
         if 'xpu' in target_compute:
             if uname == 'windows':
-                # FGG: I had problems installing KINETO on Windows
+                # KINETO failed to install on Windows
                 if 'USE_KINETO' not in env: env['USE_KINETO'] = 'OFF'
                 if 'TORCH_XPU_ARCH_LIST' not in env: env['TORCH_XPU_ARCH_LIST'] = 'bmg'
 
@@ -147,7 +147,7 @@ class CTask(InitCTask):
         ## Only run this if you're compiling for ROCm
         #python tools/amd_build/build_amd.py
 
-# FGG: this is too naive: on many machines we have fast and slow cores
+# Note: this is too naive: on many machines we have fast and slow cores
 # while basic python cpu count doesn't differentiate them
 # I have more sophisticated stats about CPU in cMeta task "target-cpu" - need to check
 # how to reuse ...

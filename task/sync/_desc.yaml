@@ -12,6 +12,7 @@ cli_params:
   passes: {type: int, min: 1, max: 10}
   remove_empty_dirs: bool
   sensitive: bool
+  force: bool
 
 # Operational defaults are queryable here, independent of the implementation.
 defaults:

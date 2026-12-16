@@ -104,9 +104,18 @@ def choose_gateway(cm, ctx, harness, gateway='', gw='', ln=False):
         if gateway_asked(gateway, gw):
             return {'return': 1, 'error': NO_GATEWAYS}
         return {'return': 0, 'gateway': 'login', 'how': 'no AI gateways on this machine'}
-    return cm.access({'category': 'task,c36be4b9314a45e0', 'command': 'run', 'arg1': GATEWAY_TASK, 'ctx': ctx,
-                      'harness': harness, 'gateway': gateway, 'gw': gw, 'ln': ln, 'con': False,
-                      'quiet': ctx['control'].get('quiet', False)})
+    r = cm.access({'category': 'task,c36be4b9314a45e0', 'command': 'run', 'arg1': GATEWAY_TASK, 'ctx': ctx,
+                   'harness': harness, 'gateway': gateway, 'gw': gw, 'ln': ln, 'con': False,
+                   'quiet': ctx['control'].get('quiet', False)})
+
+    # What a gateway gives - its key in "env" and in OpenCode's providers - is for this caller alone ("never for a
+    # record", the gateway category says): the task engine also keeps a task's result in the caller's context, which
+    # --save and --save_here write to a file. Nothing reads it there.
+    local = (ctx.get('tasks') or {}).get('local') if isinstance(ctx, dict) else None
+    if isinstance(local, dict):
+        local.pop(GATEWAY_TASK.split(',')[0], None)
+
+    return r
 
 
 # A terminal that keeps the history of what runs in it (2026-11-18). A program on the terminal's alternate screen
@@ -996,6 +1005,689 @@ def harness_takes(harnesses, harness, word, fallback = ()):
     if d is not None and d.get('takes') is not None:
         return word in d['takes']
     return str(harness or '').strip().lower() in tuple(fallback or ())
+
+
+###################################################################################################
+# What a file keeps of an environment (2026-12-15)
+#
+# The task engine writes its context and its results into files: a cache entry (cmeta-task-cached-ctx.json and
+# cmeta-task-cached-result.json), the folder of --save and --save_here (cmeta-task-saved-*.json), the build folder of a
+# program (_repro_ctx_*.json), a reproduction folder (repro/<stamp>/). A context holds the environment of the process -
+# the host task's os_env, the cur_env of every command - with whatever was in it: the key of an AI gateway a session
+# runs through, a token that "cx secret run" gave the process. A cache repository is copied by backups and syncs.
+# The rule, in this one place, for every writer:
+#
+#   - The NAMES of the variables are kept. A variable that is left out is REMOVED from its block, and the file says so
+#     in its record ENV_LEFT_OUT: {<path of the block>: {<name>: <the length of its value>}}. Nothing stands in the
+#     place of a value: a kept context is merged back into a running one (a program's build, _repro_ctx_compile.json)
+#     and a kept result gives its variables to the next commands - a text left there would become a command's
+#     environment, in this code and in every older one that reads the file.
+#   - A VALUE is kept only where something reads it back, and never when the variable carries a secret:
+#       a copy of a whole environment (ENV_WHOLE) keeps no value - nothing reads one back; the one exception is the
+#       os_env of a file whose content is used again (a cached result, the compile context of a program's build:
+#       keep_os_env), which keeps the values that carry no secret, as the reuse always had them;
+#       the variables a task, a tool or a caller sets (ENV_SET; a key that starts with env_ or ends with _env) keep
+#       their values - a reused result hands them to the next command - unless the variable carries a secret;
+#       what was handed over as secrets (ENV_SECRETS) keeps no value.
+#   - A variable CARRIES A SECRET when (carries_secret, in this order):
+#       the secret category or a gateway put it into the environment - they say so by name: the lists of names in the
+#       variables ENV_MARKS, which travel with the environment to every process below;
+#       the machine names it (the key secret_variables of config::task: names or wildcards);
+#       its value says it (SECRET_VALUES: a URL with a password or a token inside, a credential among the parameters
+#       of a URL or of a connection string, an authorization header, a private key);
+#       its name says so (SECRET_NAMES, SECRET_WORDS, SECRET_PARTS, SECRET_ENDS, SECRET_LAST) and it is no false
+#       friend: a name of NOT_SECRET or of the key not_secret_variables of config::task, a name that ends with a
+#       word for a place (NOT_SECRET_LAST: ..._PATH, ..._FILE, ..._DIR), a switch (its value is yes or no).
+#     An empty value carries nothing and stays: a variable that a run blanked on purpose is blank at the reuse too.
+#   - A key that holds a credential by its very name (SECRET_KEYS: apiKey) is left out wherever it stands.
+#   - A word of a command line that sets such a variable (--env.<NAME>=<value>, kept in a context as the words of
+#     the command) keeps its name, and LEFT_OUT in the place of its value: words are a text for people, never an
+#     environment.
+#
+# The reusing process gets a variable that was left out from its own environment, when it has one: a token is never
+# taken from a cache.
+
+ENV_LEFT_OUT = '_env_left_out'              # the record of a file: {<path of a block>: {<variable>: <length of its value>}}
+LEFT_OUT = '<left out: {n} character{s}>'   # in the place of a value in a TEXT (a word of a command line), never in a block
+LEFT_OUT_RE = re.compile(r'<left out: \d+ characters?>')
+
+# The names of the variables that carry a secret, said by who put them into the environment (a list with commas):
+# "cx secret run" for the variables of its command (the secret category's SECRET_VARS), a gateway run for the
+# gateway's (GATEWAY_VARS above)
+SECRET_VARS = 'CMETA_SECRET_VARS'
+ENV_MARKS = (SECRET_VARS, GATEWAY_VARS)
+
+# The keys of a context or a result that hold variables (a dict <name>: <value>)
+ENV_WHOLE = ('os_env', 'cur_env', 'collected_env_before', 'collected_env_after', 'os_environ')   # a copy of a whole environment
+ENV_SECRETS = ('secrets', 'env_secrets')                                            # handed over as secrets
+ENV_SET = ('env', 'envs', 'genv', 'environ', 'environment', 'headers', 'request_headers', 'tool_caches')
+                                                    # set by a task, a tool, a caller (and env_<...>, <...>_env, <...>_envs)
+
+# A key that holds a credential by its very name, wherever it stands (the key of a gateway among OpenCode's providers)
+SECRET_KEYS = ('apiKey',)
+
+# A name says that its variable carries a secret (names are compared in upper case; a part is what stands between
+# "_", "-", "." and the ends of the name, without the digits at its end):
+SECRET_NAMES = ('SSHPASS', 'OPENCODE_CONFIG_CONTENT')            # these very names (the second holds a gateway's key)
+SECRET_WORDS = ('SECRET', 'PASSWORD', 'PASSWD', 'PASSPHRASE', 'PASSCODE', 'CREDENTIAL', 'COOKIE', 'BEARER',
+                'SIGNATURE', 'AUTHORIZATION', 'WEBHOOK', 'CONNECTION_STRING', 'CONNECTIONSTRING')   # anywhere in the name
+SECRET_PARTS = ('KEYS', 'PAT', 'DSN', 'PASS', 'PWD', 'PSK', 'JWT', 'PRIVATE')   # a whole part: GITHUB_PAT, MYSQL_PWD, DB_PASS
+SECRET_ENDS = ('KEY', 'TOKEN', 'AUTH', 'SESSID', 'SESSIONID')    # a part, or the end of one: API_KEY, APIKEY, TS_AUTHKEY,
+                                                                 # GH_TOKEN, ACCESSTOKEN, OAUTH, PHPSESSID
+SECRET_LAST = ('SESSION', 'HEADERS')    # the last part alone: MYAPP_SESSION holds a session (..._SESSION_ID,
+                                        # ..._SESSION_DIR, XDG_SESSION_TYPE name one), ..._HEADERS the headers of a
+                                        # request, an authorization among them
+
+# ... and the false friends that stay (names or wildcards): the working directory, the sockets and terminals of ssh
+# and gpg, the sessions of a desktop and a terminal, the lists of names themselves. Names that the words above do not
+# catch need no line here (OLDPWD, GPG_TTY, XAUTHORITY, SESSIONNAME, KEYBOARD_LAYOUT, TOKENIZERS_PARALLELISM,
+# GIT_ASKPASS, MAX_TOKENS: the tests name them).
+NOT_SECRET = ('PWD', 'SSH_AUTH_SOCK', 'DESKTOP_SESSION', 'WT_SESSION', 'SECURITYSESSIONID', 'CMETA_TEST_SESSION',
+              'CMETA_SECRET_VARS',
+              # the name of a setting of git (its value: GIT_CONFIG_VALUE_<n>), a public key, the file with the
+              # credentials of an application, and settings of tools whose names hold one of the words
+              'GIT_CONFIG_KEY_*', '*PUBLIC_KEY', '*PUBKEY', 'GOOGLE_APPLICATION_CREDENTIALS', 'LESSKEY',
+              'CIBW_ENVIRONMENT_PASS_*', 'APT_KEY_DONT_WARN_ON_DANGEROUS_USAGE', 'CLAUDE_CODE_API_KEY_HELPER_TTL_MS')
+
+# ... a name that ends with a word for a place or for a setting holds where the thing is or how it is used, not the
+# thing (SSH_KEY_PATH, HF_TOKEN_PATH, ..._CREDENTIALS_FILE, ..._SESSION_DIR, ..._KEY_PREFIX, ..._AUTH_MODE), and a
+# switch holds yes or no (HF_HUB_DISABLE_IMPLICIT_TOKEN=1)
+NOT_SECRET_LAST = ('PATH', 'FILE', 'DIR', 'FOLDER', 'HOME', 'PREFIX', 'PORT', 'ALIAS', 'MODE', 'TYPE', 'TTL', 'TIMEOUT')
+SWITCH_VALUES = ('0', '1', 'true', 'false', 'yes', 'no', 'on', 'off')
+
+# A value says it: a URL with a password inside (scheme://user:password@host, the password may be empty) or with a
+# long text alone before the @ (a token), a credential among the parameters of a URL (?sig=..., &access_token=...,
+# &<a provider's>-signature=...: the word, or a name that ends with it after "_" or "-"; a long
+# value of ?key=, ?auth=, ?code= - a short one is a word: &key=map) or of a connection string (AccountKey=...;
+# Password=...), an authorization header, a private key. Each of them starts at a
+# fixed text and reads on once: the time grows with the length of a value and no faster, however long the value is.
+SECRET_VALUES = (re.compile(r'://[^/\s:@]*:[^/\s@]*@'),
+                 re.compile(r'://[^/\s:@]{16,}@'),
+                 re.compile(r'[?&](?:[A-Za-z0-9_\-]*[_\-])?(?:password|passwd|pwd|secret|token|apikey|api_key|sig|signature)'
+                            r'=[^&\s]', re.I),
+                 re.compile(r'[?&](?:key|auth|code)=[^&\s]{16,}', re.I),
+                 re.compile(r'(?<![A-Za-z0-9_])(?:accountkey|sharedaccesskey|sharedaccesssignature|password|pwd)\s*=\s*[^;\s]', re.I),
+                 re.compile(r'(?<![A-Za-z0-9_])(?:authorization|x-api-key)\s*:\s*\S', re.I),
+                 re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY'))
+
+
+def env_block(key):
+    """What the dict under this key of a context or a result holds: 'whole' (a copy of a whole environment),
+    'secrets' (variables handed over as secrets), 'set' (variables a task, a tool or a caller sets), or '' (no
+    variables)."""
+    if not isinstance(key, str):
+        return ''
+    key = key.lower()
+    if key in ENV_WHOLE:
+        return 'whole'
+    if key in ENV_SECRETS:
+        return 'secrets'
+    if key in ENV_SET or key.startswith('env_') or key.endswith(('_env', '_envs')):
+        return 'set'
+    return ''
+
+
+def env_names(names):
+    """Names of variables (or wildcards) as a list in upper case, from a list or from a text with commas, semicolons
+    or spaces (a key of a config, a list variable of the environment)."""
+    if isinstance(names, str):
+        names = re.split(r'[,;\s]+', names)
+    elif not isinstance(names, (list, tuple, set, frozenset)):
+        names = ()                      # a key of a config that holds something else (true, a number): no names
+    return [str(n).strip().upper() for n in names if isinstance(n, str) and n.strip()]
+
+
+def env_marked(env):
+    """The names that an environment itself says carry a secret: the lists of names in its variables ENV_MARKS."""
+    names = set()
+    if isinstance(env, dict) or hasattr(env, 'get'):
+        for mark in ENV_MARKS:
+            value = env.get(mark)
+            if isinstance(value, str):
+                names.update(env_names(value))
+    return names
+
+
+def carries_secret(name, value = None, marked = (), secret = (), not_secret = ()):
+    """
+    Why the variable `name` carries a secret, or '' when nothing says so: 'marked' (the secret category or a gateway
+    put it into the environment: `marked`, the names of ENV_MARKS), 'configured' (the machine names it: `secret`),
+    'value' (its value says it: SECRET_VALUES), 'name' (its name says so and it is no false friend: NOT_SECRET and
+    `not_secret`, a name that ends with a word for a place, a switch). Names are compared in upper case, a "+" in
+    front (the engine's word for "put in front of the variable") is not part of a name; `secret` and `not_secret`
+    take wildcards.
+    """
+    import fnmatch
+
+    n = str(name or '').strip().strip('+').upper()
+    if not n:
+        return ''
+    if n in marked:
+        return 'marked'
+    if any(fnmatch.fnmatchcase(n, p) for p in secret):
+        return 'configured'
+    if isinstance(value, str) and value and any(p.search(value) for p in SECRET_VALUES):
+        return 'value'
+    if any(fnmatch.fnmatchcase(n, p) for p in tuple(not_secret) + NOT_SECRET):
+        return ''
+    if isinstance(value, str) and value.strip().lower() in SWITCH_VALUES:
+        return ''
+    parts = [part.rstrip('0123456789') for part in re.split(r'[^A-Z0-9]+', n)]
+    parts = [part for part in parts if part]
+    if n in SECRET_NAMES:
+        return 'name'
+    if parts and parts[-1] in NOT_SECRET_LAST:
+        return ''
+    if any(w in n for w in SECRET_WORDS):
+        return 'name'
+    if any(part in SECRET_PARTS or part.endswith(SECRET_ENDS) for part in parts) or (parts and parts[-1] in SECRET_LAST):
+        return 'name'
+    return ''
+
+
+def env_rule(ctx = None, cm = None, environ = None):
+    """
+    What a run knows about the variables that carry a secret, for kept(): {'marked': the names the environment of
+    this process and the host task's copy of it mark (ENV_MARKS), 'secret' and 'not_secret': the machine's own words -
+    the keys secret_variables and not_secret_variables of config::task, which the task init reads into global.init
+    (--use.init.secret_variables=<names> for one run); a run that had no init asks the config category (`cm`)}.
+    """
+    marked = env_marked(os.environ if environ is None else environ)
+    found = ((ctx.get('tasks') or {}).get('global') or {}) if isinstance(ctx, dict) else {}
+    host = found.get('host') if isinstance(found.get('host'), dict) else {}
+    marked |= env_marked(host.get('os_env'))
+
+    config = found.get('init') if isinstance(found.get('init'), dict) else None
+    unread = ''
+    if config is None and cm is not None:
+        try:
+            r = cm.access({'category': 'config,cc6bfe174be847ed', 'command': 'get', 'arg1': 'task', 'con': False})
+            config = r.get('config_cmeta') if r.get('return', 1) == 0 else None
+            if r.get('return', 1) not in (0, 16):       # 16: there is no such config - it names nothing
+                unread = str(r.get('error') or 'an error')
+        except Exception as e:
+            config = None               # a config that cannot be read names nothing: the run goes on
+            unread = type(e).__name__
+
+    config = config if isinstance(config, dict) else {}
+    rule = {'marked': marked, 'secret': env_names(config.get('secret_variables')),
+            'not_secret': env_names(config.get('not_secret_variables'))}
+    if unread:
+        rule['config_unread'] = unread          # for who can say it (cx task clean-env)
+    return rule
+
+
+def left_out(value):
+    """What stands for a value in a text: that it was left out, and how long it was."""
+    n = len(str(value))
+    return LEFT_OUT.format(n = n, s = '' if n == 1 else 's')
+
+
+def kept_words(words, rule = None):
+    """
+    The words of a command line as a file keeps them, and what was left out ({<name>: <length>}): a word that gives a
+    variable its value - --env.<NAME>=<value>, --use.<key>.env.<NAME>=<value>, --secrets.<NAME>=<value> - keeps its
+    name and gets LEFT_OUT for a value that the rule does not keep. The words after "--" are another program's and
+    stay as they are, as does everything that is not a text.
+    """
+    rule = rule or {}
+    out, left = [], {}
+    for i, word in enumerate(words):
+        if word == '--':
+            out.extend(words[i:])
+            break
+        if isinstance(word, str) and '=' in word:
+            key, value = word.split('=', 1)
+            # a key as the engine's command line reads it: "+" and "," at its end say "one more item" and "a list",
+            # a "-" in its first part is a "_", and a variable may stand in a group (--env.linux.<NAME>=...)
+            bare = key.lstrip('-')
+            bare = bare[:-1] if bare.endswith('+') else bare
+            bare = bare[:-1] if bare.endswith(',') else bare
+            parts = bare.split('.')
+            kinds = [env_block(p.replace('-', '_') if j == 0 else p) for j, p in enumerate(parts[:-1])]
+            kind = ([k for k in kinds if k] or [''])[0]
+            if kind and value and not LEFT_OUT_RE.fullmatch(value):
+                name = parts[-1].strip('+')
+                if kind == 'secrets' or carries_secret(name, value, rule.get('marked') or (), rule.get('secret') or (),
+                                                       rule.get('not_secret') or ()):
+                    left[name] = len(value)
+                    word = key + '=' + left_out(value)
+        out.append(word)
+    return out, left
+
+
+# A word of a command line inside a text: a whole word in quotes ('--<key>=<value>', as a shell is given a value
+# with a space: its value ends at the quote that ends the word, whatever stands inside), or -<key>=<value> /
+# --<key>=<value> after a space, a quote or the start of the text, whose value may stand in quotes. A value that
+# says "left out" already is one value: a text is cleaned once.
+WORD_IN_TEXT = re.compile(r'(?P<q>["\'])(?P<qk>-{1,2}[A-Za-z0-9_.+,\-]+=)(?P<qv>.*?)(?P=q)(?=\s|$)'
+                          r'|(?<![^\s"\'`(])(?P<k>-{1,2}[A-Za-z0-9_.+,\-]+=)'
+                          r'(?P<v>(?:<left out: \d+ characters?>|"(?:[^"\\]|\\.)*"|\'[^\']*\'|[^\s"\'`])+)', re.M)
+
+
+def kept_text(text, rule = None):
+    """
+    A text that holds the words of a command line - the line of a delegated run, the README of a reproduction
+    folder - as a file keeps it: (the text, what was left out as {<name>: <length>}). Each word that gives a
+    variable its value is judged as kept_words() judges it; the rest of the text is not touched.
+    """
+    left = {}
+
+    def one(m):
+        q = m.group('q') or ''
+        key, value = (m.group('qk'), m.group('qv')) if q else (m.group('k'), m.group('v'))
+        bare = value[1:-1] if not q and len(value) > 1 and value[0] == value[-1] and value[0] in '"\'' else value
+        words, gone = kept_words([key + bare], rule)
+        if not gone:
+            return m.group(0)
+        left.update(gone)
+        return q + words[0] + q
+
+    return (WORD_IN_TEXT.sub(one, text), left) if isinstance(text, str) else (text, left)
+
+
+def kept(data, rule = None, keep_os_env = False, why = None):
+    """
+    A context or a result as a file keeps it (the rule above): (the copy, what was left out as {<path of a block>:
+    {<variable>: <the length of its value>}}). `data` itself is not changed - the run goes on with every value: dicts
+    and lists are copied on the way down, everything else is the same object. `rule` is what env_rule() gives; the
+    names that a whole environment inside `data` marks itself (ENV_MARKS) count for all of `data`. `keep_os_env`: the
+    file's os_env is read back (a cached result, the compile context of a program's build) and keeps the values that
+    carry no secret. A record ENV_LEFT_OUT that `data` holds already (a result read from a file) is kept as it is.
+    `why` (a dict) is filled with the reason for each variable: {<variable>: 'whole' (a copy of a whole environment),
+    'secrets' (handed over as a secret), or what carries_secret() says}.
+    """
+    rule = rule or {}
+    marked = set(rule.get('marked') or ())
+    secret = tuple(rule.get('secret') or ())
+    not_secret = tuple(rule.get('not_secret') or ())
+
+    # the names that the whole environments of this data mark themselves (each dict and list is looked at once)
+    todo, looked = [data], set()
+    while todo:
+        x = todo.pop()
+        if id(x) in looked:
+            continue
+        looked.add(id(x))
+        if isinstance(x, dict):
+            for k, v in x.items():
+                if isinstance(v, dict) and env_block(k) == 'whole':
+                    marked |= env_marked(v)
+                if isinstance(v, (dict, list, tuple)) and k != ENV_LEFT_OUT:
+                    todo.append(v)
+        elif isinstance(x, (list, tuple)):
+            todo.extend(v for v in x if isinstance(v, (dict, list, tuple)))
+
+    words_rule = {'marked': marked, 'secret': secret, 'not_secret': not_secret}
+    left = {}
+    said = why
+
+    def plain(value):
+        return value is None or isinstance(value, (str, int, float, bytes, bytearray))
+
+    def as_text(value):
+        if isinstance(value, (bytes, bytearray)):
+            return bytes(value).decode('utf-8', 'replace')
+        return '' if value is None else str(value)
+
+    def judge(name, text, kind, key, switch = False):
+        """Why the variable `name` with the value `text` is left out of a block of this kind, or ''."""
+        if kind == 'whole' and not (keep_os_env and key == 'os_env'):
+            # no value of such a copy is kept: why a variable would carry a secret is asked only for who asks (why)
+            return (carries_secret(name, text, marked, secret, not_secret) if said is not None else '') or 'whole'
+        if not text:
+            return ''                   # an empty value carries nothing: a variable blanked on purpose stays blank
+        if kind == 'secrets':
+            return '' if switch else 'secrets'
+        return carries_secret(name, text, marked, secret, not_secret)
+
+    def items(env, path, kind, key):
+        """Variables as a list of texts NAME=value (the way the file of a container names them): each is judged as
+        a variable of a block; a text without "=" is a name alone and stays, as does everything that is no text."""
+        out, gone = [], {}
+        for n, item in enumerate(env):
+            if isinstance(item, str) and '=' in item:
+                name, text = item.split('=', 1)
+                reason = judge(name, text, kind, key)
+                if reason:
+                    gone[name] = len(text)
+                    if said is not None and said.get(name, 'whole') == 'whole':
+                        said[name] = reason
+                else:
+                    out.append(item)
+            else:
+                out.append(walk(item, f'{path}/{n}'))
+        if gone:
+            left.setdefault(path, {}).update(gone)
+        return out
+
+    def block(env, path, kind, key):
+        out, gone = {}, {}
+        for name, value in env.items():
+            several = isinstance(value, (list, tuple)) and all(plain(v) for v in value)
+            if isinstance(name, str) and not (plain(value) or several):
+                # a structure under a name. One that a secret would stand under is left out whole (a variable
+                # given as {value: ...}; anything handed over as a secret); another is variables in a group (per
+                # system ...) or no variable at all
+                if value and (kind == 'secrets' or carries_secret(name, None, marked, secret, not_secret)):
+                    gone[name] = len(str(value))
+                    if said is not None and said.get(name, 'whole') == 'whole':
+                        said[name] = 'secrets' if kind == 'secrets' else carries_secret(name, None, marked, secret, not_secret)
+                elif isinstance(value, dict):
+                    out[name] = block(value, f'{path}/{name}', kind, key)
+                else:
+                    out[name] = walk(value, f'{path}/{name}')
+                continue
+            if not isinstance(name, str):
+                out[name] = walk(value, f'{path}/{name}')
+                continue
+            text = os.pathsep.join(as_text(v) for v in value) if several else as_text(value)
+            reason = judge(name, text, kind, key, isinstance(value, bool))
+            if reason:
+                gone[name] = len(text)
+                if said is not None and said.get(name, 'whole') == 'whole':
+                    said[name] = reason
+            else:
+                out[name] = value
+        if gone:
+            left.setdefault(path, {}).update(gone)
+        return out
+
+    inside = set()          # the dicts and lists on the way down: data that holds itself cannot be written anyway
+
+    def walk(x, path):
+        if isinstance(x, (dict, list, tuple)):
+            if id(x) in inside:
+                raise ValueError('Circular reference detected')
+            inside.add(id(x))
+            try:
+                return walk_in(x, path)
+            finally:
+                inside.discard(id(x))
+        return x
+
+    def walk_in(x, path):
+        if isinstance(x, dict):
+            out = {}
+            for k, v in x.items():
+                p = f'{path}/{k}' if path else str(k)
+                kind = env_block(k) if isinstance(v, dict) else ''
+                if k == ENV_LEFT_OUT:
+                    # a record of before (a result read from a file): names and lengths, nothing else
+                    out[k] = {str(b): {str(n): (c if isinstance(c, int) and not isinstance(c, bool) else 0) for n, c in names.items()}
+                              for b, names in v.items() if isinstance(names, dict)} if isinstance(v, dict) else {}
+                elif kind:
+                    out[k] = block(v, p, kind, k)
+                elif isinstance(v, (list, tuple)) and env_block(k) and any(isinstance(i, str) and '=' in i for i in v):
+                    out[k] = items(v, p, env_block(k), k)
+                elif k in SECRET_KEYS and isinstance(v, (str, bytes, bytearray)) and v:
+                    left.setdefault(path or '.', {})[k] = len(v)
+                    if said is not None:
+                        said[k] = 'key'
+                elif k in ('on', 'run_on') and isinstance(v, dict) and isinstance(v.get('words'), str):
+                    text, gone = kept_text(v['words'], words_rule)      # the line of a run delegated with --on
+                    out[k] = {kk: (text if kk == 'words' else walk(vv, f'{p}/{kk}')) for kk, vv in v.items()}
+                    if gone:
+                        left.setdefault(f'{p}/words', {}).update(gone)
+                        if said is not None:
+                            said.update({name: 'word' for name in gone if said.get(name, 'whole') == 'whole'})
+                elif k in ('cli', '_cli') and isinstance(v, dict) and isinstance(v.get('cmd'), list):
+                    words, gone = kept_words(v['cmd'], words_rule)
+                    out[k] = {kk: (words if kk == 'cmd' else walk(vv, f'{p}/{kk}')) for kk, vv in v.items()}
+                    if gone:
+                        left.setdefault(f'{p}/cmd', {}).update(gone)
+                        if said is not None:
+                            said.update({name: 'word' for name in gone if said.get(name, 'whole') == 'whole'})
+                else:
+                    out[k] = walk(v, p)
+            return out
+        if isinstance(x, (list, tuple)):
+            return [walk(v, f'{path}/{i}' if path else str(i)) for i, v in enumerate(x)]
+        return x
+
+    return walk(data, ''), left
+
+
+def for_file(data, rule = None, keep_os_env = False, record = True, why = None):
+    """
+    What a writer hands to its file in the place of a context or a result: the copy of kept(), with what was left out
+    in its record ENV_LEFT_OUT (beside what a record already there says). `record = False` for a file whose keys are
+    the parameters of a request (it is given to a command again: a key more would be a parameter more). Returns (the
+    copy, what was left out now).
+    """
+    copy_, left = kept(data, rule, keep_os_env, why)
+    if record and isinstance(copy_, dict):
+        before = copy_.get(ENV_LEFT_OUT)
+        merged = {str(p): dict(names) for p, names in before.items() if isinstance(names, dict)} if isinstance(before, dict) else {}
+        for p, names in left.items():
+            merged.setdefault(p, {}).update(names)
+        if merged:
+            copy_[ENV_LEFT_OUT] = merged
+    return copy_, left
+
+
+# The files that keep a context or a result, by their names - what "cx task clean-env" looks for when it leaves out, in
+# the files made before the rule, what the rule no longer keeps: the task engine's own (a cache entry, --save and
+# --save_here), a program's build folder, "cx container render --out", and the engine's own --dump and -r.
+# keep_os_env: the file is used again (kept() says what that means); record: False for a request - its keys are the
+# parameters of a command.
+KEPT_FILES = {
+    'cmeta-task-cached-ctx.json':    {},
+    'cmeta-task-cached-result.json': {'keep_os_env': True},
+    'cmeta-task-saved-ctx.json':     {},
+    'cmeta-task-saved-result.json':  {'keep_os_env': True},
+    '_repro_ctx_all.json':           {},
+    '_repro_ctx_compile.json':       {'keep_os_env': True},
+    '_repro_ctx_run.json':           {},
+    'cmeta-params.json':             {},
+    'cmeta-ctx.json':                {},
+    'cmeta-repro-input.json':        {'record': False},
+    'cmeta-repro-output.json':       {'keep_os_env': True},
+}
+
+# ... and a reproduction folder of "cx ... -r" (repro/<stamp>/ with these four files): the request, the words of the
+# command line in run.json and in the README
+REPRO_REQUEST, REPRO_RUN, REPRO_TOOLS, REPRO_README = 'repro.json', 'run.json', 'tools.json', 'README.md'
+
+
+def is_repro_folder(folder):
+    """Whether a folder is a reproduction folder of the task engine: repro/<stamp>/ with its four files."""
+    return os.path.basename(os.path.dirname(os.path.abspath(folder))) == 'repro' and \
+           all(os.path.isfile(os.path.join(folder, n)) for n in (REPRO_REQUEST, REPRO_RUN, REPRO_TOOLS, REPRO_README))
+
+
+def json_style(text, data):
+    """How a JSON text was written, among the ways the writers of cMeta write one: (indent, sort_keys, ensure_ascii,
+    what ends it) such that writing `data` (the text, read) so gives the text again - or None: no such way."""
+    import json
+
+    for indent in (2, 1, 4, None):
+        for sort_keys in (True, False):
+            for ascii_only in (True, False):
+                body = json.dumps(data, indent = indent, sort_keys = sort_keys, ensure_ascii = ascii_only)
+                for end in ('\n', ''):
+                    if body + end == text:
+                        return indent, sort_keys, ascii_only, end
+    return None
+
+
+def clean_kept_text(text, name, rule = None, repro = False):
+    """
+    The text of a file that keeps a context or a result (`name`: its file name, one of KEPT_FILES; with `repro`, a
+    file of a reproduction folder), as the rule keeps it. Returns {'text': the new text - None when the rule leaves
+    nothing out: a file is cleaned once -, 'left_out': {<path of a block>: {<variable>: <length>}}, 'why':
+    {<variable>: the reason}, 'as_written': whether the rest of the text is byte for byte what it was (the file was
+    written one of the ways json_style() knows; otherwise it is written again the task engine's way)} or {'error'}.
+    Only the blocks named in left_out change, and the record ENV_LEFT_OUT is added where the file takes one.
+    """
+    import json
+
+    bom = text.startswith('\ufeff')
+    body = text[1:] if bom else text
+    crlf = '\r\n' in body
+    mixed = crlf and '\n' in body.replace('\r\n', '')      # both ways of ending a line: no way of writing gives it again
+    if crlf:
+        body = body.replace('\r\n', '\n')
+
+    try:
+        data = json.loads(body)
+    except (ValueError, RecursionError) as e:
+        return {'error': f'not JSON ({e})'}
+    if not isinstance(data, (dict, list)):
+        return {'text': None, 'left_out': {}, 'why': {}, 'as_written': True}
+
+    why = {}
+    if repro and name == REPRO_RUN and isinstance(data, dict):
+        # the words of the command line: a list, or one text
+        words = data.get('command_line')
+        cleaned, left = dict(data), {}
+        if isinstance(words, (list, str)):
+            words, gone = kept_words(words, rule) if isinstance(words, list) else kept_text(words, rule)
+            if gone:
+                left = {'command_line': gone}
+                why.update({n: 'word' for n in gone})
+                cleaned['command_line'] = words
+                before = data.get('env_left_out')
+                cleaned['env_left_out'] = dict(before if isinstance(before, dict) else {}, command_line = gone)
+    else:
+        spec = {'record': False} if repro else KEPT_FILES.get(name, {})
+        try:
+            cleaned, left = for_file(data, rule, spec.get('keep_os_env', False), spec.get('record', True), why)
+        except (RecursionError, ValueError) as e:
+            return {'error': f'cannot be walked ({type(e).__name__})'}
+
+    if not left:
+        return {'text': None, 'left_out': {}, 'why': {}, 'as_written': True}
+
+    style = None if mixed else json_style(body, data)
+    indent, sort_keys, ascii_only, end = style or (2, True, True, '\n')
+    try:
+        new = json.dumps(cleaned, indent = indent, sort_keys = sort_keys, ensure_ascii = ascii_only) + end
+        if json.loads(new) != json.loads(json.dumps(cleaned)):
+            return {'error': 'the cleaned text does not read back as what was meant'}
+    except (ValueError, TypeError, RecursionError) as e:
+        return {'error': f'cannot be written again ({e})'}
+    if crlf:
+        new = new.replace('\n', '\r\n')
+
+    return {'text': ('\ufeff' if bom else '') + new, 'left_out': left, 'why': why, 'as_written': style is not None}
+
+
+def clean_kept_file(path, rule = None, apply = False, repro = False):
+    """
+    One file made before the rule, cleaned in place (clean_kept_text): read, and with `apply` written beside itself
+    (<file>.new, with the file's mode) and put in its place with one replace - a reader never sees half a file, and a
+    failure leaves the file as it was. A file that is a link is not followed and not replaced (the file it names
+    is cleaned where it lies), and nothing is ever written through a link that stands where <file>.new would be.
+    Returns what clean_kept_text() says, with 'changed' (the file was replaced) and without the text.
+    """
+    if os.path.islink(path):
+        return {'error': 'a link: not followed (the file it names is cleaned where it lies)', 'changed': False}
+    try:
+        with open(path, 'rb') as f:
+            raw = f.read()
+        text = raw.decode('utf-8')
+    except (OSError, UnicodeDecodeError) as e:
+        return {'error': f'cannot be read ({e})', 'changed': False}
+
+    r = clean_kept_text(text, os.path.basename(path), rule, repro)
+    new = r.pop('text', None)
+    r['changed'] = False
+    if r.get('error') or new is None or not apply:
+        return r
+
+    error = write_beside(path, new.encode('utf-8'))
+    if error:
+        r['error'] = error
+        return r
+
+    r['changed'] = True
+    return r
+
+
+def write_beside(path, data):
+    """
+    New content for a file, written beside it (<file>.new, made new: a file of that name left by a run that was
+    stopped is removed first, anything else of that name - a link, a folder - is refused) with the file's mode, and
+    put in its place with one replace. A file that is read-only on Windows is replaced too and stays read-only.
+    Returns '' or why it could not be done; the file is then as it was and nothing is left beside it.
+    """
+    import stat
+
+    beside = path + '.new'
+    try:
+        mode = stat.S_IMODE(os.stat(path).st_mode)
+        if os.path.lexists(beside):
+            if os.path.islink(beside) or not os.path.isfile(beside):
+                return f'cannot be written ({os.path.basename(beside)} stands beside it and is no plain file)'
+            os.chmod(beside, stat.S_IWRITE | stat.S_IREAD)
+            os.remove(beside)
+        fd = os.open(beside, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+        with os.fdopen(fd, 'wb') as f:
+            f.write(data)
+        try:
+            os.replace(beside, path)
+        except PermissionError:
+            if os.name != 'nt' or os.access(path, os.W_OK):
+                raise
+            os.chmod(path, stat.S_IWRITE | stat.S_IREAD)         # read-only on Windows: replaced, and read-only again
+            os.replace(beside, path)
+        os.chmod(path, mode)
+    except OSError as e:
+        try:
+            if os.path.isfile(beside) and not os.path.islink(beside):
+                os.chmod(beside, stat.S_IWRITE | stat.S_IREAD)
+                os.remove(beside)
+        except OSError:
+            pass
+        return f'cannot be written ({e})'
+    return ''
+
+
+def clean_repro_readme(path, rule = None, apply = False):
+    """
+    The README of a reproduction folder names the command by its words: each word that gives a variable a value
+    the rule does not keep gets LEFT_OUT in its place - first the very words of run.json beside it, while that file
+    still has them (a value with a space in it is one word there, and goes whole), then every such word the text
+    itself shows (kept_text), whatever the other files of the folder say: a clean-up that was stopped half way is
+    finished by the next one. Returns {'left_out': {'README.md': {<name>: <length>}} or {}, 'why', 'changed',
+    'as_written': True} or {'error', 'changed': False}.
+    """
+    import json
+
+    if os.path.islink(path):
+        return {'error': 'a link: not followed (the file it names is cleaned where it lies)', 'changed': False}
+    try:
+        with open(path, 'rb') as f:
+            raw = f.read()
+        text = raw.decode('utf-8')
+    except (OSError, UnicodeDecodeError) as e:
+        return {'error': f'cannot be read ({e})', 'changed': False}
+
+    new, gone = text, {}
+    try:
+        with open(os.path.join(os.path.dirname(path), REPRO_RUN), encoding = 'utf-8') as f:
+            words = json.load(f).get('command_line')
+    except (OSError, ValueError, AttributeError, RecursionError):
+        words = None
+    for word in (words if isinstance(words, list) else []):
+        if word == '--':
+            break
+        if isinstance(word, str):
+            kept_word, left = kept_words([word], rule)
+            if left and word in new:
+                new = new.replace(word, kept_word[0])
+                gone.update(left)
+    new, left = kept_text(new, rule)
+    gone.update(left)
+    r = {'left_out': {REPRO_README: gone} if gone else {}, 'why': {name: 'word' for name in gone}, 'changed': False, 'as_written': True}
+    if gone and apply:
+        error = write_beside(path, new.encode('utf-8'))
+        if error:
+            r['error'] = error
+        else:
+            r['changed'] = True
+    return r
 
 
 class InitCTask:

@@ -26,7 +26,7 @@ Declared by hand in `_desc.yaml`; observed by `cx host probe` in `state.yaml` (n
 ```
 my-pc            my-pc-win   my-pc-wsl2   my-pc-docker-ubuntu24-amd64
 lab-laptop                lab-laptop-ubuntu
-lab-mac-mini             lab-mac-mini-macos
+lab-mac                  lab-mac-macos
 my-phone         my-phone-android
 my-azure-vm              my-azure-vm-ubuntu         
 prod-azure-vm      prod-azure-vm-ubuntu
@@ -228,7 +228,7 @@ access:
   hostname: lab-laptop       # the OS hostname: when it is the local one, commands run here without ssh
   address: lab-laptop.local  # DNS / Tailscale name or IP (ssh)
   user: user
-  key: fgg.crypt::ssh-universal4-without-pass/20250130-without-pass/id_ed25519_fgg_universal4
+  key: my.keys::ssh-lab/2025/id_ed25519_lab
                                # <category>::<artifact>/<file>, or a path: C:\keys\id_ed25519, ~/.ssh/id_ed25519, %USERPROFILE%\...
                                # a reference whose artifact is not on this machine: the copy a secret holds ("cx secret
                                # which"), else ~/.ssh/<file name> with a warning (see "Another orchestrator")
@@ -624,8 +624,8 @@ like any other, with `artifacts:` in its sync entry (or `--artifacts="a;b"` on a
 aliases compare without case, `*` and `?` as wildcards:
 
 ```
-fgg.project::cMeta/!AI     the !AI folder of that artifact, with its _cmeta and _desc (not the rest of it)
-fgg.project::cmeta-aops    the whole artifact (it must exist on this machine)
+my.project::cMeta/!AI      the !AI folder of that artifact, with its _cmeta and _desc (not the rest of it)
+my.project::cmeta-aops     the whole artifact (it must exist on this machine)
 work::2026*                every artifact of the category whose alias starts with 2026 - a folder glob through
                            the category's shard folders (work/2026/2026*), so an artifact made later on EITHER
                            side is in it
@@ -719,7 +719,9 @@ next ones a copy). The host's `archive:` block says what and where:
   them with all the host's cores. The stream comes over ssh straight into
   `<drive>/cmeta-backup/<host>/<host>-<YYYYMMDD-HHMM>.tar.zst.part` (`cmeta_backup` before 2026-12-11: a drive that
   has only that folder keeps it, a drive with both is refused): the many small files of a home travel as one
-  stream instead of a round trip each, and a host with a full disk can still be archived.
+  stream instead of a round trip each, and a host with a full disk can still be archived. A path is there when
+  tar will find it - the user sees it, or sudo does: one inside another account's home of mode 700 is archived
+  (before 2026-12-15 it was missing). The paths missing on the host are named and left out; none there: nothing is sent.
 - **A line every 10 s.** The size is estimated first (`du` of the paths, less the excluded ones); tar's checkpoints
   say how much it has read, so each line gives the percentage, the speed of the last 30 s and the time left. A drive
   with less than half the estimate free is refused before anything is sent.
@@ -880,7 +882,7 @@ The artifacts are not tied to one machine: whichever machine runs `cx host` sees
 with the host artifacts, `cx`, `rclone` (set up by the first sync) and the keys.
 
 **The keys of another orchestrator** (since 2026-10-22). A host names its key by a reference into a private
-repository (`key: fgg.crypt::ssh-x/2026/id_ed25519`) that stays on the first machine. The second one gets the
+repository (`key: my.keys::ssh-x/2026/id_ed25519`) that stays on the first machine. The second one gets the
 `secret` artifacts that hold copies of those keys - their `files.from` names the referenced folder and
 `files.names` the file - pushed once with `--secrets` (above). `cx host` then finds a key whose artifact is not
 there through `cx secret which <the reference>`; a key without such a secret falls back, as before, to

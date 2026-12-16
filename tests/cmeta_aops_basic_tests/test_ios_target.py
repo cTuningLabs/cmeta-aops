@@ -123,8 +123,8 @@ def test_signing_prefix_locked_keychain_through_the_gui_session(ios, monkeypatch
 
     monkeypatch.setattr(ios, '_run', run)
     monkeypatch.setattr(ios.os, 'getuid', lambda: 501, raising = False)
-    monkeypatch.setattr(ios.getpass, 'getuser', lambda: 'fursin')
-    assert ios.signing_prefix() == ('sudo -n launchctl asuser 501 sudo -n -u fursin ', None)
+    monkeypatch.setattr(ios.getpass, 'getuser', lambda: 'alice')
+    assert ios.signing_prefix() == ('sudo -n launchctl asuser 501 sudo -n -u alice ', None)
     assert calls[1] == ['sudo', '-n', 'true']
 
 
@@ -224,15 +224,15 @@ def test_probe_needs_the_cpu_target_and_xcode(ios, tmp_path):
 
 # The device and signing helpers of target--ios-cpu
 
-DEVICE = {'identifier': '38FCDC41-A80B-514F-BBA4-FFABBA534CC2',
-          'hardwareProperties': {'udid': '00008150-000C259126E0C01C', 'serialNumber': 'F36537R42J', 'ecid': 3419005073276956,
+DEVICE = {'identifier': 'A1B2C3D4-E5F6-4A7B-8C9D-0E1F2A3B4C5D',
+          'hardwareProperties': {'udid': '00008150-001A2B3C4D5E6F70', 'serialNumber': 'A1B2C3D4E5', 'ecid': 1234567890123456,
                                  'marketingName': 'iPhone 17', 'productType': 'iPhone18,3', 'platform': 'iOS'},
           'deviceProperties': {'name': 'iPhone', 'osVersionNumber': '27.0.1'},
           'connectionProperties': {'pairingState': 'paired'}}
 
 IDENTITIES = '''Policy: Code Signing
   Matching identities
-  1) 1234567890ABCDEF1234567890ABCDEF12345678 "Apple Development: fursin_g@yahoo.fr (9D2D8TV87S)"
+  1) 1234567890ABCDEF1234567890ABCDEF12345678 "Apple Development: someone@example.org (ABCDE12345)"
   2) ABCDEF1234567890ABCDEF1234567890ABCDEF12 "Developer ID Application: Someone (TEAM)"
      2 identities found
 
@@ -244,12 +244,12 @@ IDENTITIES = '''Policy: Code Signing
 def test_device_words(target):
     CTask = target['CTask']
     task = CTask.__new__(CTask)
-    for word in ('00008150-000C259126E0C01C', '38fcdc41-a80b-514f-bba4-ffabba534cc2', 'F36537R42J', '3419005073276956',
+    for word in ('00008150-001A2B3C4D5E6F70', 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d', 'A1B2C3D4E5', '1234567890123456',
                  'iphone', 'iPhone 17', 'iphone18,3', 'iPhone18'):
         assert task._matches(DEVICE, word), word
-    for word in ('0000815', 'ipad', 'F36537R42', ''):
+    for word in ('0000815', 'ipad', 'A1B2C3D4E', ''):
         assert not task._matches(DEVICE, word), word
-    assert task._label(DEVICE) == 'iPhone (iPhone 17, iPhone18,3, iOS 27.0.1, 00008150-000C259126E0C01C)'
+    assert task._label(DEVICE) == 'iPhone (iPhone 17, iPhone18,3, iOS 27.0.1, 00008150-001A2B3C4D5E6F70)'
 
 
 def test_identities_are_read_from_both_lists_once(target):
@@ -259,7 +259,7 @@ def test_identities_are_read_from_both_lists_once(target):
     task._run = lambda ctx, cmd, timeout = None: {'return': 0, 'returncode': 0, 'stdout': IDENTITIES, 'stderr': ''}
     r = task._identities({})
     assert r['return'] == 0
-    assert r['identities'] == [{'hash': '1234567890ABCDEF1234567890ABCDEF12345678', 'name': 'Apple Development: fursin_g@yahoo.fr (9D2D8TV87S)'},
+    assert r['identities'] == [{'hash': '1234567890ABCDEF1234567890ABCDEF12345678', 'name': 'Apple Development: someone@example.org (ABCDE12345)'},
                                {'hash': 'ABCDEF1234567890ABCDEF1234567890ABCDEF12', 'name': 'Developer ID Application: Someone (TEAM)'}]
 
 
@@ -268,8 +268,8 @@ def test_team_is_the_ou_of_the_certificate(target):
     task = CTask.__new__(CTask)
     task.cm = FakeCM()
     task._run = lambda ctx, cmd, timeout = None: {'return': 0, 'returncode': 0, 'stderr': '',
-                                                  'stdout': 'subject= /UID=9JNV2882S9/CN=Apple Development: x (9D2D8TV87S)/OU=8422C4F4W6/O=Grigori Fursin/C=US\n'}
-    assert task._team({}, 'Apple Development: x (9D2D8TV87S)') == {'return': 0, 'team': '8422C4F4W6'}
+                                                  'stdout': 'subject= /UID=FHJKL67890/CN=Apple Development: x (ABCDE12345)/OU=QRSTV34567/O=Alice Example/C=US\n'}
+    assert task._team({}, 'Apple Development: x (ABCDE12345)') == {'return': 0, 'team': 'QRSTV34567'}
     task._run = lambda ctx, cmd, timeout = None: {'return': 0, 'returncode': 0, 'stdout': 'unable to load certificate', 'stderr': ''}
     assert task._team({}, 'nobody')['return'] > 0
 
@@ -326,10 +326,10 @@ def test_cached_targets_with_an_expired_or_missing_profile_are_not_reused(target
 def test_runner_project_is_written_for_the_team_and_bundle(target, tmp_path):
     CTask = target['CTask']
     task = CTask.__new__(CTask)
-    proj = task._write_runner_project(str(tmp_path / 'runner'), 'org.ctuning.cmeta.runner', '8422C4F4W6', '16.0')
+    proj = task._write_runner_project(str(tmp_path / 'runner'), 'org.ctuning.cmeta.runner', 'QRSTV34567', '16.0')
     pbx = pathlib.Path(proj, 'project.pbxproj').read_text(encoding = 'utf-8')
     assert 'PRODUCT_BUNDLE_IDENTIFIER = "org.ctuning.cmeta.runner";' in pbx
-    assert 'DEVELOPMENT_TEAM = 8422C4F4W6;' in pbx and 'IPHONEOS_DEPLOYMENT_TARGET = 16.0;' in pbx
+    assert 'DEVELOPMENT_TEAM = QRSTV34567;' in pbx and 'IPHONEOS_DEPLOYMENT_TARGET = 16.0;' in pbx
     assert 'CODE_SIGN_STYLE = Automatic;' in pbx and '\t' in pbx
     scheme = pathlib.Path(proj, 'xcshareddata', 'xcschemes', 'CMetaRunner.xcscheme').read_text(encoding = 'utf-8')
     assert scheme.count('container:CMetaRunner.xcodeproj') == 2

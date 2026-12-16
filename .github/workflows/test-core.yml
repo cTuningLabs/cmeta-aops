@@ -75,7 +75,7 @@ jobs:
 
       - name: Install cMeta framework
         env:
-          GH_USER: gfursin
+          GH_USER: x-access-token
           GH_TOKEN: ${{ secrets.PRIVATE_GH_TOKEN_CMETA }}
         run: |
           git clone https://${GH_USER}:${GH_TOKEN}@github.com/cTuningLabs/cmeta.git

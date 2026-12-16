@@ -45,6 +45,8 @@ class CTask(InitCTask):
             version_policy: str = None,      # known | latest | ask for every tool of the run (else CMETA_VERSION_POLICY, else config::task)
             versions_ttl_hours: str = None,  # hours a cached lookup of a newest version is trusted (else CMETA_VERSIONS_TTL_HOURS, else config::task; 24)
             reuse_conflict: str = None,      # warn | all | error | ignore: a storage key asked again in the run with another version (else CMETA_REUSE_CONFLICT, else config::task; warn)
+            secret_variables: str = None,       # --use.init.secret_variables=<names or wildcards, with commas>: variables that carry a secret, for this run (beside the key secret_variables of config::task)
+            not_secret_variables: str = None,   # --use.init.not_secret_variables=<names>: variables whose name only looks like a secret's, for this run (beside the key of config::task)
     ):
 
         """
@@ -98,6 +100,14 @@ class CTask(InitCTask):
         value = reuse_conflict or os.environ.get(REUSE_CONFLICT_ENV)
         if value not in (None, ''):
             result['reuse_conflict'] = str(value)
+
+        # --use.init.secret_variables=<names>, --use.init.not_secret_variables=<names>: what the files of this run
+        # keep of an environment (category/task/api/ctask.py) - the names of this run beside the config's
+        for key, given in (('secret_variables', secret_variables), ('not_secret_variables', not_secret_variables)):
+            if given:
+                from task_c36be4b9314a45e0.api.ctask import env_names
+
+                result[key] = env_names(result.get(key)) + [n for n in env_names(given) if n not in env_names(result.get(key))]
 
         return result
 

@@ -299,7 +299,7 @@ def test_a_quiet_run_never_starts_an_install_that_asks_for_administrator_rights(
 ###################################################################################################
 # Through the task engine: "only one cache entry should exist with such parameters and different features"
 
-TASK_DESC = '''authors: Grigori Fursin
+TASK_DESC = '''authors: cMeta tests
 cache: True
 cache_params:
   - name

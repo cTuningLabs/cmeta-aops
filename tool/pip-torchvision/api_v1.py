@@ -112,7 +112,7 @@ def fetch(url, timeout = 60):
 
 
 # PyPI's own record of the package: the releases there are, and which torch each one says it needs. The numbering
-# above is PyTorch's habit, not a promise: torch 2.15.0 (2026-10-28) came with torchvision 0.29.2, whose metadata
+# above is PyTorch's custom, not a promise: torch 2.15.0 (2026-10-28) came with torchvision 0.29.2, whose metadata
 # says "torch>=2.14.0" - there is no 0.30.0. So the pair the numbering gives is taken when it is released, and what
 # the releases themselves say decides when it is not.
 PYPI_RELEASES = 'https://pypi.org/pypi/torchvision/json'

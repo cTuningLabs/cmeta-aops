@@ -57,7 +57,7 @@ class CTool(InitCTool):
 
              file_versions = os.path.join(path_home, 'version.json')
              if os.path.isfile(file_versions):
-                 # FGG: it may happen in Docker containers with CUDA - they don't ship version.json ...
+                 # It may happen in Docker containers with CUDA - they don't ship version.json ...
 
                  r = self.cm.utils.files.read_file(file_versions)
                  if self.cm.catch_error(r): return r
@@ -122,7 +122,7 @@ class CTool(InitCTool):
             _with = params.get('with', {})
 
 #            if not _with.get('static', False):
-# FGG: we need it both for static and dynamic libs
+# Note: we need it both for static and dynamic libs
 
             features = result['features']
 

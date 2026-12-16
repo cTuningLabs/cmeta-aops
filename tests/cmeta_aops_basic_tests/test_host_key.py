@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
-REF = 'fgg.crypt::ssh-x/2026/id_ed25519'
+REF = 'my.keys::ssh-x/2026/id_ed25519'
 
 
 @pytest.fixture
@@ -78,7 +78,7 @@ def test_host_key_as_a_reference(host, tmp_path):
     host.answers[('utils', 'find_by_cid')] = {'return': 0, 'artifacts': [{'path': str(art)}]}
     r = host.key_({'control': {}}, 'lab')
     assert r == {'return': 0, 'ref': REF, 'path': str(private), 'public': str(private) + '.pub'}
-    assert [p['command'] for p in host.calls] == ['find_by_cid'] and host.calls[0]['arg1'] == 'fgg.crypt::ssh-x'
+    assert [p['command'] for p in host.calls] == ['find_by_cid'] and host.calls[0]['arg1'] == 'my.keys::ssh-x'
 
     # the same reference in place of a host, from the cache now
     r2 = host.key_({'control': {}}, REF)
@@ -100,7 +100,7 @@ def test_host_key_through_a_secret(host, tmp_path, monkeypatch):
     monkeypatch.setenv('HOME', str(tmp_path / 'home'))
     monkeypatch.setenv('USERPROFILE', str(tmp_path / 'home'))
     host.answers[('secret', 'which')] = {'return': 16, 'error': 'no secret holds a copy'}
-    r = host.key_({'control': {}}, 'fgg.crypt::ssh-x/2026/id_other')
+    r = host.key_({'control': {}}, 'my.keys::ssh-x/2026/id_other')
     assert r['return'] == 1 and 'not on this machine' in r['error'] and 'cx secret which' in r['error']
 
 
@@ -113,7 +113,7 @@ def test_host_key_errors(host, tmp_path):
     assert 'declares no access.key' in host.key_({'control': {}}, 'bare')['error']
     host.hosts['gone'] = [{'alias': 'gone', 'desc': {'access': {'key': str(tmp_path / 'missing')}}}]
     assert 'key file not found' in host.key_({'control': {}}, 'gone')['error']
-    assert 'must be <category>::<artifact>/<file' in host.key_({'control': {}}, 'fgg.crypt::ssh-x')['error']
+    assert 'must be <category>::<artifact>/<file' in host.key_({'control': {}}, 'my.keys::ssh-x')['error']
 
 
 def test_run_openssh_names_the_command():

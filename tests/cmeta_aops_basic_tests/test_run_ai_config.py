@@ -21,7 +21,7 @@ def run_ai(task_namespace):
 
 DESC = ('# a work item\n'
         'ai_uses:\n'
-        '  - fgg.project::cMeta     # its rules\n'
+        '  - my.project::cMeta      # its rules\n'
         'ai_gateway: login\n')
 
 

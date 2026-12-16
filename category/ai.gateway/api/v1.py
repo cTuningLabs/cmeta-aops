@@ -280,7 +280,7 @@ class Category(InitCategory):
         except ValueError:
             return status, text[:400]
 
-    def _catalog(self, desc, wire, header, key, client = None):
+    def _catalog(self, desc, wire, header, key, client = None, answer = None):
         """The model names a wire offers -> (names, the url, an error or ''): the wire's own catalog (catalogs: {wire:
         path}) when declared, else the whole catalog - of which the anthropic wire takes the claude-* names."""
         cats = desc.get('catalogs') if isinstance(desc.get('catalogs'), dict) else {}
@@ -293,6 +293,9 @@ class Category(InitCategory):
         if wire == 'anthropic':
             extra['anthropic-version'] = ANTHROPIC_VERSION
         status, data = self._http(url, self._headers(header, key, extra))
+        if answer is not None:
+            # (what the gateway answered, for a caller that tells a refusal from a gateway that does not answer)
+            answer.update(status = status, data = data)
         if status != 200 or not isinstance(data, dict):
             return [], url, 'http %s from %s: %s' % (status, url, str(data)[:200])
         names = [str(m.get('id')) for m in (data.get('data') or []) if isinstance(m, dict) and m.get('id')]
@@ -329,11 +332,46 @@ class Category(InitCategory):
                     return ''
             except OSError:
                 return 'the gateway does not answer (nothing listens on %s:%d); start it: %s' % (u.hostname, port, hint)
-        names, url, e = self._catalog(desc, wire, header, key, client)
+        answer = {}
+        names, url, e = self._catalog(desc, wire, header, key, client, answer = answer)
         if not e:
             return ''
+        if answer.get('status'):
+            # it answered: the gateway runs - what it refused is said in its own words, never "start it"
+            return self._refusal(answer['status'], answer.get('data'), url, str((desc.get('auth') or {}).get('secret') or ''))
         hint = self._start_hint(desc)
         return 'the gateway does not answer (%s)%s' % (e, ('; start it: ' + hint) if hint else '')
+
+    @staticmethod
+    def _refusal(status, data, url, secret = ''):
+        """What a gateway that ANSWERED with an error refused, for a person: its status, its own code and words (an
+        OpenAI- or Anthropic-style {"error": {"code"|"type", "message"}}, or a plain text), and what that usually
+        means - a used-up quota or budget of the account behind it, a key it does not take, a rate limit, a service
+        behind it that does not answer. Never the start command of a server: this one runs (2026-12-15: a budget
+        of the upstream account read as "the gateway does not answer; start it")."""
+        err = data.get('error') if isinstance(data, dict) else None
+        if isinstance(err, dict):
+            code, said = str(err.get('code') or err.get('type') or ''), str(err.get('message') or '')
+        else:
+            code = ''
+            said = str(err or (data.get('message') if isinstance(data, dict) else '') or data or '')
+        said = ' '.join(said.split())[:300]
+        words = (code + ' ' + said).lower()
+        if any(w in words for w in ('budget', 'quota', 'credit', 'billing', 'spend limit', 'spending')):
+            why = ('a quota or budget of the account behind the gateway is used up - the gateway runs: wait for the '
+                   'reset the message names, ask whoever runs the gateway to raise it, or choose another gateway')
+        elif status == 429:
+            why = 'too many requests, or a rate limit of the account - try again later'
+        elif status in (401, 403) and any(w in words for w in ('key', 'auth', 'credential', 'unauthorized', 'token')):
+            why = 'the gateway does not take the key' + (' - renew it: cx secret store %s --force' % secret if secret else '')
+        elif status in (401, 403):
+            why = 'the gateway refuses this account or this key'
+        elif status in (502, 503, 504):
+            why = 'the gateway runs, but what it passes requests on to does not answer'
+        else:
+            why = 'the gateway answered with an error'
+        return 'the gateway answers and refuses: %s (http %s from %s%s%s)' % (why, status, url, (': ' + code) if code else '',
+                                                                           (' - ' + said) if said else '')
 
     @staticmethod
     def _defaults(desc, harness):
@@ -715,7 +753,7 @@ class Category(InitCategory):
                 names, _, e = self._catalog(desc, 'anthropic', header, key, client)
                 chosen = names[0] if names else ''
             if not own_login:
-                notes.append('Claude Code on a key: the claude.ai connectors (HubSpot, Microsoft 365, ...) are unavailable in '
+                notes.append('Claude Code on a key: the claude.ai connectors (a CRM, Microsoft 365, ...) are unavailable in '
                              'this session (switched off in its settings); -ln for a session that needs them')
         elif harness == 'codex':
             p = 'model_providers.' + alias

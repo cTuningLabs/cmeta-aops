@@ -7,7 +7,7 @@ scp: `push -q`, `run --script` and `pull -q`.
 
 ```
 cx task run test-on-hosts --cmds="task run explore-tool-versions yq;tool check-updates"            # launch, round id printed
-cx task run test-on-hosts --cmds="..." --hosts=lab-laptop-ubuntu,lab-mac-mini-macos,here --id=yq1  # hosts and id chosen
+cx task run test-on-hosts --cmds="..." --hosts=lab-laptop-ubuntu,lab-mac-macos,here --id=yq1       # hosts and id chosen
 cx task run test-on-hosts --action=peek --id=yq1 [--hosts=...]                                     # running or done, the steps
 cx task run test-on-hosts --action=collect --id=yq1 [--files=*.jsonl] [--to=<folder>]              # the results here
 cx task run test-on-hosts --action=remove --id=yq1                                                 # the hosts' folders removed

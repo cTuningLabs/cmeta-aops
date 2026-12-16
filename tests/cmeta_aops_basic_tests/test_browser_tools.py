@@ -106,7 +106,7 @@ TB_VERSIONS = {"LATEST_THUNDERBIRD_ALPHA_VERSION": "54.0a2", "LATEST_THUNDERBIRD
                "LATEST_THUNDERBIRD_NIGHTLY_VERSION": "162.0a1", "LATEST_THUNDERBIRD_VERSION": "160.0",
                "THUNDERBIRD_ESR": "153.7.0esr", "THUNDERBIRD_ESR_NEXT": ""}
 
-# "snap info thunderbird" on Ubuntu 26.04 without the snap (the P14s Gen 4, 2026-11-17; stdout - snap's "1 new
+# "snap info thunderbird" on Ubuntu 26.04 without the snap (a Linux laptop, 2026-11-17; stdout - snap's "1 new
 # warning" line goes to stderr): since July 2026 the snap's latest/stable is the monthly release, the ESR esr/stable
 TB_SNAP_INFO = """name:      thunderbird
 summary:   Mozilla Thunderbird email application
@@ -297,7 +297,7 @@ Publisher: Mozilla
 Publisher Url: https://www.mozilla.org/
 """
 
-# "apt-cache policy firefox" on Ubuntu 26.04 (the P14s Gen 4, 2026-11-17): the transitional package of the snap
+# "apt-cache policy firefox" on Ubuntu 26.04 (a Linux laptop, 2026-11-17): the transitional package of the snap
 FF_APT_POLICY = """firefox:
   Installed: 1:1snap1-0ubuntu9.1
   Candidate: 1:1snap1-0ubuntu9.1

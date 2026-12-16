@@ -80,7 +80,7 @@ class CTool(InitCTool):
         The runtime of the LLVM that provides clang comes first. The setup sorts the candidates by version,
         then by the length of their path, and every libomp carries the version "default", so the
         distribution's /usr/lib/llvm-N/lib/libomp.so (a short path) came before the one in cMeta's LLVM
-        entry and a clang 23 build linked and loaded the distribution's runtime (the P14s Gen 4,
+        entry and a clang 23 build linked and loaded the distribution's runtime (a Linux laptop,
         2026-11-01). A path under that LLVM's home is marked priority (the "!" the setup keeps on top).
         """
         home = (((ctx.get('tasks', {}).get('global', {}).get('llvm') or {}).get('features') or {}).get('paths') or {}).get('home')

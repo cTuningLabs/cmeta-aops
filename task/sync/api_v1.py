@@ -452,6 +452,668 @@ def identity_digests(plan):
     return identity, digest, legacy_digest
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# mode git (2026-12-15): a pair that carries the commits of a git clone here, with their history, to a clone on the far
+# side - a repository that has no git remote gets a real clone there (a site's git door serves only a real clone). A
+# file sync never carries a .git (a .git under a two-way file sync breaks while the sync says it succeeded): git's own
+# exchange does, by a bundle - made here, copied as the file modes copy (rclone over the host's ssh), fetched there and
+# fast-forwarded. Never forced unless the run says --force; nothing is lost then (a stash, a ref).
+# The tags that point into the branch's history travel with it (tags: no in the pair: none) - a version with a name
+# is a tag, and a site's git door serves the tags of its clone. A new tag is made there; one that is there at another
+# commit is refused and never moved (--force: moved, the old one kept there under a ref); none is ever deleted there.
+
+# the words of the file modes: a pair of mode git has none of them
+FILE_MODE_FIELDS = ('repos', 'dirs', 'exclude', 'exclude_categories', 'resync_mode', 'max_delete', 'initial_mode',
+                    'initial_max_delete', 'transfers', 'bwlimit', 'remove_empty_dirs')
+
+# the line after which the far side's script answers, a field a line (key=value): what a login shell prints before it
+# is not read
+GIT_MARK = '@@cmeta-sync-git'
+
+GIT_SHA = re.compile(r'[0-9a-f]{40}(?:[0-9a-f]{24})?')
+
+GIT_BRANCH = re.compile(r'[A-Za-z0-9_][A-Za-z0-9._/-]*')
+
+GIT_TAG = re.compile(r'[A-Za-z0-9_][A-Za-z0-9._/+@-]*')
+
+# the annotated tags of one run are named to git on a command line, which has an end (32,767 characters on Windows):
+# what does not fit travels with the next run, and the run says so
+GIT_TAGS_ROOM = 24000
+
+# where the far side keeps a tag that --force moved (a folder of its own: git cannot keep refs/cmeta-sync/before-<run
+# id>, the far head a forced run keeps, beside names under it)
+GIT_TAGS_KEPT = 'refs/cmeta-sync/tags-before-%s/%s'
+
+# what a run says when the far side did not take its tags (all or none)
+TAGS_NOT_SET = ('the tags were not set there, none of them: one changed there since it was read, or the bundle did not '
+                'bring it - run the sync again')
+
+
+def git_branch_ok(name):
+    """A branch name a pair may give (main, release/1.2): git's rules, kept simple - and nothing a shell would read."""
+    return (isinstance(name, str) and bool(GIT_BRANCH.fullmatch(name)) and '..' not in name and '//' not in name
+            and '/.' not in name and not name.endswith(('/', '.', '.lock')))
+
+
+def git_tag_ok(name):
+    """A tag name a pair carries (v1.4.0, release/2026-12, pkg@1.2+b3): git's rules, kept simple - and nothing a shell
+    would read. A tag of another name stays here, and the run says so."""
+    return (isinstance(name, str) and bool(GIT_TAG.fullmatch(name)) and '..' not in name and '//' not in name
+            and '/.' not in name and not name.endswith(('/', '.', '.lock')))
+
+
+def git_here(args, cwd=None, check=True, timeout=3600, stdin_text=None):
+    """git on this machine, in cwd (its -C): what it printed. A failure is a ValueError with git's own last word, or ''
+    without check. It never asks (no terminal, no prompt) and names files as they are (core.quotepath off); stdin_text
+    is what it reads on its stdin (update-ref --stdin), else nothing."""
+    env = dict(os.environ, GIT_TERMINAL_PROMPT='0')
+    for k in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_CEILING_DIRECTORIES'):
+        env.pop(k, None)
+    argv = ['git'] + (['-C', str(cwd)] if cwd else []) + ['-c', 'core.quotepath=off'] + [str(a) for a in args]
+    try:
+        fed = {'stdin': subprocess.DEVNULL} if stdin_text is None else {'input': stdin_text.encode('utf-8')}
+        p = subprocess.run(argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout, **fed)
+    except FileNotFoundError:
+        raise ValueError('git is not on the PATH of this machine: a pair of mode git needs it')
+    except subprocess.TimeoutExpired:
+        raise ValueError('git %s did not end in %d s (in %s)' % (args[0], timeout, cwd))
+    if p.returncode:
+        if not check:
+            return ''
+        said = [x for x in p.stderr.decode('utf-8', 'replace').strip().splitlines() if x.strip()]
+        raise ValueError('git %s (in %s): %s' % (args[0], cwd, said[0] if said else 'exit %d' % p.returncode))
+    return p.stdout.decode('utf-8', 'replace')
+
+
+def git_ok(args, cwd):
+    """Whether git says yes (exit 0): merge-base --is-ancestor and the like."""
+    try:
+        git_here(args, cwd)
+        return True
+    except ValueError:
+        return False
+
+
+def git_lines(text, sep='\n'):
+    return [x for x in str(text or '').split(sep) if x.strip()]
+
+
+def short(sha):
+    return str(sha)[:10] if sha else 'none'
+
+
+def counted(n, word):
+    return '%d %s%s' % (n, word, '' if n == 1 else 's')
+
+
+def by_version(name):
+    """A key that sorts names with numbers as a person reads them: v0.9.0 before v0.10.0."""
+    return [int(x) if i % 2 else x for i, x in enumerate(re.split(r'([0-9]+)', str(name)))]
+
+
+def named(names, most=5):
+    """Names for a line a person reads: the first ones, and how many more."""
+    names = list(names)
+    return ', '.join(names[:most]) + (' and %d more' % (len(names) - most) if len(names) > most else '')
+
+
+def parse_tags(text):
+    """What git show-ref --tags -d printed, as {name: {object, commit}}: the object a tag names (for an annotated tag
+    its tag object) and the commit it leads to."""
+    out = {}
+    for line in git_lines(str(text or '').replace('\r', '')):
+        sha, _, ref = line.strip().partition(' ')
+        if not GIT_SHA.fullmatch(sha) or not ref.startswith('refs/tags/'):
+            continue
+        name = ref[len('refs/tags/'):]
+        if name.endswith('^{}'):
+            if name[:-3] in out:
+                out[name[:-3]]['commit'] = sha
+        else:
+            out[name] = {'object': sha, 'commit': sha}
+    return out
+
+
+def git_tags(path, head):
+    """The tags of the clone in path that point into the history of head - at one of its commits, a lightweight tag
+    or an annotated one: {name: {object, commit, annotated}}. A tag of a commit that only another branch holds is
+    not among them."""
+    merged = {x.strip()[len('refs/tags/'):] for x in git_lines(git_here(
+        ['for-each-ref', '--merged=' + head, '--format=%(refname)', 'refs/tags'], path))}
+    every = parse_tags(git_here(['show-ref', '--tags', '-d'], path, check=False))
+    return {n: dict(t, annotated=t['object'] != t['commit']) for n, t in every.items() if n in merged}
+
+
+def tags_text(tags):
+    """The tags of a run for a person: 1 tag (v0.2.0)."""
+    return '%s (%s)' % (counted(len(tags), 'tag'), named(t['name'] for t in tags)) if tags else ''
+
+
+def tag_ref_lines(tags, run_id):
+    """What git update-ref --stdin is told there, all or nothing: a new tag is made (refused when one of that name
+    came meanwhile), a moved one is set from the object that was read, its old one kept under GIT_TAGS_KEPT."""
+    lines = []
+    for t in tags:
+        if t.get('old'):
+            lines += ['create ' + GIT_TAGS_KEPT % (run_id, t['name']) + ' ' + t['old'],
+                      'update refs/tags/%s %s %s' % (t['name'], t['object'], t['old'])]
+        else:
+            lines.append('create refs/tags/%s %s' % (t['name'], t['object']))
+    return lines
+
+
+def sh_folder(path):
+    """A folder of the far side for its shell: a path the endpoint gives (':sftp:<path>', relative to the login's home
+    as sftp takes it, or absolute) - "$HOME"/'<path>' or '<path>'."""
+    path = str(path)
+    if path.startswith(':sftp:'):
+        path = path[len(':sftp:'):]
+    return shlex.quote(path) if path.startswith('/') else '"$HOME"/' + shlex.quote(path)
+
+
+def far_probe_script(path, branch, new='', tags=False):
+    """The far side's answer to "what is in the destination?", as far_probe_here gives it here: kind (missing, notdir,
+    empty, files, bare, clone), entries (besides .git), head_ref, branch_head, dirty (tracked files changed), roots (the
+    first commits of every ref), ahead_by (the commits of the far branch after the source's head new, when the far side
+    has it in its branch: the far side is ahead), tags (asked with tags: every tag there, as parse_tags reads it),
+    error (git's first word when it refuses the clone, such as a dubious ownership), nogit. Read only."""
+    return '\n'.join([
+        'main() {',
+        'P=' + sh_folder(path) + '; B=' + shlex.quote(branch) + '; NEW=' + shlex.quote(new),
+        'echo ' + GIT_MARK,
+        'command -v git >/dev/null 2>&1 || { echo nogit=1; return 0; }',
+        'if [ ! -e "$P" ]; then echo kind=missing; return 0; fi',
+        'if [ ! -d "$P" ]; then echo kind=notdir; return 0; fi',
+        'n=$(ls -A "$P" | grep -v -x -F -c .git)',
+        'if [ -e "$P/.git" ]; then',
+        '  echo kind=clone; echo "entries=$n"',
+        '  s=$(git -C "$P" status --porcelain --untracked-files=no 2>&1) || '
+        '{ printf "error=%s\\n" "$(printf "%s\\n" "$s" | head -n 1)"; return 0; }',
+        '  echo "dirty=$(printf "%s" "$s" | grep -c .)"',
+        '  echo "head_ref=$(git -C "$P" symbolic-ref -q HEAD)"',
+        '  h=$(git -C "$P" rev-parse -q --verify "refs/heads/$B^{commit}"); echo "branch_head=$h"',
+        '  echo "roots=$(git -C "$P" rev-list --max-parents=0 --all | tr "\\n" " ")"',
+        '  if [ -n "$NEW" ] && [ -n "$h" ] && [ "$h" != "$NEW" ] && git -C "$P" merge-base --is-ancestor "$NEW" "$h" '
+        '2>/dev/null; then echo "ahead_by=$(git -C "$P" rev-list --count "$NEW..$h")"; fi',
+    ] + (['  git -C "$P" show-ref --tags -d 2>/dev/null | sed "s/^/tag=/"'] if tags else []) + [
+        'elif [ -f "$P/HEAD" ] && [ -d "$P/objects" ] && [ -d "$P/refs" ]; then echo kind=bare',
+        'elif [ "$n" = 0 ]; then echo kind=empty',
+        'else echo kind=files; echo "entries=$n"',
+        'fi',
+        '}',
+        'main </dev/null', ''])
+
+
+def far_prepare_script(path, branch):
+    """The far side's new clone, before its bundle comes: the folder, git init, its HEAD on the branch."""
+    return '\n'.join([
+        'main() {',
+        'P=' + sh_folder(path) + '; B=' + shlex.quote(branch),
+        'echo ' + GIT_MARK,
+        'mkdir -p "$P" && git -C "$P" init -q && git -C "$P" symbolic-ref HEAD "refs/heads/$B" && echo ready=1 '
+        '|| echo "error=git init failed in $P"',
+        '}',
+        'main </dev/null', ''])
+
+
+def far_apply_script(path, branch, action, old, new, bundle, run_id, message, tags=()):
+    """The far side's step of a run, as far_apply_here does it here: the bundle (in the clone's .git) fetched, checked,
+    and the branch brought to it - create (a new clone), adopt (a clone made in a folder of files, --force), ff (a
+    fast-forward), force (the far head kept under refs/cmeta-sync/before-<run id>, its changes in a stash, then the
+    source's head), same (the branch stays: tags alone). Then the tags of the run (git_tag_moves) are set, all or
+    none: the annotated ones come with the bundle (bundle '': a run of lightweight tags alone has none). The bundle
+    is removed whatever happens. Answers head, dirty, stashed, kept, tags_set, or error."""
+    stash = ('git -c user.name=cmeta-sync -c user.email=cmeta-sync@localhost -c commit.gpgsign=false '
+             'stash push -q -m "$MSG" || fail "git stash failed"; echo stashed=1')
+    dirty = '[ -n "$(git status --porcelain --untracked-files=no)" ]'
+    on_branch = ('[ "$(git symbolic-ref -q HEAD)" = "refs/heads/$B" ] || fail "the far clone has another branch checked '
+                 'out than $B"')
+    steps = {
+        'create': ['git update-ref "refs/heads/$B" "$NEW" || fail "git update-ref failed"',
+                   'git reset -q --hard || fail "git reset failed"'],
+        'adopt': ['git update-ref "refs/heads/$B" "$NEW" || fail "git update-ref failed"',
+                  'git reset -q >/dev/null; [ "$(git rev-parse HEAD)" = "$NEW" ] || fail "git reset failed"',
+                  'if ' + dirty + '; then ' + stash + '; fi'],
+        'ff': [on_branch,
+               dirty + ' && fail "the far clone has uncommitted changes since it was read: run the sync again"',
+               'git merge -q --ff-only "$NEW" || fail "git merge --ff-only failed (an untracked file in the way?)"'],
+        'force': [on_branch,
+                  'if [ -n "$OLD" ]; then git update-ref "refs/cmeta-sync/before-$RUN" "$OLD" || fail "git update-ref '
+                  'failed"; echo "kept=refs/cmeta-sync/before-$RUN"; fi',
+                  'if ' + dirty + '; then ' + stash + '; fi',
+                  'git reset -q --hard "$NEW" || fail "git reset failed"'],
+        'same': [],
+    }[action]
+    tags = list(tags)
+    set_tags = []
+    if any(t.get('annotated') for t in tags):
+        # their tag objects come out of the bundle under names of the run, which are removed whatever happens
+        set_tags.append('git fetch -q --no-tags "$F" "refs/tags/*:refs/cmeta-sync/incoming-$RUN/*" || fail "git fetch '
+                        'of the tags from the bundle failed"')
+    if tags:
+        # a here-document that the shell does not read: the names go to git as they are
+        set_tags += ["git update-ref --stdin <<'CMETA_SYNC_TAGS' || fail \"" + TAGS_NOT_SET + '"'] + \
+            tag_ref_lines(tags, run_id) + ['CMETA_SYNC_TAGS', 'echo tags_set=%d' % len(tags)]
+    return '\n'.join([
+        'main() {',
+        'P=' + sh_folder(path) + '; B=' + shlex.quote(branch) + '; NEW=' + shlex.quote(new) + '; OLD=' +
+        shlex.quote(old or '') + '; RUN=' + shlex.quote(run_id) + '; F=' + shlex.quote('.git/' + bundle if bundle else '') +
+        '; MSG=' + shlex.quote(message),
+        'echo ' + GIT_MARK,
+        'fail() { echo "error=$*"; exit 3; }',
+        'cd "$P" || fail "no folder $P"',
+        'clean() { [ -z "$F" ] || rm -f "$P/$F"; git for-each-ref --format="delete %(refname)" '
+        '"refs/cmeta-sync/incoming-$RUN" 2>/dev/null | git update-ref --stdin 2>/dev/null; }',
+        'trap clean EXIT',
+        '[ -z "$F" ] || [ -f "$F" ] || fail "the bundle did not arrive: $P/$F"',
+        'cur=$(git rev-parse -q --verify "refs/heads/$B^{commit}")',
+        '[ "$cur" = "$OLD" ] || fail "the far branch $B moved since it was read (now ${cur:-none}): run the sync again"',
+    ] + ([] if action == 'same' else [
+        'git fetch -q --no-tags "$F" "refs/heads/$B" || fail "git fetch from the bundle failed"',
+        '[ "$(git rev-parse FETCH_HEAD)" = "$NEW" ] || fail "the bundle does not bring $NEW"',
+    ]) + steps + set_tags + [
+        'echo "head=$(git rev-parse HEAD)"',
+        'echo "dirty=$(git status --porcelain --untracked-files=no | grep -c .)"',
+        '}',
+        'main </dev/null', ''])
+
+
+def parse_far(text):
+    """The fields a far side's script printed after GIT_MARK (None without it: the script never ran)."""
+    lines = str(text or '').replace('\r', '').split('\n')
+    if GIT_MARK not in lines:
+        return None
+    out, tags = {}, []
+    for line in lines[lines.index(GIT_MARK) + 1:]:
+        key, sep, value = line.partition('=')
+        if not sep or not re.fullmatch(r'[a-z_]+', key):
+            continue
+        value = value.strip()
+        if key == 'tag':
+            tags.append(value)
+        elif key in ('dirty', 'entries', 'ahead_by', 'tags_set'):
+            out[key] = int(value) if value.isdigit() else 0
+        elif key == 'roots':
+            out[key] = [x for x in value.split() if GIT_SHA.fullmatch(x)]
+        elif key in ('branch_head', 'head'):
+            out[key] = value if GIT_SHA.fullmatch(value) else ''
+        elif key in ('nogit', 'ready', 'stashed'):
+            out[key] = value == '1'
+        else:
+            out[key] = value
+    found = parse_tags('\n'.join(tags))
+    if found:
+        out['tags'] = found
+    return out
+
+
+def far_probe_here(path, branch, new='', tags=False):
+    """What a destination on this machine holds - the fields of far_probe_script."""
+    p = Path(path)
+    if not p.exists():
+        return {'kind': 'missing'}
+    if not p.is_dir():
+        return {'kind': 'notdir'}
+    entries = [n for n in os.listdir(p) if n != '.git']
+    if (p / '.git').exists():
+        try:
+            dirty = len(git_lines(git_here(['status', '--porcelain', '--untracked-files=no'], p)))
+        except ValueError as exc:
+            return {'kind': 'clone', 'entries': len(entries), 'error': str(exc)}
+        head = git_here(['rev-parse', '-q', '--verify', 'refs/heads/%s^{commit}' % branch], p, check=False).strip()
+        out = {'kind': 'clone', 'entries': len(entries), 'dirty': dirty,
+               'head_ref': git_here(['symbolic-ref', '-q', 'HEAD'], p, check=False).strip(), 'branch_head': head,
+               'roots': git_here(['rev-list', '--max-parents=0', '--all'], p, check=False).split()}
+        if new and head and head != new and git_ok(['merge-base', '--is-ancestor', new, head], p):
+            out['ahead_by'] = int(git_here(['rev-list', '--count', new + '..' + head], p).strip())
+        found = parse_tags(git_here(['show-ref', '--tags', '-d'], p, check=False)) if tags else {}
+        if found:
+            out['tags'] = found
+        return out
+    if (p / 'HEAD').is_file() and (p / 'objects').is_dir() and (p / 'refs').is_dir():
+        return {'kind': 'bare'}
+    return {'kind': 'files', 'entries': len(entries)} if entries else {'kind': 'empty'}
+
+
+def far_apply_here(path, branch, action, old, new, bundle, run_id, message, tags=()):
+    """The far side's step of a run for a destination on this machine - what far_apply_script does there (bundle: its
+    file here, None when the run needs none)."""
+    p = Path(path)
+    if action in ('create', 'adopt'):
+        p.mkdir(parents=True, exist_ok=True)
+        git_here(['init', '-q'], p)
+        git_here(['symbolic-ref', 'HEAD', 'refs/heads/' + branch], p)
+    cur = git_here(['rev-parse', '-q', '--verify', 'refs/heads/%s^{commit}' % branch], p, check=False).strip()
+    if cur != (old or ''):
+        raise ValueError('the far branch %s moved since it was read (now %s): run the sync again' % (branch, short(cur)))
+    if action != 'same':
+        git_here(['fetch', '-q', '--no-tags', str(bundle), 'refs/heads/' + branch], p)
+        if git_here(['rev-parse', 'FETCH_HEAD'], p).strip() != new:
+            raise ValueError('the bundle does not bring ' + new)
+
+    def dirty():
+        return bool(git_lines(git_here(['status', '--porcelain', '--untracked-files=no'], p)))
+
+    def stash():
+        git_here(['-c', 'user.name=cmeta-sync', '-c', 'user.email=cmeta-sync@localhost', '-c', 'commit.gpgsign=false',
+                  'stash', 'push', '-q', '-m', message], p)
+        out['stashed'] = True
+
+    out = {}
+    if action not in ('create', 'adopt') and git_here(['symbolic-ref', '-q', 'HEAD'], p, check=False).strip() != \
+            'refs/heads/' + branch:
+        raise ValueError('the far clone has another branch checked out than ' + branch)
+    if action == 'create':
+        git_here(['update-ref', 'refs/heads/' + branch, new], p)
+        git_here(['reset', '-q', '--hard'], p)
+    elif action == 'adopt':
+        git_here(['update-ref', 'refs/heads/' + branch, new], p)
+        git_here(['reset', '-q'], p, check=False)          # the index is the commit; the folder's files stay as they are
+        if dirty():
+            stash()
+    elif action == 'ff':
+        if dirty():
+            raise ValueError('the far clone has uncommitted changes since it was read: run the sync again')
+        git_here(['merge', '-q', '--ff-only', new], p)
+    elif action == 'force':
+        if old:
+            git_here(['update-ref', 'refs/cmeta-sync/before-' + run_id, old], p)
+            out['kept'] = 'refs/cmeta-sync/before-' + run_id
+        if dirty():
+            stash()
+        git_here(['reset', '-q', '--hard', new], p)
+    tags = list(tags)
+    if tags:
+        incoming = 'refs/cmeta-sync/incoming-' + run_id
+        try:
+            if any(t.get('annotated') for t in tags):
+                git_here(['fetch', '-q', '--no-tags', str(bundle), 'refs/tags/*:%s/*' % incoming], p)
+            try:
+                git_here(['update-ref', '--stdin'], p, stdin_text='\n'.join(tag_ref_lines(tags, run_id)) + '\n')
+            except ValueError as exc:
+                raise ValueError('%s (%s)' % (TAGS_NOT_SET, exc))
+        finally:
+            gone = git_lines(git_here(['for-each-ref', '--format=delete %(refname)', incoming], p, check=False))
+            if gone:
+                git_here(['update-ref', '--stdin'], p, check=False, stdin_text='\n'.join(gone) + '\n')
+        out['tags_set'] = len(tags)
+    out['head'] = git_here(['rev-parse', 'HEAD'], p).strip()
+    out['dirty'] = len(git_lines(git_here(['status', '--porcelain', '--untracked-files=no'], p)))
+    return out
+
+
+def git_relation(src, far):
+    """How the far branch's head stands to the source's, read in the source: {} (no far head, or the same), or
+    how: behind (a fast-forward), ahead (by: the far commits the source lacks), diverged, unknown (a commit the
+    source has never seen); known: the source has the far head."""
+    old, new, p = far.get('branch_head') or '', src['head'], src['path']
+    if far.get('kind') != 'clone' or not old or old == new:
+        return {}
+    if git_here(['cat-file', '-t', old], p, check=False).strip() != 'commit':
+        # a commit made there: the far side says whether its branch only went on from the source's head
+        return {'how': 'ahead', 'known': False, 'by': far['ahead_by']} if far.get('ahead_by') else {'how': 'unknown',
+                                                                                                   'known': False}
+    if git_ok(['merge-base', '--is-ancestor', old, new], p):
+        return {'how': 'behind', 'known': True}
+    if git_ok(['merge-base', '--is-ancestor', new, old], p):
+        return {'how': 'ahead', 'known': True, 'by': int(git_here(['rev-list', '--count', new + '..' + old], p).strip())}
+    return {'how': 'diverged', 'known': True}
+
+
+def git_tag_moves(src, far, force):
+    """What a run does to the far side's tags, from the source's tags that point into the branch's history (src['tags'];
+    None: the pair carries none) and every tag the far side has: -> (the tags to set there, each {name, object, commit,
+    annotated, old, old_commit} - old: the object the far tag names now, '' for a new one -, refused, notes, how many
+    travel with a later run). A tag the far side has at the same object is left; one it has at another commit, or as
+    another tag object, is never moved silently: refused, with what to do - --force moves it, and the far side keeps
+    the old one under refs/cmeta-sync/tags-before-<run id>/. A far tag the source lacks (deleted here, or made there)
+    stays as it is: no run deletes a tag."""
+    mine, theirs = src.get('tags'), far.get('tags') or {}
+    todo, refused, notes = [], [], []
+    for name in sorted(mine or {}, key=by_version):
+        t, there = mine[name], theirs.get(name)
+        if there and there.get('object') == t['object']:
+            continue
+        todo.append(dict(t, name=name, old=(there or {}).get('object', ''), old_commit=(there or {}).get('commit', '')))
+    skipped = sorted(src.get('tags_skipped') or [], key=by_version)
+    if skipped:
+        notes.append('%s NOT carried (a name with other characters than letters, digits and . _ / + @ -): %s'
+                     % (counted(len(skipped), 'tag'), named(skipped)))
+    moved = [t for t in todo if t['old']]
+    if moved:
+        def where(t):
+            if t['old_commit'] == t['commit']:
+                return ('the tag %s is another tag object there than here, of the same commit %s (tagged again?)'
+                        % (t['name'], short(t['commit'])))
+            return 'the tag %s is at %s there and at %s here' % (t['name'], short(t['old_commit']), short(t['commit']))
+        what = '; '.join(where(t) for t in moved[:5]) + ('; and %d more' % (len(moved) - 5) if len(moved) > 5 else '')
+        one, first = len(moved) == 1, moved[0]
+        kept = '%s kept there as %s' % ('its old one is' if one else 'the old ones are',
+                                        GIT_TAGS_KEPT % ('<run id>', first['name'] if one else '<tag>'))
+        if force:
+            notes.append('forced: %s - moved there, %s' % (what, kept))
+        else:
+            refused.append(
+                '%s: a tag that is there is never moved silently - who took that version would get another one under '
+                'the same name. Give what changed a new name here (git tag <new name>) and set this one back to what it '
+                'is there (git tag -f %s %s), or remove the far tag when it is the wrong one (git tag -d %s in the far '
+                'clone), and run again - or run with --force: %s moved there and %s'
+                % (what, first['name'], short(first['old']), first['name'], 'it is' if one else 'they are', kept))
+    # the annotated tags of a run are named to git: what does not fit on its command line waits for the next run
+    now, later, room = [], 0, GIT_TAGS_ROOM
+    for t in todo:
+        if t['annotated']:
+            room -= len(t['name']) + 12
+            if room < 0:
+                later += 1
+                continue
+        now.append(t)
+    if later and not refused:
+        notes.append('%s more travel with the next run (a run names so many annotated tags to git as fit on a command '
+                     'line): run the sync again' % counted(later, 'tag'))
+    return now, refused, notes, later
+
+
+def git_move(src, far, rel, force):
+    """What a run does to the far side: the branch (git_branch_move) and, when that is not refused, the tags
+    (git_tag_moves) - {action, old, known, refused, notes, tags: [the tags to set there], tags_later}. A run whose
+    branch is the same there still has work when a tag is new: action same with tags."""
+    out = git_branch_move(src, far, rel, force)
+    out.update(tags=[], tags_later=0)
+    if out['refused'] or not out['action']:
+        return out
+    tags, refused, notes, later = git_tag_moves(src, far, force)
+    out['notes'] += notes
+    if refused:
+        out['refused'] += refused
+        out['action'] = ''
+    else:
+        out.update(tags=tags, tags_later=later)
+    return out
+
+
+def git_branch_move(src, far, rel, force):
+    """What a run does to the far side, from the source, what the far side holds and how the two heads stand:
+    {action: create | adopt | same | ff | force, old: the far head, known, refused: [what stops it and what to do],
+    notes: [said with the verdict]}. A refusal is never forced, but --force takes over a folder of files, another head
+    of the branch and uncommitted changes there - their state kept there (a stash, a ref); another history (a different
+    first commit) is another repository and stays refused."""
+    branch, new = src['branch'], src['head']
+    out = {'action': '', 'old': far.get('branch_head') or '', 'known': bool(rel.get('known')), 'refused': [],
+           'notes': []}
+    refuse, note = out['refused'].append, out['notes'].append
+    if src.get('dirty'):
+        note('the source has %s: NOT carried - only commits travel' % counted(src['dirty'], 'uncommitted change'))
+    kind = far.get('kind')
+    files = ('the destination holds files (%d at its top) but no git clone (a copy a file sync made?): move it aside '
+             'and run again - the clone is made in a missing or empty folder - or run with --force to make the clone in '
+             'place (the files that differ from the commit go to a stash there: git stash list)' % (far.get('entries') or 0))
+    if far.get('nogit'):
+        refuse('git is not on the far side (its login shell finds none): install git there')
+    elif far.get('error'):
+        refuse('git refuses the far clone: %s' % far['error'] + (' (a folder of another user: git config --global --add '
+                                                                 'safe.directory <folder> there)' if 'safe.directory' in
+                                                                far['error'] or 'ownership' in far['error'] else ''))
+    elif kind == 'notdir':
+        refuse('the destination is a file, not a folder')
+    elif kind == 'bare':
+        refuse('the destination is a bare repository: a pair of mode git keeps a clone with its files there - name '
+               'another folder')
+    elif kind in ('missing', 'empty'):
+        out['action'] = 'create'
+    elif kind == 'files':
+        out['action'] = 'adopt' if force else refuse(files) or ''
+    elif kind != 'clone':
+        refuse('the far side answered what this sync does not know (kind=%s)' % kind)
+    if out['refused'] or kind != 'clone':
+        return out
+    roots = set(far.get('roots') or [])
+    if roots and not roots & set(src['roots']):
+        refuse('the far clone has another history (its first commit %s, here %s): it is another repository - move it '
+               'aside or name another destination (--force does not change that)'
+               % (', '.join(short(r) for r in sorted(roots)), ', '.join(short(r) for r in src['roots'])))
+        return out
+    old, head_ref = out['old'], far.get('head_ref') or ''
+    if not old and (not roots or head_ref == 'refs/heads/' + branch):
+        # a clone without a commit of the branch (git init, a first run cut short): made as a new one
+        if far.get('entries'):
+            out['action'] = 'adopt' if force else refuse(files.replace('but no git clone', 'and a clone without commits')) or ''
+        else:
+            out['action'] = 'create'
+        return out
+    if head_ref != 'refs/heads/' + branch:
+        now = head_ref[len('refs/heads/'):] if head_ref.startswith('refs/heads/') else head_ref or 'a detached HEAD'
+        if head_ref:
+            refuse('the far clone has %s checked out, not %s: check out %s there (git checkout %s) - or name its branch '
+                   'in the pair (branch: %s)' % (now, branch, branch, branch, now))
+        else:
+            # parked at a commit or a tag there (a release held back by hand): no run moves it, forced or not
+            refuse('the far clone has a detached HEAD checked out, not %s: it is parked at a commit there (a release held '
+                   'back by hand?) and no run moves it - check out %s there (git checkout %s) when this sync shall bring '
+                   'it up again' % (branch, branch, branch))
+        return out
+    how = rel.get('how')
+    if old == new:
+        out['action'] = 'same'
+    elif how == 'behind':
+        out['action'] = 'ff'
+    else:
+        if how == 'ahead':
+            text = ('the far branch %s has %s the source lacks (%s..%s): bring them here first (a bundle or git fetch '
+                    'from there, then a merge) and run again' % (branch, counted(rel.get('by') or 0, 'commit'),
+                                                              short(new), short(old)))
+        else:
+            text = ('the far branch %s and the source\'s have diverged (the far head %s is %s): bring the far commits '
+                    'here, merge, and run again' % (branch, short(old), 'in the source\'s history but not under its '
+                                                    'head' if how == 'diverged' else 'not in the source\'s history'))
+        if force:
+            out['action'] = 'force'
+            note('forced: the far head %s is kept there under refs/cmeta-sync/before-<run id>' % short(old))
+        else:
+            refuse(text + ' - or run with --force: the far branch is set to the source\'s head and its own head is '
+                          'kept there under refs/cmeta-sync/before-<run id>')
+    dirty = far.get('dirty') or 0
+    if dirty and not out['refused']:
+        if force:
+            out['action'] = 'force'
+            note('forced: the far side\'s %s went to a stash there (git stash list)' % counted(dirty, 'uncommitted change'))
+        else:
+            refuse('the far clone has %s (git status there): commit them and bring them here, or put them aside (git '
+                   'stash), and run again - or run with --force: they go to a stash there (git stash list)'
+                   % counted(dirty, 'uncommitted change'))
+    elif dirty:
+        refuse('the far clone also has %s (git status there)' % counted(dirty, 'uncommitted change'))
+    if out['refused']:
+        out['action'] = ''
+    return out
+
+
+def git_set_back(src, move, last):
+    """The words for a far branch that somebody set back since the last run of the pair (last: the far head that run
+    left there; move: what this run does): '' unless this run fast-forwards a far head that is an older commit than
+    the one the last run left. The run still goes: a branch set back there does not hold against the next run, and
+    the dry run and the verdict say so."""
+    old = move.get('old') or ''
+    if move.get('action') != 'ff' or not last or not old or old == last or \
+            not git_ok(['merge-base', '--is-ancestor', old, last], src['path']):
+        return ''
+    return ('the far branch %s was set back there since the last run of this pair (that run left it at %s, it is at %s '
+            'now): this run moves it FORWARD again. To take commits back, revert them here (git revert) and run; to hold '
+            'the far clone at a release, check the release out there (git checkout <tag>): a run then stops until its '
+            'branch is checked out again' % (src['branch'], short(last), short(old)))
+
+
+def git_counts(src, move):
+    """What travels: (the commits the far side gets, the files that change there - names relative to the clone)."""
+    p, new, old, action = src['path'], src['head'], move.get('old'), move['action']
+    if action == 'same' or (action == 'force' and old == new):
+        return 0, []
+    if old and move.get('known'):
+        base = git_here(['merge-base', old, new], p, check=False).strip()
+        commits = int(git_here(['rev-list', '--count', new] + (['^' + base] if base else []), p).strip())
+        return commits, git_lines(git_here(['diff', '--name-only', '-z', old, new], p), '\0')
+    return (int(git_here(['rev-list', '--count', new], p).strip()),
+            git_lines(git_here(['ls-tree', '-r', '--name-only', '-z', new], p), '\0'))
+
+
+def git_bundle(src, move, bundle):
+    """The bundle of the run: the branch, without the commits the far side has (none when it has no commit the source
+    knows, or when the source's head is one of its commits), and the annotated tags of the run (their tag objects: a
+    lightweight tag is a name for a commit the branch brings or the far side has, and needs none); checked to bring
+    the head and the tags that were read. -> whether a bundle was made: a run of lightweight tags alone needs none."""
+    p, new, old, branch = src['path'], src['head'], move.get('old'), src['branch']
+    carried = move['action'] != 'same'
+    tags = [t for t in move.get('tags') or [] if t.get('annotated')]
+    if not carried and not tags:
+        return False
+    argv = ['bundle', 'create', str(bundle)] + (['refs/heads/' + branch] if carried else []) + \
+        ['refs/tags/' + t['name'] for t in tags]
+    if not carried:
+        argv.append('^' + new)                         # the tag objects alone: their commits are there
+    elif old and move.get('known'):
+        base = git_here(['merge-base', old, new], p, check=False).strip()
+        if base and base != new:
+            argv.append('^' + base)
+    git_here(argv, p)
+    heads = [x.split() for x in git_lines(git_here(['bundle', 'list-heads', str(bundle)], p))]
+    if carried and [new, 'refs/heads/' + branch] not in heads:
+        raise ValueError('the source branch %s moved while the run read it: run the sync again' % branch)
+    for t in tags:
+        if [t['object'], 'refs/tags/' + t['name']] not in heads:
+            raise ValueError('the source tag %s moved while the run read it: run the sync again' % t['name'])
+    return True
+
+
+def git_range_text(src, move):
+    """The range a run carries, for a person: old..new (branch): N commits, M files, K tags (their names)."""
+    branch, new, old = src['branch'], src['head'], move.get('old')
+    tags = tags_text(move.get('tags') or [])
+    what = counted(move.get('commits') or 0, 'commit') + ', ' + counted(len(move.get('names') or []), 'file') + \
+        (', ' + tags if tags else '')
+    return {'same': 'the far clone is at %s (%s): %s' % (short(new), branch, '0 commits, ' + tags if tags else
+                                                         'nothing to carry'),
+            'create': 'a new clone at %s (%s): %s' % (short(new), branch, what),
+            'adopt': 'a clone made in the folder of files, at %s (%s): %s' % (short(new), branch, what),
+            'ff': '%s..%s (%s): %s' % (short(old), short(new), branch, what),
+            'force': '%s -> %s (%s), forced: %s' % (short(old), short(new), branch, what)}.get(move['action'], '')
+
+
+def leaves_out_git(d):
+    """Whether a file pair's own excludes name .git (.git/**, **/.git/**, /.git/**): it carries no clone's history."""
+    return any(re.search(r'(?:^|/)\.git(?:/|$)', str(rule)) for rule in (d.get('exclude') or []))
+
+
+def folders_overlap(a, b):
+    """Whether two folders of pair_folders are one, or one holds the other, on the same machine."""
+    if a['host'] != b['host']:
+        return False
+    if a['remote']:
+        x, y = posixpath.normpath(a['path']), posixpath.normpath(b['path'])
+        return x == y or x.startswith(y.rstrip('/') + '/') or y.startswith(x.rstrip('/') + '/')
+    x, y = (os.path.normcase(os.path.realpath(f['path'])) for f in (a, b))
+    return os.path.splitdrive(x)[0] == os.path.splitdrive(y)[0] and os.path.commonpath([x, y]) in (x, y)
+
+
 class CTask(InitCTask):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, module_file_path=__file__, **kwargs)
@@ -569,7 +1231,7 @@ class CTask(InitCTask):
         allowed = {'authors', 'description', 'mode', 'source', 'destination', 'repos',
                    'dirs', 'exclude', 'exclude_categories', 'resync_mode', 'max_delete',
                    'initial_mode', 'initial_max_delete', 'transfers', 'bwlimit', 'also',
-                   'remove_empty_dirs', 'reindex', 'sensitivity'}
+                   'remove_empty_dirs', 'reindex', 'sensitivity', 'branch', 'tags'}
         if not isinstance(d, dict):
             raise ValueError('a sync description must be a mapping of fields')
         # A block (a mapping) the sync does not know belongs to another tool that reads the same artifact - such as
@@ -583,8 +1245,14 @@ class CTask(InitCTask):
             raise ValueError('also must be a list of sync artifact references')
         defaults = self.cdesc['defaults']
         mode = d.get('mode', defaults['mode'])
-        if mode not in ('bisync', 'copy', 'oneway', 'mirror'):
-            raise ValueError('mode must be bisync, copy/oneway, or mirror')
+        if mode not in ('bisync', 'copy', 'oneway', 'mirror', 'git'):
+            raise ValueError('mode must be bisync, copy/oneway, mirror or git')
+        if mode == 'git':
+            return self.git_definition(ctx, d, a, also)
+        for word in ('branch', 'tags'):
+            if word in d:
+                raise ValueError("%s is a word of mode git (a pair that carries a git clone's commits), not of mode %s"
+                                 % (word, mode))
         mode = 'copy' if mode == 'oneway' else mode
         remove_empty_dirs = d.get('remove_empty_dirs', defaults.get('remove_empty_dirs', False))
         if not isinstance(remove_empty_dirs, bool):
@@ -664,7 +1332,7 @@ class CTask(InitCTask):
         sensitivity, sensitive = sensitivity_of(d.get('sensitivity'))
         if sensitive:
             self.sensitive_checks(mode, repos, sides[1], sensitivity)
-        return dict(alias=alias, uid=uid, cache='local:sync--' + alias + '--' + uid,
+        plan = dict(alias=alias, uid=uid, cache='local:sync--' + alias + '--' + uid,
                     sensitivity=sensitivity, sensitive=sensitive,
                     state_ref='local:sync--' + alias + '--' + uid,
                     source=sides[0], destination=sides[1], mode=mode, filters=filters,
@@ -675,6 +1343,126 @@ class CTask(InitCTask):
                     initial_mode=initial_mode, initial_max_delete=initial_max_delete,
                     transfers=transfers, bwlimit=str(d.get('bwlimit', '')), also=also,
                     remove_empty_dirs=remove_empty_dirs, reindex=reindex, repos=repos)
+        self.git_pairs_apart(ctx, plan, d)
+        return plan
+
+    def git_definition(self, ctx, d, a, also):
+        """The plan of a pair of mode git (2026-12-15): its source a git clone here, its destination a folder here or
+        on a host; branch: the branch it carries (default: the source's current one at each run); tags: whether the
+        tags that point into the branch's history travel with it (default yes)."""
+        wrong = sorted(k for k in FILE_MODE_FIELDS if k in d)
+        if wrong:
+            raise ValueError("a pair of mode git carries a git clone's commits, not files: %s %s for the file modes"
+                             % (', '.join(wrong), 'is' if len(wrong) == 1 else 'are'))
+        branch = d.get('branch')
+        if branch is not None and not git_branch_ok(branch):
+            raise ValueError('branch is the name of a branch of the source (main, release/1.2): letters, digits and . _ / -, '
+                             'without .., a leading - or a trailing / - not ' + repr(branch))
+        tags = d.get('tags', True)
+        if not isinstance(tags, bool):
+            raise ValueError("tags says whether the tags that point into the branch's history travel with it: yes (the "
+                             'default) or no - not ' + repr(tags))
+        if isinstance(d.get('source'), dict) and d['source'].get('host', 'local') != 'local':
+            raise ValueError('the source of a pair of mode git is a git clone on this machine (host: local); its '
+                             'destination may be on a host')
+        sides = [self.endpoint(ctx, d.get(k), None) for k in ('source', 'destination')]
+        if not sides[1]['remote'] and folders_overlap(*({'host': 'local', 'path': s['path'], 'remote': False}
+                                                         for s in sides)):
+            raise ValueError('the source and the destination of a pair of mode git are two folders, one not inside the other')
+        reindex = d.get('reindex', True)
+        if not isinstance(reindex, bool):
+            raise ValueError('reindex must be true or false')
+        sensitivity, sensitive = sensitivity_of(d.get('sensitivity'))
+        if sensitive:
+            self.sensitive_checks('git', None, sides[1], sensitivity)
+        for side in sides:
+            side['selected_paths'] = [side['path']]
+        parts = a['cmeta_ref_parts']
+        uid, alias = parts['artifact_uid'], parts['artifact_alias']
+        plan = dict(alias=alias, uid=uid, cache='local:sync--' + alias + '--' + uid,
+                    sensitivity=sensitivity, sensitive=sensitive, state_ref='local:sync--' + alias + '--' + uid,
+                    source=sides[0], destination=sides[1], mode='git', branch=branch or '', tags=tags, filters=[],
+                    own_filters=[],
+                    resync_mode='', max_delete=0, initial_mode='', initial_max_delete=0, transfers=1, bwlimit='',
+                    also=also, remove_empty_dirs=False, reindex=reindex, repos=None)
+        self.git_pairs_apart(ctx, plan, d)
+        return plan
+
+    def host_identity(self, ref):
+        """A host of a definition as the UID of its artifact (a name or alias,UID resolved by find, kept per run), else
+        its name: two definitions name one host in different words."""
+        known = self.__dict__.setdefault('_host_identity', {})
+        key = str(ref)
+        if key not in known:
+            r = self.cm.access({'category': self.cmeta['uses_categories']['host'], 'command': 'find',
+                                'arg1': key.split('::')[-1], 'con': False})
+            found = (r.get('artifacts') or []) if not r.get('return') else []
+            known[key] = found[0]['cmeta_ref_parts']['artifact_uid'] if len(found) == 1 else host_label(ref)
+        return known[key]
+
+    def pair_folders(self, ctx, d):
+        """The folders a sync description works on, read without connecting: [{host, path, remote, side}] - each
+        selected folder of each side (repos:/dirs: as the plan selects them; a pair of mode git: its two folders)."""
+        git = d.get('mode') == 'git'
+        repos = None if git else d.get('repos')
+        includes = [] if git else (repos if isinstance(repos, list) else (d.get('dirs') or []))
+        out = []
+        for key in ('source', 'destination'):
+            spec = d.get(key) if isinstance(d.get(key), dict) else {}
+            host = spec.get('host', 'local')
+            if host == 'local':
+                base, join, ident = self.endpoint(ctx, spec, repos)['path'], os.path.join, 'local'
+            else:
+                base = str(spec.get('path') or '').replace('\\', '/')
+                base = base[2:] if base.startswith('~/') else base
+                base = posixpath.join(base, 'repos') if repos is not None else base
+                join, ident = posixpath.join, self.host_identity(host)
+            for path in ([join(base, safe_relative(p)) for p in includes] if includes else [base]):
+                out.append({'host': ident, 'path': path, 'remote': host != 'local', 'side': key})
+        return out
+
+    def git_pairs_apart(self, ctx, plan, d):
+        """A pair of mode git and a file pair never work on one folder (2026-12-15): a .git under a file sync breaks
+        while the sync says it succeeded, and the file pair's writes would leave the clone dirty. Refused both ways,
+        whichever of the two runs: the git pair's destination (the clone it keeps) in a folder of a file pair, or its
+        source unless that file pair leaves .git out. The other definitions are read, never run; one that cannot be
+        read is left out (its own run says why); a pair in an archive repository too."""
+        git = plan['mode'] == 'git'
+        r = self.cm.access(dict(category=self.cmeta['uses_categories']['sync'], command='find', con=False))
+        mine = None
+        for a in r.get('artifacts') or [] if not r.get('return') else []:
+            if a['cmeta_ref_parts']['artifact_uid'] == plan['uid'] or self.in_archive_repo(a.get('path')):
+                continue
+            f = Path(a['path']) / '_desc.yaml'
+            try:
+                # a file pair looks only at the pairs of mode git: most definitions are passed over unread
+                if not git and not re.search(r'^\s*["\']?mode["\']?\s*:\s*["\']?git["\']?\s*,?\s*$',
+                                             f.read_text(encoding='utf-8', errors='replace'), re.M):
+                    continue
+                other = self.read(f)
+                if not isinstance(other, dict) or (other.get('mode') == 'git') == git:
+                    continue
+                theirs = self.pair_folders(ctx, other)
+            except Exception:
+                continue
+            mine = mine if mine is not None else self.pair_folders(ctx, d)
+            pair_git, pair_file, folders_git, folders_file, file_alias = (
+                (plan['alias'], other, mine, theirs, a['cmeta_ref_parts']['artifact_alias']) if git else
+                (a['cmeta_ref_parts']['artifact_alias'], d, theirs, mine, plan['alias']))
+            for g in folders_git:
+                if g['side'] == 'source' and leaves_out_git(pair_file):
+                    continue
+                for f2 in folders_file:
+                    if folders_overlap(g, f2):
+                        where = g['path'] + ('' if g['host'] == 'local' else ' on ' + host_label(g['host']))
+                        raise ValueError(
+                            'the sync %s (mode git) works on the git clone %s, which the file pair %s (mode %s) also '
+                            'carries: a repository is exchanged by git or under a file sync, never both - take the '
+                            'folder out of one of the two%s' % (pair_git, where, file_alias,
+                                                                pair_file.get('mode', 'bisync'),
+                                                                ' (or leave .git out of the file pair: exclude: '
+                                                                "['.git/**', '**/.git/**'])" if g['side'] == 'source'
+                                                                else ''))
 
     def sensitive_checks(self, mode, repos, destination, sensitivity):
         """What the definition of a sensitive pair must be (2026-12-11): one way, and a destination outside every cMeta
@@ -1144,6 +1932,325 @@ class CTask(InitCTask):
                           (' - ' + error if error else '') + ' - the files are there; reindex that home by hand', flush=True)
         return done
 
+    # -----------------------------------------------------------------------------------------------------------------
+    # mode git
+
+    def git_source(self, plan):
+        """The source clone as a run reads it: {path, branch, named, head, subject, dirty, roots, tags, tags_skipped} -
+        a ValueError that says what to do when it is no clone, has no such branch or a detached HEAD. tags: the tags
+        that point into the branch's history (git_tags), None for a pair that carries none (tags: no); tags_skipped:
+        the ones whose name this sync does not carry."""
+        path = plan['source']['path']
+        if not Path(path).is_dir():
+            raise ValueError('the source of a pair of mode git is a git clone here: no folder ' + path)
+        top = git_here(['rev-parse', '--show-toplevel'], path, check=False).strip()
+        if not top:
+            raise ValueError('the source %s is not a git clone (git rev-parse finds none)' % path)
+        if os.path.normcase(os.path.realpath(top)) != os.path.normcase(os.path.realpath(path)):
+            raise ValueError('the source %s is a folder inside the git clone %s: name the clone itself' % (path, top))
+        branch = plan.get('branch') or git_here(['symbolic-ref', '-q', '--short', 'HEAD'], path, check=False).strip()
+        if not branch:
+            raise ValueError('the source %s has no branch checked out (a detached HEAD): check one out, or name it in '
+                             'the pair (branch: main)' % path)
+        head = git_here(['rev-parse', '-q', '--verify', 'refs/heads/%s^{commit}' % branch], path, check=False).strip()
+        if not head:
+            raise ValueError('the source %s has no branch %s with a commit' % (path, branch))
+        tags = git_tags(path, head) if plan.get('tags', True) else None
+        return {'path': path, 'branch': branch, 'named': bool(plan.get('branch')), 'head': head,
+                'subject': git_here(['log', '-1', '--format=%s', head], path).strip(),
+                'dirty': len(git_lines(git_here(['status', '--porcelain', '--untracked-files=no'], path))),
+                'roots': git_here(['rev-list', '--max-parents=0', head], path).split(),
+                'tags': None if tags is None else {n: t for n, t in tags.items() if git_tag_ok(n)},
+                'tags_skipped': [n for n in tags or {} if not git_tag_ok(n)]}
+
+    def git_preview(self, plan):
+        """What --plan says of a pair of mode git, without connecting: the source's branch and head, its uncommitted
+        changes (not carried), and the range since the last run's far head (the far side itself is read by --dry-run);
+        tags: the names of the tags in the branch's history (None: the pair carries none), tags_new: the ones the last
+        run did not leave there as they are now.
+        -> {branch, head, subject, dirty, last_far_head, commits, files, tags, tags_new, tags_skipped} or {error}."""
+        try:
+            src = self.git_source(plan)
+        except ValueError as exc:
+            return {'error': str(exc)}
+        out = {k: src[k] for k in ('branch', 'named', 'head', 'subject', 'dirty')}
+        try:
+            found = self.find_state('result', plan['uid'])
+            statefile = Path(found['path']) / 'state.json' if found else None
+            state = self.read(statefile) if statefile and statefile.exists() else {}
+        except ValueError:
+            state = {}
+        last = state.get('far_head') if state.get('branch') in (None, src['branch']) else ''
+        out['last_far_head'] = last or ''
+        there = (state.get('tags') or {}) if last else {}
+        out['tags'] = None if src['tags'] is None else sorted(src['tags'], key=by_version)
+        out['tags_new'] = [n for n in out['tags'] or [] if there.get(n) != src['tags'][n]['object']]
+        out['tags_skipped'] = sorted(src['tags_skipped'], key=by_version)
+        if last:
+            known = git_here(['cat-file', '-t', last], src['path'], check=False).strip() == 'commit'
+            move = {'action': 'same' if last == src['head'] else 'ff', 'old': last, 'known': known}
+        else:
+            move = {'action': 'create', 'old': '', 'known': False}
+        try:
+            out['commits'], names = git_counts(src, move)
+            out['files'] = len(names)
+        except ValueError as exc:
+            out['error'] = str(exc)
+        return out
+
+    def git_plan_lines(self, p):
+        """The lines --plan (and every run) prints of a pair of mode git."""
+        g = p['git'] = p.get('git') or self.git_preview(p)
+        lines = ['branch: ' + (p['branch'] or (g.get('branch', '?') + " (the source's current branch)")),
+                 "carries the branch's commits with their history (a git bundle, fetched and fast-forwarded there); "
+                 'uncommitted changes of the source are NOT carried']
+        if g.get('head'):
+            lines.append('the source is at %s %s' % (short(g['head']), g.get('subject', '')) +
+                         ('; %s here: not carried' % counted(g['dirty'], 'uncommitted change') if g.get('dirty') else ''))
+        new_tags = g.get('tags_new') or []
+        tags = ', %s (%s)' % (counted(len(new_tags), 'tag'), named(new_tags)) if new_tags else ''
+        if g.get('error'):
+            lines.append('the source: ' + g['error'])
+        elif g.get('last_far_head'):
+            lines.append('since the last run: %s..%s: %s, %s%s (--dry-run reads the far side)'
+                         % (short(g['last_far_head']), short(g['head']), counted(g.get('commits', 0), 'commit'),
+                            counted(g.get('files', 0), 'file'), tags))
+        else:
+            lines.append('no run yet: the whole history, %s, %s%s (--dry-run reads the far side)'
+                         % (counted(g.get('commits', 0), 'commit'), counted(g.get('files', 0), 'file'), tags))
+        if p.get('tags', True) is False:
+            lines.append('tags: NOT carried (tags: no in the pair)')
+        elif not g.get('error'):
+            lines.append("tags: the ones that point into the branch's history travel too (%s) - a new one is made there; "
+                         'one that is there at another commit is refused, never moved (--force moves it and keeps the '
+                         'old one there); a tag deleted here is NOT deleted there'
+                         % ('%d here' % len(g.get('tags') or []) if g.get('tags') else 'none here yet'))
+            if g.get('tags_skipped'):
+                lines.append('%s NOT carried (a name with other characters than letters, digits and . _ / + @ -): %s'
+                             % (counted(len(g['tags_skipped']), 'tag'), named(g['tags_skipped'])))
+        lines.append('the far clone is made when missing; uncommitted changes, other commits or another history there '
+                     'are refused (--force keeps them there and sets the branch, but another history stays refused)')
+        return lines
+
+    @staticmethod
+    def git_log(log, *texts):
+        """A run's record in its log (runs/<run id>.log): what was asked and answered, line by line."""
+        with Path(log).open('a', encoding='utf-8') as f:
+            for t in texts:
+                if t:
+                    f.write(time.strftime('%Y/%m/%d %H:%M:%S ') + str(t).rstrip() + '\n')
+
+    def far_script(self, ctx, plan, script, log):
+        """A script of the far side run there through the host category (cx host run --script: its login shell, the
+        host's ssh) -> the fields it answered (parse_far) with its exit code."""
+        host = str(plan['destination']['host']).split('::')[-1]
+        fd, name = tempfile.mkstemp(prefix='cmeta-sync-git-', suffix='.sh')
+        with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(script)
+        try:
+            r = self.cm.access({'category': self.cmeta['uses_categories']['host'], 'command': 'run', 'arg1': host,
+                                'script': name, 'capture': True, 'timeout': 3600, 'con': False, 'quiet': True})
+        finally:
+            os.unlink(name)
+        outs = list((r.get('outputs') or {}).values())
+        if not outs:
+            raise ValueError('the host %s was not reached: %s' % (host_label(host), r.get('error', '')))
+        o = outs[0]
+        self.git_log(log, 'on %s (exit %s):' % (host_label(host), o.get('returncode')), o.get('stdout'), o.get('stderr'))
+        fields = parse_far(o.get('stdout'))
+        if fields is None:
+            raise ValueError('the host %s gave no answer (exit %s): %s' % (host_label(host), o.get('returncode'),
+                                                                           (o.get('stderr') or '').strip()[-300:]))
+        fields['returncode'] = o.get('returncode')
+        return fields
+
+    def send_bundle(self, ctx, plan, bundle, log):
+        """The bundle into the far clone's .git, by rclone over the host's ssh - as the file modes copy."""
+        dest = plan['destination']
+        setup = self.task(ctx, 'setup,a2f9b61079ce4333', name='rclone,e8cb2f6227de4121')
+        target = ':sftp:' + posixpath.join(dest['path'][len(':sftp:'):], '.git', Path(bundle).name)
+        r = self.command(ctx, [setup['path'], 'copyto', str(bundle), target, '--sftp-disable-hashcheck', '--retries', '1',
+                               '--log-level', 'INFO', '--log-file', str(log)], {'RCLONE_SFTP_SSH': dest['ssh']})
+        if r.get('returncode', 0):
+            raise ValueError('rclone could not copy the bundle to %s (exit %s): see %s' % (host_label(dest['host']),
+                                                                                    r['returncode'], log))
+
+    def git_carry(self, ctx, plan, src, move, root, run_id, log):
+        """The bundle made, carried and applied there -> the far side's answer {head, dirty, stashed, kept}."""
+        dest, branch = plan['destination'], src['branch']
+        message = 'cmeta sync %s %s: the far side\'s own changes before the run' % (plan['alias'], run_id)
+        tags = move.get('tags') or []
+        with tempfile.TemporaryDirectory(prefix='git-', dir=str(root)) as temp:
+            bundle = Path(temp) / ('cmeta-sync-' + run_id + '.bundle')
+            made = git_bundle(src, move, bundle)
+            self.git_log(log, 'bundle: %s (%s)' % (bundle.name, size_text(bundle.stat().st_size)) if made else
+                         'no bundle: the far side has every object of the run (tags that only name its commits)')
+            if not dest['remote']:
+                out = far_apply_here(dest['path'], branch, move['action'], move['old'], src['head'],
+                                     bundle if made else None, run_id, message, tags)
+                self.git_log(log, 'here: ' + json.dumps(out))
+                return out
+            if move['action'] in ('create', 'adopt'):
+                out = self.far_script(ctx, plan, far_prepare_script(dest['path'], branch), log)
+                if not out.get('ready'):
+                    raise ValueError('the far clone was not made: ' + (out.get('error') or 'exit %s' % out.get('returncode')))
+            if made:
+                self.send_bundle(ctx, plan, bundle, log)
+            out = self.far_script(ctx, plan, far_apply_script(dest['path'], branch, move['action'], move['old'],
+                                                              src['head'], bundle.name if made else '', run_id,
+                                                              message, tags), log)
+            if out.get('error') or out.get('returncode'):
+                raise ValueError('on the far side: ' + (out.get('error') or 'exit %s' % out.get('returncode')))
+            return out
+
+    def git_failed(self, ctx, plan, root, log, error, dry_run, started):
+        """A run of mode git that stops: FAILED in large letters with what to do (a dry run: WOULD FAIL), in the log
+        and last-result.json -> the result (status failed)."""
+        text = plan['alias'] + ': ' + error
+        self.git_log(log, 'FAILED: ' + error)
+        if dry_run:
+            if ctx['control'].get('con'):
+                print('DRY RUN %s: WOULD FAIL - %s' % (plan['alias'], error.replace(' | ', '\n  ')), flush=True)
+            return dict(status='failed', preview=True, error=text, state=str(root), log=str(log))
+        result = dict(status='failed', error=text, state=str(root), log=str(log),
+                      elapsed=round(time.monotonic() - started, 3), verdict={'word': 'FAILED', 'text': text})
+        self.write(root / 'last-result.json', result)
+        if ctx['control'].get('con'):
+            print(banner('FAILED!', 'STATUS: FAILED - ' + text), flush=True)
+        return result
+
+    def execute_git(self, ctx, plan, dry_run, force=False, initialize=False, require_initialized=False,
+                    migrate_state=False):
+        """A run of a pair of mode git: the source's branch read here, the far side read there, what would travel said
+        (old far head..new head, commits, files and tags), refused with what to do when the far side is not a clone of
+        this history at an older commit of the branch with nothing uncommitted, or has one of the tags at another
+        commit (--force: see git_move), else the bundle made, carried, fetched and applied there; the changed
+        repository reindexed there; SUCCESS or FAILED, kept in the pair's result (state.json with the far head and the
+        tags it has of the source's, last-result.json, runs/<run id>.log)."""
+        con = ctx['control'].get('con')
+        artifact = self.state_artifact(plan)
+        root = Path(artifact['path'])
+        if migrate_state:
+            return dict(status='state-ready', state=str(root))
+        lockpath = str(root.parent / '.cmeta-sync')
+        locked = self.cm.utils.files.lock_path(lockpath, timeout=1)
+        if locked['return']:
+            raise ValueError('another sync is running in this cMeta home')
+        try:
+            statefile = root / 'state.json'
+            identity, digest, _ = identity_digests(plan)
+            state = self.read(statefile) if statefile.exists() else {}
+            if initialize and state.get('last_success'):
+                raise ValueError('already initialized; run it without --initialize')
+            if require_initialized and not state.get('last_success'):
+                raise ValueError('no successful run of this pair is recorded; run it once without --require-initialized')
+            root.joinpath('runs').mkdir(exist_ok=True)
+            run_id = time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:8]
+            log = root / 'runs' / (run_id + '.log')
+            started = time.monotonic()
+            if con:
+                print(plan['alias'] + ': git; state: ' + str(root), flush=True)
+            try:
+                src = self.git_source(plan)
+                self.git_log(log, 'source %s: %s at %s (%s uncommitted, not carried); tags in its history: %s'
+                             % (src['path'], src['branch'], src['head'], src['dirty'],
+                                'not carried (tags: no)' if src['tags'] is None else len(src['tags'])))
+                dest = plan['destination']
+                with_tags = src['tags'] is not None
+                far = (self.far_script(ctx, plan, far_probe_script(dest['path'], src['branch'], src['head'], with_tags),
+                                       log)
+                       if dest['remote'] else far_probe_here(dest['path'], src['branch'], src['head'], with_tags))
+                self.git_log(log, 'far side %s: %s' % (dest['path'], json.dumps(dict(far, tags=len(far.get('tags') or {})),
+                                                                            sort_keys=True)))
+                move = git_move(src, far, git_relation(src, far), force)
+                if not move['refused']:
+                    move['commits'], move['names'] = git_counts(src, move)
+                    back = git_set_back(src, move, state.get('far_head') if state.get('branch') == src['branch'] else '')
+                    if back:
+                        move['notes'].append(back)
+            except ValueError as exc:
+                return self.git_failed(ctx, plan, root, log, str(exc), dry_run, started)
+            if move['refused']:
+                return self.git_failed(ctx, plan, root, log, ' | '.join(move['refused'] + move['notes']), dry_run,
+                                       started)
+            what = git_range_text(src, move)
+            # nothing to do: the branch is the same there and no tag is new (a new tag alone is a run)
+            nothing = move['action'] == 'same' and not move['tags']
+            self.git_log(log, ('would carry: ' if dry_run else 'carries: ') + what, *move['notes'])
+            summary = {'branch': src['branch'], 'action': move['action'], 'old': move['old'], 'new': src['head'],
+                       'commits': move['commits'], 'files': len(move['names']), 'source_uncommitted': src['dirty'],
+                       'tags': [t['name'] for t in move['tags']],
+                       'tags_moved': [t['name'] for t in move['tags'] if t['old']], 'tags_later': move['tags_later']}
+            if dry_run:
+                if con:
+                    print('DRY RUN %s: %s%s' % (plan['alias'], what, '' if nothing else ' would travel'), flush=True)
+                    for n in move['notes']:
+                        print('  ' + n, flush=True)
+                return dict(return_code=0, preview=True, state=str(root), log=str(log), summary=summary)
+            if not ctx['control'].get('quiet', False) and not nothing:
+                if con:
+                    print('%s: %s' % (plan['alias'], what) + ''.join('\n  ' + n for n in move['notes']), flush=True)
+                try:
+                    answer = input('Proceed with this transfer of %s (Y/n)? '
+                                   % ('tags' if move['action'] == 'same' else 'commits')).strip().lower()
+                except EOFError:
+                    raise ValueError('no interactive input; use -q to accept the displayed definition')
+                if answer not in ('', 'y', 'yes'):
+                    return dict(cancelled=True, state=str(root), log=str(log))
+            self.write(statefile, dict(identity=digest, definition=identity, status='running',
+                                       last_success=state.get('last_success'), far_head=state.get('far_head'),
+                                       branch=state.get('branch'), tags=state.get('tags')))
+            try:
+                done = (self.git_carry(ctx, plan, src, move, root, run_id, log) if not nothing
+                        else {'head': src['head'], 'dirty': 0})
+                if done.get('head') != src['head']:
+                    raise ValueError('the far clone ended at %s, not at %s' % (short(done.get('head')), short(src['head'])))
+                if (done.get('tags_set') or 0) != len(move['tags']):
+                    raise ValueError('the far side set %s, not %s' % (counted(done.get('tags_set') or 0, 'tag'),
+                                                                     len(move['tags'])))
+            except ValueError as exc:
+                self.write(statefile, dict(identity=digest, definition=identity, status='failed',
+                                           last_success=state.get('last_success'), far_head=state.get('far_head'),
+                                           branch=state.get('branch'), tags=state.get('tags')))
+                return self.git_failed(ctx, plan, root, log, str(exc), False, started)
+            # the tags of the source that the far side has as they are here: the ones it had, and the ones of this run
+            set_now = {t['name'] for t in move['tags']}
+            far_tags = far.get('tags') or {}
+            there = None if src['tags'] is None else {
+                n: t['object'] for n, t in src['tags'].items()
+                if n in set_now or (far_tags.get(n) or {}).get('object') == t['object']}
+            self.write(statefile, dict(identity=digest, definition=identity, status='ok', last_success=run_id,
+                                       far_head=src['head'], branch=src['branch'], tags=there))
+            # what the far side kept of its own, as it says it (in place of what --force said it would do)
+            notes = [n for n in move['notes'] if not n.startswith('forced:')]
+            if done.get('stashed'):
+                notes.append('forced: the far side\'s own changes are in a stash there (git stash list)')
+            if done.get('kept'):
+                notes.append('forced: the far head before the run is kept there as ' + done['kept'])
+            kept_tags = [GIT_TAGS_KEPT % (run_id, t['name']) for t in move['tags'] if t['old']]
+            if kept_tags:
+                notes.append('forced: %s moved there; %s kept there as %s'
+                             % (counted(len(kept_tags), 'tag'), 'its old one is' if len(kept_tags) == 1 else
+                                'the old ones are', named(kept_tags, 3)))
+            summary.update(stashed=bool(done.get('stashed')), kept=done.get('kept', ''), kept_tags=kept_tags)
+            elapsed = round(time.monotonic() - started, 3)
+            result = dict(status='ok', state=str(root), log=str(log), elapsed=elapsed, summary=summary)
+            # the home there learns what came: the repository reindexed when the clone is one (a failure is a warning)
+            targets = reindex_targets(plan, {n.split('/', 1)[0] for n in move['names']})
+            if targets:
+                result['reindexed'] = self.reindex(ctx, targets)
+            text = '%s: %s%s, %s' % (plan['alias'], what, '' if nothing else ' carried', duration_text(elapsed))
+            if notes:
+                text += ' | ' + ' | '.join(notes)
+            result['verdict'] = {'word': 'SUCCESS', 'text': text}
+            self.write(root / 'last-result.json', result)
+            self.git_log(log, 'SUCCESS: ' + text)
+            if con:
+                print(banner('SUCCESS!', 'STATUS: SUCCESS - ' + text), flush=True)
+            return result
+        finally:
+            self.cm.utils.files.unlock_path(lockpath, locked['file_lock'])
+
     @staticmethod
     def _sides(plan):
         """The two sides of a plan as a person reads them: the source / the destination, and where it is - a remote
@@ -1162,7 +2269,7 @@ class CTask(InitCTask):
             resync_mode: str = None, passes: int = 1, initialize: bool = False,
             require_initialized: bool = False, migrate_state: bool = False, live: bool = False,
             remove_empty_dirs: bool = None, progress: bool = False, transfers: int = None,
-            sensitive: bool = False):
+            sensitive: bool = False, force: bool = False):
         """Run reusable sync artifacts; omit name to list them.
 
         cxt sync NAME [--plan | --dry-run] [-q]
@@ -1189,6 +2296,13 @@ class CTask(InitCTask):
         A pair labelled sensitivity: confidential, highly-confidential or personal
         is said before it runs and asked at the console (No by default); a quiet
         run, or one without a person at the console, goes only with --sensitive.
+        A pair of mode git carries a git clone's commits with their history to a
+        clone there; --dry-run says the range (old..new, commits, files); --force
+        takes over a far side with other commits or uncommitted changes (kept
+        there: a ref, a stash). The tags of the branch's history travel too
+        (tags: no in the pair: none): a new tag is made there, one that is there
+        at another commit is refused (--force moves it, the old one kept there),
+        none is deleted there.
         """
         try:
             if initialize and require_initialized:
@@ -1218,6 +2332,12 @@ class CTask(InitCTask):
             if not 1 <= int(passes) <= 10:
                 raise ValueError('passes must be between 1 and 10')
             plans = self.expanded_plans(ctx, refs)
+            gits = [p for p in plans if p.get('mode') == 'git']
+            if force and not gits:
+                raise ValueError('--force is a word of mode git (a pair that carries a git clone\'s commits)')
+            if resync and gits:
+                raise ValueError('a pair of mode git keeps no baseline to rebuild (its far side is read at every run): '
+                                 'run %s without --resync' % gits[0]['alias'])
             if transfers not in (None, '', True):
                 try:
                     transfers = int(transfers)
@@ -1246,13 +2366,17 @@ class CTask(InitCTask):
                         print('  ' + key + ' (' + str(p[key]['host']) + '):')
                         for path in p[key]['selected_paths']:
                             print('    ' + path)
-                    if p['mode'] == 'bisync' and p['initial_mode'] == 'mirror':
+                    if p['mode'] == 'git':
+                        for line in self.git_plan_lines(p):
+                            print('  ' + line)
+                    elif p['mode'] == 'bisync' and p['initial_mode'] == 'mirror':
                         print('  before first success: mirror source to destination, then establish bisync')
                         print('  destination-only/overwritten files backed up; initial delete limit: ' +
                               str(p['initial_max_delete']))
                     else:
                         print('  initial winner: ' + p['resync_mode'] + '; overwritten files backed up')
-                    print('  filters: ' + ', '.join(p['filters']))
+                    if p['mode'] != 'git':
+                        print('  filters: ' + ', '.join(p['filters']))
                     if p.get('remove_empty_dirs'):
                         print('  remove included empty directories on both sides after successful bisync')
                     print('  state: result::' + p['state_ref'])
@@ -1260,6 +2384,8 @@ class CTask(InitCTask):
                         print('  sensitivity: ' + p['sensitivity'] + ('; one way, said and asked before every run, never in '
                                                                     'a chain' if p['sensitive'] else ''))
             if plan:
+                for p in gits:
+                    p['git'] = p.get('git') or self.git_preview(p)
                 return {'return': 0, 'plans': plans}
             for p in plans:
                 if p.get('sensitive') and not self.sensitive_agreed(ctx, p, dry_run, sensitive):
@@ -1268,16 +2394,20 @@ class CTask(InitCTask):
             seen = set()
             for _ in range(int(passes)):
                 for p in plans:
-                    result = self.execute(ctx, p, dry_run, resync and p['uid'] not in seen,
-                                          initialize and p['uid'] not in seen, require_initialized, migrate_state,
-                                          live=live)
+                    if p.get('mode') == 'git':
+                        result = self.execute_git(ctx, p, dry_run, force, initialize and p['uid'] not in seen,
+                                                  require_initialized, migrate_state)
+                    else:
+                        result = self.execute(ctx, p, dry_run, resync and p['uid'] not in seen,
+                                              initialize and p['uid'] not in seen, require_initialized, migrate_state,
+                                              live=live)
                     seen.add(p['uid'])
                     results.append(dict(name=p['alias'], **result))
                     if result.get('cancelled'):
                         return {'return': 0, 'cancelled': True, 'results': results}
                     # a conflict stops the sequence: the next syncs (a chain's step to a production site) would
                     # carry the renamed copies on and the missing name with them
-                    if result.get('status') == 'conflicts':
+                    if result.get('status') in ('conflicts', 'failed'):
                         return {'return': 1, 'error': result['error'], 'results': results}
             return {'return': 0, 'results': results}
         except (ValueError, OSError, TypeError, KeyError) as exc:

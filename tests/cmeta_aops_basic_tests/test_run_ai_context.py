@@ -154,7 +154,7 @@ def test_context_aliases_resolve_through_the_engine(CTask):
     assert t._context_crefs('two') == ['a,1::x,2', 'b,3::y,4']
     assert t._context_crefs('nobody') == ['nobody'] and t._context_crefs('old-engine') == ['old-engine']
     n = len(calls)
-    assert t._context_crefs('fgg.project,cc4b::cMeta,5e1b') == ['fgg.project,cc4b::cMeta,5e1b']
+    assert t._context_crefs('my.project,cc4b::cMeta,5e1b') == ['my.project,cc4b::cMeta,5e1b']
     assert t._context_crefs('/work/x') == ['/work/x'] and len(calls) == n       # a cRef or a folder asks nothing
 
 

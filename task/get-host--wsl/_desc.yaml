@@ -11,7 +11,7 @@ authors: Grigori Fursin
 #   cx task run get-host--wsl                                     # the template ubuntu, this machine's docker for the image
 #   cx task run get-host--wsl ubuntu --template.os_version=24.04
 #   cx task run get-host--wsl ubuntu --instance=my-test           # the instance's name; default: <this host>-wsl-<template>-<os_version>
-#   cx task run get-host--wsl ubuntu --repos=ctuninglabs@cmeta-aops,fgg-hosts   # plugged inside (default: ctuninglabs@cmeta-aops)
+#   cx task run get-host--wsl ubuntu --repos=ctuninglabs@cmeta-aops,my-hosts   # plugged inside (default: ctuninglabs@cmeta-aops)
 #   cx task run get-host--wsl ubuntu --location=X:\WSL\cmeta      # the folder of the distribution's disk
 #   cx task run get-host--wsl ubuntu --engine=podman              # the image built and exported with podman
 #

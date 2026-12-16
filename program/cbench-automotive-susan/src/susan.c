@@ -1994,7 +1994,7 @@ CORNER_LIST corner_list;
 #endif
 
 //  printf("Size X=%u Size Y=%u\n", x_size, y_size);
-  /* FGG - changing dataset size */
+  /* cTuning: changing the dataset size */
 //  x_size=8; 
 //  y_size=8;
 //  printf("Size X=%u Size Y=%u\n", x_size, y_size);

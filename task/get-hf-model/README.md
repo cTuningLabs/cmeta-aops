@@ -1,4 +1,4 @@
-﻿https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/tree/main
+https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/tree/main
 
 This repo contains the instruction-tuned 0.5B Qwen2.5 model in the GGUF Format, which has the following features:
 

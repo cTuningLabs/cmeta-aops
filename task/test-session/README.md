@@ -142,7 +142,7 @@ repositories, and it is kept and read without cMeta too.
 cx config set task --meta.test_session.place=X:/cmeta-tests    # once per machine (~/cmeta-tests ...)
 cx task run test-session --where                                 # this machine's place and its limits
 
-cx task run test-session --start --type=sign-in-page --why="the one form of D345" [--for=<cRef>] [--record=<repo>]
+cx task run test-session --start --type=sign-in-page --why="the one sign-in form" [--for=<cRef>] [--record=<repo>]
 cx task run test-session --id=<id> --validated+="1273 passed on Windows" --went_wrong+="the phone's checkbox wrapped"
 cx task run test-session --id=<id> --keep                        # kept for good (--keep_until=2027-01-31; =no takes it off)
 cx task run test-session --finish --id=<id> --status=passed|failed|partial|abandoned [--record=<repository>]

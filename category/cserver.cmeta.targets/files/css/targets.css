@@ -13,7 +13,7 @@
 .cmt.dark:not(.hosted) { background: #121211; box-shadow: 0 0 0 100vmax #121211; clip-path: inset(-100vmax -100vmax 0); }
 .cmt code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; color: inherit; }   /* not a host's code colour */
 
-/* the page's own colour behind the bar that stays at the top: white, the dark one, or the cPlatform shell's */
+/* the page's own colour behind the bar that stays at the top: white, the dark one, or the cTuning.ai site shell's */
 .cmt { --page: #ffffff; --bar: 0px; }
 .cmt.dark { --page: #121211; }
 .cmt.hosted { --page: var(--ctp-bg, #ffffff); --bar: var(--ctp-bar-h, 0px); }
@@ -30,7 +30,7 @@
 .cmt-tool:hover { border-color: var(--accent); }
 
 /* the search: on the left, as wide as there is room, at the top of the window while the page scrolls (under the
-   cPlatform's own bar there) */
+   cTuning.ai site's own bar there) */
 .cmt-top { position: sticky; top: var(--bar); z-index: 20; display: flex; align-items: center; gap: 12px; margin: 0 0 14px;
            padding: 8px 0; background: var(--page); border-bottom: 1px solid var(--line); }
 .cmt-top input { flex: 1 1 auto; min-width: 0; font: inherit; font-size: 15px; padding: 8px 13px; border: 1px solid var(--line);

@@ -58,7 +58,7 @@ class CTask(InitCTask):
         r = self._detect(ctx)
         if self.cm.catch_error(r): return r
 
-        # !FGG: just a prototype - can be extended
+        # just a prototype - can be extended
 
         result = {
           'return':0,

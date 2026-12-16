@@ -182,10 +182,10 @@ setup defaults and metadata only; scheduler/API execution adapters are future wo
 
 ## Validation and references
 
-The prototype has local Windows read-only CLI checks, a read-only NucBox inspection,
+The prototype has local Windows read-only CLI checks, a read-only inspection of a mini PC,
 and automated selection/quiet/preview/identity tests. The boot helper is executed
 in child Windows PowerShell processes against mocked volumes, including wrong-drive
-and unprotected-OS refusals. Its original NucBox procedure was verified before login
+and unprotected-OS refusals. Its original procedure on a mini PC was verified before login
 after a real reboot. The generalized provisioner has not been used to reconfigure
 a live host; Linux/macOS apply and new Windows SSH installation need disposable-host
 integration tests before relying on them for unattended recovery.

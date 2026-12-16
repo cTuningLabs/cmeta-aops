@@ -1408,8 +1408,8 @@ def local_system_id():
     """
     The system_id of the OS this process runs on (cached): Linux /etc/machine-id (else /var/lib/dbus/machine-id),
     the macOS IOPlatformUUID, the Windows MachineGuid; '' when there is none (a container without a machine-id).
-    It stays across reboots and renames of the machine - a hostname does not (the Mac mini: Mac, Grigoris-Mac-mini,
-    Mac-001, Mac.lan) - and it is one per OS installation (a WSL distro has its own).
+    It stays across reboots and renames of the machine - a hostname does not (a Mac: Mac, Alices-Mac,
+    Mac-2, Mac.lan) - and it is one per OS installation (a WSL distro has its own).
     """
     global _LOCAL_SYSTEM_ID
     if _LOCAL_SYSTEM_ID is not None:
@@ -1639,7 +1639,7 @@ class Category(InitCategory):
         is observed only.
 
             cx host probe                    # the whole fleet, hosts that are down are skipped and reported
-            cx host probe lab-mac-mini-macos # one host: being down is an error
+            cx host probe lab-mac-macos      # one host: being down is an error
         """
 
         con = ctx['control'].get('con', False)
@@ -1871,7 +1871,7 @@ class Category(InitCategory):
         """
         Open an interactive shell on a host: ssh, wsl.exe -d, docker exec -it, adb shell.
 
-            cx host ssh lab-mac-mini-macos               (also: cx host shell / login)
+            cx host ssh lab-mac-macos                    (also: cx host shell / login)
             cx host ssh lab-thinkpad-ubuntu --x11       # a remote GUI program shows up here
             cx host ssh lab-thinkpad-ubuntu --forward=1455   # a login page the host serves on localhost:1455 opens in this browser
             cx host ssh lab-thinkpad-ubuntu --screen         # create/reconnect cx-host; SSH may disconnect
@@ -1944,7 +1944,7 @@ class Category(InitCategory):
         "cx task run run-openssh --host=<host>" allows: a machine serves the fleet with the key the fleet reaches it with.
 
             cx host key lab-laptop-ubuntu
-            cx host key fgg.crypt::ssh-x/2026/id_ed25519
+            cx host key my.keys::ssh-x/2026/id_ed25519
         """
 
         con = ctx['control'].get('con', False)
@@ -3336,7 +3336,7 @@ class Category(InitCategory):
         arg1=None,          # host alias
         arg2=None,          # a repository name from the host's sync list, a repository registered here (its alias), or a local path (then --to)
         dirs=None,          # only these directories/files of it (comma-separated, relative, "task/run-ai/")
-        artifacts=None,     # only these artifacts: cRef patterns separated by ";" ("work::2026*;fgg.project::cMeta/!AI"); a partial repository's own by default
+        artifacts=None,     # only these artifacts: cRef patterns separated by ";" ("work::2026*;my.project::cMeta/!AI"); a partial repository's own by default
         to=None,            # remote path (required for a local path; default for a repository: its remote)
         dry_run=False,      # show what would be copied, copy nothing
         delete=False,       # rclone sync instead of copy: also delete remote files missing locally (within --dirs)
@@ -3355,7 +3355,7 @@ class Category(InitCategory):
 
             cx host push lab-thinkpad-ubuntu ctuninglabs@cmeta-aops --dirs=task/run-ai/,tool/agy/
             cx host push lab-laptop-ubuntu ctuninglabs@cmeta-aops --dirs=task/run-ai/ --dry_run
-            cx host push lab-mac-mini-macos D:\\tmp\\check.sh --to=/Users/user/cmeta-tests/check.sh
+            cx host push lab-mac-macos D:\\tmp\\check.sh --to=/Users/user/cmeta-tests/check.sh
             cx host push lab-laptop-ubuntu my-repo --artifacts="work::2026*;my.project::x/!AI"
             cx host push lab-laptop-ubuntu my-secrets --artifacts="secret::git-work-without-pass" --secrets
 
@@ -3523,8 +3523,8 @@ class Category(InitCategory):
         of a run there (verdicts, logs, records). A folder's files go into --to with their sub-folders, a file
         goes into --to; nothing here is deleted. rclone is set up when missing (-q: without asking).
 
-            cx host pull lab-laptop-ubuntu cmeta-tests/20261014-1407-versions/work --to=D:\\runs\\t470p -q
-            cx host pull lab-mac-mini-macos cmeta-tests/20261014-1407-versions/work --files=*.jsonl --to=D:\\runs\\mac
+            cx host pull lab-laptop-ubuntu cmeta-tests/20261014-1407-versions/work --to=D:\\runs\\laptop -q
+            cx host pull lab-mac-macos cmeta-tests/20261014-1407-versions/work --files=*.jsonl --to=D:\\runs\\mac
         """
 
         con = ctx['control'].get('con', False)
@@ -4792,10 +4792,17 @@ class Category(InitCategory):
     @staticmethod
     def _archive_paths_script(block):
         """The lines of bash that turn the block's paths and exclusions into arrays relative to / (~: $HOME), the paths
-        that do not exist left out (MISSING)."""
-        lines = ['P=(' + ' '.join(_archive_rel(p) for p in block['paths']) + ')',
+        that do not exist left out (MISSING).
+
+        A path exists when tar will find it: tar reads through sudo (sudo -n "$TAR" in _archive_stream), so EXISTS asks
+        sudo too - a path inside another account's home of mode 700 is not seen by the login user, and such a part was
+        "none of the paths exists on the host" with nothing sent. The user's own test comes first (no sudo call for a
+        path the user sees); where sudo -n does not answer (no sudo there, a password asked) it alone decides, as before.
+        The estimate's test of an excluded path is EXISTS as well."""
+        lines = ['EXISTS() { [ -e "$1" ] || sudo -n test -e "$1" 2>/dev/null; }',
+                 'P=(' + ' '.join(_archive_rel(p) for p in block['paths']) + ')',
                  'X=(' + ' '.join(_archive_rel(p) for p in block['exclude']) + ')',
-                 'E=(); MISSING=(); for p in "${P[@]}"; do if [ -e "/$p" ]; then E+=("$p"); else MISSING+=("/$p"); fi; done']
+                 'E=(); MISSING=(); for p in "${P[@]}"; do if EXISTS "/$p"; then E+=("$p"); else MISSING+=("/$p"); fi; done']
         return '\n'.join(lines) + '\n'
 
     def _archive_estimate(self, h, block, con=False):
@@ -4804,7 +4811,7 @@ class Category(InitCategory):
         script = ('cd / || exit 9\n' + self.ARCHIVE_DU + self._archive_paths_script(block) +
                   'for p in "${E[@]}"; do printf "MEASURING /%s\\n" "$p"; printf "SIZE %s /%s\\n" "$(DU "/$p")" "$p"; done\n'
                   # an excluded path counts only inside an archived one (~/.cache is no part of /etc)
-                  'for p in "${X[@]}"; do for e in "${E[@]}"; do if [[ "$p" == "$e"/* ]] && [ -e "/$p" ]; then '
+                  'for p in "${X[@]}"; do for e in "${E[@]}"; do if [[ "$p" == "$e"/* ]] && EXISTS "/$p"; then '
                   'printf "MEASURING /%s\\n" "$p"; printf "EXCL %s /%s\\n" "$(DU "/$p")" "$p"; fi; done; done\n'
                   'for p in "${MISSING[@]}"; do printf "MISSING %s\\n" "$p"; done\n'
                   'sudo -n true 2>/dev/null || echo NOSUDO\n')
@@ -6051,7 +6058,7 @@ class Category(InitCategory):
                     # "uv tool install ... --force", not "uv tool upgrade": a tool installed with an exact
                     # version pin (cmeta==0.32.5) is never upgraded by the latter - it only prints a hint.
                     # The extras of the existing install ([server] for a cserver host) must be repeated, or
-                    # the reinstall silently drops them (seen 2026-10-06: cserver gone on the P14s Gen 4):
+                    # the reinstall silently drops them (seen 2026-10-06: cserver gone on a Linux laptop):
                     # declared as "cmeta: extras: [server]", else read from uv's receipt of the tool.
                     extras = cm.get('extras')
                     if extras:
@@ -7230,7 +7237,7 @@ class Category(InitCategory):
 
         # A host kept in an archive repository ("archive: true" in its _cmr.yaml - a machine given back or deleted,
         # moved there with "cx host move <host> <archive repo>:") is out of every fleet selection, listing and page;
-        # named exactly, it is still found (2026-11-02, the user's deleted Scaleway VM in fgg-arc)
+        # named exactly, it is still found (2026-11-02, a deleted cloud VM in an archive repository)
         exact = arg1 is not None and not any(c in str(arg1) for c in '*?')
 
         hosts = []
@@ -9063,8 +9070,8 @@ class Category(InitCategory):
         The anchored rclone whitelist of a partial repository from its artifact patterns,
         "<category>::<artifact>[/<path inside>]" - cRefs whose aliases compare without case, with * and ? as wildcards:
 
-            fgg.project::cMeta/!AI      that artifact's !AI folder, and its _cmeta and _desc
-            fgg.project::cmeta-aops     the whole artifact (it must exist here)
+            my.project::cMeta/!AI       that artifact's !AI folder, and its _cmeta and _desc
+            my.project::cmeta-aops      the whole artifact (it must exist here)
             work::2026*                 every artifact of the category whose alias starts with 2026 - a folder glob
                                         through the category's shard folders, so an artifact made later on either
                                         side is in it and the rules do not change between runs
@@ -9766,7 +9773,7 @@ class Category(InitCategory):
         After a sync that moved files: the repository rescanned on the host ("cx repo reindex" there, plugged the
         first time - after a two-way sync only when a meta file changed on that side) and, after a two-way sync,
         here too (what came back) - so a new artifact is found at once on both sides. Without it a synced work
-        item stayed invisible until a reindex by hand (the P14s, 2026-10-26).
+        item stayed invisible until a reindex by hand (a Linux laptop, 2026-10-26).
         """
         if on_host:
             changed = self._sync_changed_meta(h, entry, 2) if method == 'bisync' else None

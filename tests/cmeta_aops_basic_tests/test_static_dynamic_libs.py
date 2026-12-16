@@ -143,7 +143,7 @@ def test_openmp_is_true():
 def test_openmp_runtime_of_the_builds_llvm_comes_first():
     """The setup sorts candidates of the same version by the length of their path, and every libomp is "default",
     so the distribution's /usr/lib/llvm-21/lib/libomp.so came before the one in cMeta's LLVM entry and a clang 23
-    build linked the distribution's runtime (the P14s Gen 4, 2026-11-01): the paths under the home of the build's
+    build linked the distribution's runtime (a Linux laptop, 2026-11-01): the paths under the home of the build's
     llvm are marked priority ("!") and go first; a priority mark already there stays; without an llvm, no change."""
     ns = openmp_tool()
     tool = object.__new__(ns["CTool"])
@@ -562,7 +562,7 @@ def test_lib_paths_of_cmeta_tools_come_before_the_system_folders(tmp_path):
     assert ns["order_lib_paths"]([], roots) == []
 
     # a folder inside another entry of the same cache - a lib-openmp resolved in an LLVM entry that is not this run's
-    # llvm (the P14s, 2026-11-01) - is cMeta's too and goes before the distribution's folder
+    # llvm (a Linux laptop, 2026-11-01) - is cMeta's too and goes before the distribution's folder
     other = f"{cache}/task--setup--llvm--9999/content/lib/x86_64-unknown-linux-gnu"
     assert ns["order_lib_paths"]([system, other], roots) == [other, system]
     assert ns["order_lib_paths"]([system, "/opt/llvm/lib"], roots) == [system, "/opt/llvm/lib"]

@@ -296,6 +296,24 @@ class CTask(InitCTask):
 
         return result
 
+    ############################################################
+    def finish_dynamic_result(self, ctx, result, params):
+        """
+        A result of this task that comes from a file (the task run with --cache: the entry's result) has an os_env
+        without the variables that carry a secret - a file never keeps them, and names them in its record
+        (_env_left_out; category/task/api/ctask.py). They are taken from the environment of this process, where it has
+        them: the commands of the run get today's value, never one from a cache. A result made in this run has no
+        such record and stays as it is.
+        """
+        left_out = result.get('_env_left_out') if isinstance(result, dict) else None
+        names = left_out.get('os_env') if isinstance(left_out, dict) else None
+        if isinstance(names, dict) and isinstance(result.get('os_env'), dict):
+            for name in names:
+                if name not in result['os_env'] and name in os.environ:
+                    result['os_env'][name] = os.environ[name]
+
+        return {'return': 0, 'result': result}
+
 ###################################################################################################
 def is_elevated_windows():
     """True when this Windows process runs with administrator rights (elevated), False otherwise or unknown."""

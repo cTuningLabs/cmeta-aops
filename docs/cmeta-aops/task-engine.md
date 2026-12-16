@@ -455,7 +455,9 @@ current place at reuse). The tools of a run never go there: each environment kee
     rewritten — they stay the record of what was detected.
   - Files in an entry: `cmeta-task-cached-result.json`, `cmeta-task-cached-ctx.json`
     (and `cmeta-task-saved-*.json` with `--save`), and `cmeta-task-running.json` while an
-    attempt runs (who, since when, for which request).
+    attempt runs (who, since when, for which request). The result is what a reuse reads; the
+    ctx file is a record for people, which no code reads back. Neither keeps a secret of the
+    environment: see [What a file keeps of an environment](#what-a-file-keeps-of-an-environment-since-2026-12-15).
 
 ## The cache entry of a run (since cmeta-aops 0.45.0, cMeta 0.34.2)
 
@@ -566,6 +568,146 @@ What a resumed attempt finds in its entry, for the three things most entries hol
   `failed`, and the same request with the flag resumes it. No answer is ever made up. Tasks
   ask through `ask()` of the task API, never through `input()`.
 
+## What a file keeps of an environment (since 2026-12-15)
+
+A context holds the environment of the process that ran the task - the host task's `os_env`, the
+`cur_env` of every command - with whatever was in it: the key of an AI gateway a session runs
+through, a token that `cx secret run` gave the process, the secrets a server holds. A cache
+repository is copied by backups and syncs, so the files of a run keep less than the run has. The
+rule lives in one place for every writer (`category/task/api/ctask.py`, "What a file keeps of an
+environment"):
+
+- **Names are kept; a value only where something reads it back.** A copy of a whole environment
+  (`os_env`, `cur_env`, `collected_env_before`, `collected_env_after`) keeps no value: nothing reads
+  one back. The one exception is the `os_env` of a file whose content is used again (a cached
+  result, the compile context of a program's build), which keeps the values that carry no secret.
+  The variables a task, a tool or a caller sets (`env`, `envs`, `genv`, `environ`, `environment`,
+  `_aggregate.env`, a key `env_<...>`, `<...>_env` or `<...>_envs`, in any case; a list of
+  `NAME=value` texts under such a key too) keep their values - a reused result hands them to the
+  next commands - unless the variable carries a secret. What was handed over as secrets (`secrets`,
+  `env_secrets`) keeps no value. An empty value carries nothing and stays: a variable that a run
+  blanked on purpose is blank at the reuse too.
+- **A variable carries a secret** when one of these says so, in this order:
+  the secret category or a gateway put it into the environment - they name their variables in
+  `CMETA_SECRET_VARS` and `CMETA_AI_GATEWAY_VARS`, lists of names that travel with the environment
+  to every process below; this machine names it (`secret_variables` of `config::task`); its value
+  says it - a URL with a password inside (`scheme://user:password@host`, the password may be empty)
+  or with a long text alone before the `@`, a credential among the parameters of a URL (`?sig=`,
+  `&access_token=`, a name that ends with such a word; a long `?key=`, `?auth=`, `?code=`) or of a
+  connection string (`AccountKey=`, `Password=`), an authorization header, a private key; its name
+  says so and it is no false friend.
+  The words of a name (compared in upper case; a part is what stands between `_`, `-`, `.`):
+  `SECRET`, `PASSWORD`, `PASSWD`, `PASSPHRASE`, `PASSCODE`, `CREDENTIAL`, `COOKIE`, `BEARER`,
+  `SIGNATURE`, `AUTHORIZATION`, `WEBHOOK`, `CONNECTION_STRING` anywhere in it; `KEYS`, `PAT`, `DSN`,
+  `PASS`, `PWD`, `PSK`, `JWT`, `PRIVATE` as a whole part; `KEY`, `TOKEN`, `AUTH`, `SESSID`,
+  `SESSIONID` as a part or the end of one (`API_KEY`, `APIKEY`, `GH_TOKEN`, `OAUTH`); `SESSION` and
+  `HEADERS` as the last part; the names `SSHPASS` and `OPENCODE_CONFIG_CONTENT`.
+  The false friends that stay: `PWD`, `SSH_AUTH_SOCK`, `DESKTOP_SESSION`, `WT_SESSION`,
+  `SECURITYSESSIONID`, `CMETA_TEST_SESSION`, the lists of names themselves, the name of a setting
+  of git (`GIT_CONFIG_KEY_<n>`), a public key (`..._PUBLIC_KEY`, `..._PUBKEY`), the file
+  `GOOGLE_APPLICATION_CREDENTIALS` names, a few settings of tools; a name that ends with a word for
+  a place or a setting (`..._PATH`, `..._FILE`, `..._DIR`, `..._FOLDER`, `..._HOME`, `..._PREFIX`,
+  `..._PORT`, `..._ALIAS`, `..._MODE`, `..._TYPE`, `..._TTL`, `..._TIMEOUT`: `SSH_KEY_PATH` says
+  where a key is); a switch, whatever it is called (its value is `0`, `1`, `true`, `false`, `yes`,
+  `no`, `on` or `off`: `HF_HUB_DISABLE_IMPLICIT_TOKEN=1`) - and `not_secret_variables` of
+  `config::task` for one of your own (`CACHE_KEY` and `GPG_KEY` are taken for secrets by their
+  names). `OLDPWD`, `GPG_TTY`, `XAUTHORITY`, `KEYBOARD_LAYOUT`, `MAX_TOKENS`,
+  `TOKENIZERS_PARALLELISM`, `GIT_ASKPASS`, `XDG_SESSION_ID`, `SESSION_MANAGER` are no secrets by the
+  words themselves. A key that holds a credential by its very name (`apiKey`, among the providers of
+  a harness) is left out wherever it stands, in a block of variables or not.
+- **What is left out is removed, and named.** The variable is not in its block any more, and the
+  file says so in its record `_env_left_out`: `{<path of the block>: {<variable>: <the length of
+  its value>}}`. Nothing stands in the place of a value: a kept context is merged back into a
+  running one (a program's build) and a kept result gives its variables to the next commands, so a
+  text left there would become a command's environment - in this code and in every older one that
+  reads the file. Only the words of a command line (`origin.cli.cmd`, the `command_line` of a
+  reproduction folder, the line of a run delegated with `--on`) keep the name with a text in the
+  place of the value - `--env.HF_TOKEN=<left out: 37 characters>` - because words are a text for
+  people, never an environment. They are read as the engine reads them: `--env-secrets.X=`,
+  `--env.X,=`, `--env.linux.X=` set a variable too.
+- **Reuse.** A reused entry gives the next commands what its result kept. A variable that was left
+  out comes from the environment of the reusing process when it has one (under both task engines:
+  the host task gives it back, and every command takes it from the process), and is absent otherwise:
+  a token is never taken from a cache, and a renewed one is used at once. The key of an entry
+  (`cache_params`, `cache_features`, the request record) never held a value of an environment, so
+  the same entry is found whatever the variables are. A tool that needs a secret at every use takes
+  it from the process (`cx secret run`, the `secret_env` of a task), not from the `_aggregate.env`
+  of a cached result.
+- **The files this covers:** a cache entry (`cmeta-task-cached-ctx.json`,
+  `cmeta-task-cached-result.json`), `--save` and `--save_here` (`cmeta-task-saved-*.json`), a
+  program's build folder (`_repro_ctx_*.json`), a reproduction folder (`repro/<stamp>/`: the request
+  has no such variable, `run.json` names them in `env_left_out`), `cx container render --out`
+  (`cmeta-params.json`), and the script a command keeps of itself (`save_script`: such a variable is
+  named in the last line of the script, not set). A file made before is read as it is.
+- **Not covered:** what the cMeta engine itself writes on request - `-r` beside the reproduction
+  folder (`cmeta-repro-input.json`, `cmeta-repro-output.json`), `--dump` (`cmeta-ctx.json`), `-j` and
+  `--json_file` - is the request, the context and the result as they are; a secret given as an
+  ordinary parameter or typed into a command (`--token=...`, the words after `--`) is a parameter
+  like any other; what a command prints and a task keeps (`stdout`) is kept. Give a secret to a
+  run in a variable.
+
+A writer of your own does not repeat the rule - it asks the task category for the copy a file may
+keep:
+
+```python
+r = cm.access({'category': 'task,c36be4b9314a45e0', 'command': 'kept', 'data': {'env': env, 'run': run}, 'con': False})
+# r['data']: the copy, with its record _env_left_out; r['left_out']: {<path of a block>: {<variable>: <length>}}
+```
+
+This machine's own words are two keys of `config::task` (names or wildcards, with commas), or
+`--use.init.<key>=<names>` for one run:
+
+```bash
+cx config set task "--meta.secret_variables=CORP_LICENSE,MYAPP_*"    # carry a secret here, whatever their names say
+cx config set task --meta.not_secret_variables=KEY_OF_THE_MAP         # only looks like one: its value may be kept
+cx config set task --meta.secret_variables --unset                    # the key away again
+```
+
+### The files made before: `cx task clean-env`
+
+The files written before the rule keep what they kept. `cx task clean-env` leaves out, in place,
+what the rule no longer keeps - a plan by default, the change only with `--apply`:
+
+```bash
+cx task clean-env                          # the plan for the cache entries of this home: nothing is changed
+cx task clean-env --apply                  # ... and the change
+cx task clean-env --path=<folder>          # the plan for every such file in a folder, at any depth
+cx task clean-env --path=<folder> --apply
+```
+
+Without `--path` it walks every cache entry of every repository of the home (`cx cache show`): the
+files of the entry's own folder, of the folders inside it two levels down (a program's build
+folders) and of the folder its meta names as its path. An entry that a process is building is
+passed over and said (by its repository and its name, `<repository>:<entry>` - a command that is
+given a bare name of an entry looks for it in the repository `local` alone), and the change is made
+under the lock of the entry's folder - the one an attempt of the task engine holds, one entry at a
+time - so no run starts to build in an entry while its files are changed. With `--path` it takes
+every file with one of the names below anywhere under the folder - a copy of a cache repository, a
+folder where `--save_here`, `-r` or `--dump` wrote, a program's build folder outside the cache - and
+the reproduction folders (`repro/<stamp>/`: the request, `run.json` and the README, each a file of
+its own in the plan). A file that is a link is never followed or replaced, and a folder that is a
+link is not entered: each is cleaned where it really lies, and the command says how many it passed
+(`-v` names them). The names:
+`cmeta-task-cached-ctx.json`, `cmeta-task-cached-result.json`, `cmeta-task-saved-ctx.json`,
+`cmeta-task-saved-result.json`, `_repro_ctx_all.json`, `_repro_ctx_compile.json`,
+`_repro_ctx_run.json`, `cmeta-params.json`, `cmeta-ctx.json`, `cmeta-repro-input.json`,
+`cmeta-repro-output.json`.
+
+The plan counts files by their kind and variables by their NAMES (with why each one carries a
+secret; `-v` names the others too); a value is never shown, on the screen or in the returned
+dictionary. A changed file is written beside itself (`<file>.new`) and put in place with one
+replace; the rest of its text stays byte for byte what it was (a file that was not written the way
+cMeta writes JSON is written again that way, and counted). A cleaned file needs nothing more: a
+second run finds nothing in it, and a clean-up that was stopped is finished by the next one. The
+entries stay usable - the next run reuses them. One thing changes for an entry made before: a
+variable that its result handed to the next commands and that the rule takes for a secret is no
+longer handed on - the command gets it from its process. Name a false friend in
+`not_secret_variables` BEFORE the clean-up (the plan names every such variable, and why).
+
+What it does **not** reach: the copies of these files elsewhere - a backup, another machine, a zip,
+the history of a cache repository kept in git - and the engine's files listed above outside the
+folders it walks. A secret that was in such a file is renewed, not cleaned.
+
 ## `CTask` hooks (`api_v1.py`)
 
 > For the calling convention, the dict **return contract** and **error handling**
@@ -581,7 +723,9 @@ all optional; the engine calls each if present, in order:
 - `check_params(ctx, params, cparams)` → validate; may `{'stop':True}`.
 - `run(ctx, **params)` → the work. Special result keys: `_aggregate` (merged into
   `aggregated`, e.g. `{'env':{'+PATH':[...]}}`), `_update_params` (added to cache
-  identity), `add_to_local`; `_impact` timings added for you.
+  identity), `add_to_local`; `_impact` timings added for you. A variable of `_aggregate.env`
+  that carries a secret reaches the commands of this run and is not kept in the cached
+  result ([What a file keeps of an environment](#what-a-file-keeps-of-an-environment-since-2026-12-15)).
 - `finish_dynamic_result(ctx, result, params)` → post-process **even cached/memoized**
   results (do PATH/env injection here so it survives caching).
 - `customize_cache_artifact(...)` → shape cache alias/tags/params before lookup.

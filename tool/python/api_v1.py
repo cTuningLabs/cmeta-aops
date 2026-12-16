@@ -362,7 +362,7 @@ class CTool(InitCTool):
 
         # The environment activated in the shell comes before the python cMeta runs on: "conda activate <env>"
         # (CONDA_PREFIX) or a venv's activate (VIRTUAL_ENV) is the user's choice for this shell, while cMeta's own
-        # python may be a uv tool's venv of its own - which took precedence on the Mac mini (2026-11-01): a plain
+        # python may be a uv tool's venv of its own - which took precedence on a Mac (2026-11-01): a plain
         # request ran the program on it, without the activated environment's packages. A conda base is left where
         # the PATH puts it (see activated_environment_python).
         activated = activated_environment_python()

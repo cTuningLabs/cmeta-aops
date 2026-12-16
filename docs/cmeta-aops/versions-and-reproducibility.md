@@ -228,6 +228,15 @@ Any command run with `-r` (`--repro`) writes, in the directory it was run from, 
 | `run.json` | the command line, the directory, the time, the result, the host (OS, architecture, hostname), the cMeta and Python versions |
 | `README.md` | how to rerun and how to change one version at a time |
 
+A variable of the request that carries a secret (`--env.HF_TOKEN=...`: by its name, its value, or
+because `cx secret run` or a gateway named it) is not in `repro.json` - the rerun takes it from its
+own environment - and the command line in `run.json` and the README keeps its name with
+`<left out: N characters>` in the place of the value; `run.json` names what was left out in
+`env_left_out` ([task-engine.md](task-engine.md#what-a-file-keeps-of-an-environment-since-2026-12-15)).
+Beside the folder, the cMeta engine itself writes the request and the result of the run as they
+are (`cmeta-repro-input.json`, `cmeta-repro-output.json`): `cx task clean-env --path=<folder>`
+leaves the same out of them.
+
 ```
 cx program run test-hello-c-cpu cpu -r          # the run, with every tool it used recorded
 cx @repro/20261014-003306/repro.json            # the same command, every tool pinned to its version

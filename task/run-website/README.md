@@ -106,7 +106,9 @@ result entry/
 The first preparation copies declared recipes, input histories and the orchestrator's tooling owner
 repository. It excludes the tooling repository's top-level cache/result/state/log/tmp and development
 directories. The source and input repositories receive new repository identities; artifact UIDs remain
-stable. Subsequent preparation does not refresh sources or restore over live data. This prototype does
+stable. Their `_cmr.yaml` names as `authors` the person who prepares the state - `CMETA_AUTHORS`, the
+variable that names the person at work for the artifacts cMeta creates - and has no `authors` line when it
+is not set. Subsequent preparation does not refresh sources or restore over live data. This prototype does
 not provide an automatic source-upgrade/merge operation. Choose a new deployment or edit deployed source
 deliberately. Container-image recipes are resolved by the orchestrator; changing a staged Containerfile
 alone does not rebuild the software image.

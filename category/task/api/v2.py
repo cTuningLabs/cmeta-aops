@@ -1544,7 +1544,7 @@ class Category(InitCategory):
                                         ii['ctx'] = ctx
 
                                         r = self.cm.access(ii)
-                                        # FGG: Note that if something goes wrong with detection of the version,
+                                        # Note that if something goes wrong with detection of the version,
                                         # the command will fail, but we should not fail and quit here but continue working ...
                                         # I also added error 32 if we didn't detect tool or there was some fail.
                                         # We may want to improve this functionality based on convenience...
@@ -1918,9 +1918,9 @@ class Category(InitCategory):
             else:
                 # No attempt of this process (the task was skipped: a usable result in --path): the files as before
                 result['_cmeta_entry_path'] = os.getcwd()
-                r = self.cm.utils.files.safe_write_file(self.CACHE_FILE_WITH_RESULTS, result)
+                r = self.cm.utils.files.safe_write_file(self.CACHE_FILE_WITH_RESULTS, self._for_file(result, ctx, keep_os_env = True))
                 if self.cm.catch_error(r): return r
-                r = self.cm.utils.files.safe_write_file(self.CACHE_FILE_WITH_CTX, ctx, safe_dump = True)
+                r = self.cm.utils.files.safe_write_file(self.CACHE_FILE_WITH_CTX, self._for_file(ctx, ctx), safe_dump = True)
                 if self.cm.catch_error(r): return r
 
         # Dynamic update to result (even if cached)
@@ -2578,6 +2578,19 @@ class Category(InitCategory):
         return {'return': 0, 'run_on': run_on}
 
     ############################################################
+    def _for_file(self, data, ctx, keep_os_env = False):
+        """
+        A context or a result as a file keeps it (ctask.py, "What a file keeps of an environment"): a copy without the
+        values of the environment that nothing reads back and without the variables that carry a secret, which the
+        file names with the length of their values in its record _env_left_out. The run itself goes on with every
+        value: `data` is not changed. `keep_os_env` for a file that is used again (a result): its os_env keeps the
+        values that carry no secret.
+        """
+        from task_c36be4b9314a45e0.api.ctask import env_rule, for_file
+
+        return for_file(data, env_rule(ctx, self.cm), keep_os_env)[0]
+
+    ############################################################
     def _relocate_cached_result(self, result, here):
         """
         A cached result reused from another place than it was saved in: the entry moved, or it is shared
@@ -2765,11 +2778,11 @@ class Category(InitCategory):
         # Where the result is saved: a reuse from another place (the entry moved, a data repository mounted
         # elsewhere) rewrites the paths of the result to the entry's path then (_relocate_cached_result)
         result['_cmeta_entry_path'] = os.getcwd()
-        r = files.safe_write_file(self.CACHE_FILE_WITH_RESULTS, result)
+        r = files.safe_write_file(self.CACHE_FILE_WITH_RESULTS, self._for_file(result, ctx, keep_os_env = True))
         if self.cm.catch_error(r): return r
 
         if not failed:
-            r = files.safe_write_file(self.CACHE_FILE_WITH_CTX, ctx, safe_dump = True)
+            r = files.safe_write_file(self.CACHE_FILE_WITH_CTX, self._for_file(ctx, ctx), safe_dump = True)
             if self.cm.catch_error(r): return r
 
         if con and verbose:
@@ -2857,9 +2870,9 @@ class Category(InitCategory):
                 print ('')
                 print (f'SAVE: context and result in path "{x}"')
 
-            r = self.cm.utils.files.write_file(self.SAVE_FILE_WITH_RESULTS, result)
+            r = self.cm.utils.files.write_file(self.SAVE_FILE_WITH_RESULTS, self._for_file(result, ctx, keep_os_env = True))
             if self.cm.catch_error(r): return r
-            r = self.cm.utils.files.write_file(self.SAVE_FILE_WITH_CTX, ctx)
+            r = self.cm.utils.files.write_file(self.SAVE_FILE_WITH_CTX, self._for_file(ctx, ctx))
             if self.cm.catch_error(r): return r
 
         if con and verbose and work_dir != cur_dir:
@@ -2874,9 +2887,9 @@ class Category(InitCategory):
                 print ('')
                 print (f'SAVE: in path "{cur_dir}"')
 
-            r = self.cm.utils.files.write_file(self.SAVE_FILE_WITH_RESULTS, result, safe_dump = True)
+            r = self.cm.utils.files.write_file(self.SAVE_FILE_WITH_RESULTS, self._for_file(result, ctx, keep_os_env = True), safe_dump = True)
             if self.cm.catch_error(r): return r
-            r = self.cm.utils.files.write_file(self.SAVE_FILE_WITH_CTX, ctx, safe_dump = True)
+            r = self.cm.utils.files.write_file(self.SAVE_FILE_WITH_CTX, self._for_file(ctx, ctx), safe_dump = True)
             if self.cm.catch_error(r): return r
 
         ctx['tasks']['params'] = saved_uparams if saved_uparams else {}
@@ -2895,6 +2908,286 @@ class Category(InitCategory):
                     ctx['tasks']['global'][k] = v
 
         return {'return':0}
+
+    ############################################################
+    def kept_(
+            self,
+            ctx: dict,
+            data = None,                    # a context, a result, or any dict with variables in it
+            keep_os_env: bool = False,      # the file's os_env is read back: it keeps the values that carry no secret
+            record: bool = True,            # the copy names what was left out in its record _env_left_out
+    ):
+        """
+        What a file keeps of an environment - the rule of the task category (api/ctask.py), for every program that
+        writes variables into a file: `data` (a context, a result, any dict that holds variables under env, envs,
+        os_env, cur_env, env_secrets, secrets, a key env_<...> or <...>_env ...) as a file keeps it - without the
+        values that nothing reads back, and without the variables that carry a secret (the secret category or a
+        gateway put them into the environment, the machine names them, their name or their value says so), which the
+        copy names with the length of their values. `data` itself is not changed. A Python caller only:
+
+            r = cm.access({'category': 'task,c36be4b9314a45e0', 'command': 'kept', 'data': {...}, 'con': False})
+
+        Returns:
+            dict: {'return': 0, 'data': the copy, 'left_out': {<path of a block>: {<variable>: <the length of its value>}}}
+        """
+        if not isinstance(data, (dict, list)):
+            return self.cm.error('cx task kept is for a Python caller: cm.access({"category": "task", "command": "kept", '
+                                 '"data": <a dict that holds variables>}) gives it back as a file keeps it')
+
+        from task_c36be4b9314a45e0.api.ctask import env_rule, for_file
+
+        kept, left_out = for_file(data, env_rule(ctx, self.cm), bool(keep_os_env), bool(record))
+
+        return {'return': 0, 'data': kept, 'left_out': left_out}
+
+    ############################################################
+    # What clean_env_ says of a variable it leaves out (ctask.kept: why)
+    CLEAN_ENV_WHY = {'marked': 'named by the secret category or a gateway', 'configured': 'named by this machine (secret_variables)',
+                     'value': 'its value (a URL with a password, a credential, a private key)', 'name': 'its name',
+                     'secrets': 'handed over as a secret', 'word': 'a word of a command line',
+                     'key': 'a key that holds a credential'}
+
+    def clean_env_(
+            self,
+            ctx: dict,
+            path: str = None,           # look in this folder, at any depth, instead of the cache entries of this home
+            apply: bool = False,        # change the files; without it the plan is shown and nothing is changed
+            dry_run: bool = False,      # the plan, whatever else is said (the default: named for who types it)
+    ):
+        """
+        Leave out, in the files made BEFORE the task engine kept less of an environment, what it no longer keeps
+        (api/ctask.py, "What a file keeps of an environment"): the values of the copies of a whole environment
+        (os_env, cur_env) and the variables that carry a secret. A file written since needs nothing and is left alone;
+        a file is cleaned once (a second run finds nothing in it).
+
+            cx task clean-env                       # the plan for the cache entries of this home: nothing is changed
+            cx task clean-env --apply               # ... and the change
+            cx task clean-env --path=<folder>       # the plan for every such file in a folder, at any depth
+            cx task clean-env --path=<folder> --apply
+
+        Without --path: every cache entry of every repository of this home (cx cache show) - the files of the entry's
+        own folder, of the folders inside it two levels down (a program's build folders) and of the folder its meta
+        names as its path; an entry that a process is building is passed over, and the change is made under the lock
+        of the entry's folder (the one an attempt of the task engine holds; one entry at a time). With --path: every
+        file with one of the names below anywhere under the folder (a copy of a cache repository, a folder where
+        --save_here or --dump wrote, a program's build folder outside the cache), and the reproduction folders of
+        "cx ... -r" (repro/<stamp>/: the request, run.json, the README). A file that is a link is never followed or
+        replaced, and a folder that is a link is not entered: each is cleaned where it really lies.
+
+        The files, by their names: cmeta-task-cached-ctx.json, cmeta-task-cached-result.json, cmeta-task-saved-ctx.json,
+        cmeta-task-saved-result.json, _repro_ctx_all.json, _repro_ctx_compile.json, _repro_ctx_run.json, cmeta-params.json
+        (cx container render --out), cmeta-ctx.json (--dump), cmeta-repro-input.json and cmeta-repro-output.json (-r).
+
+        The plan counts files and variables by their NAMES; a value is never shown, here or in the result. A changed
+        file is written beside itself (<file>.new) and put in place with one replace; the rest of its text stays byte
+        for byte what it was (a file that was not written the way cMeta writes JSON is written again that way, and
+        counted). What this does NOT reach: the copies of these files elsewhere - a backup, another machine, a zip, the
+        history of a cache repository kept in git. A secret that was in such a file is renewed, not cleaned.
+
+        Returns:
+            dict: return, applied, looked_at, files (a row per file that holds something: file, name, variables,
+                  left_out {<path of a block>: {<variable>: <length>}}, changed, as_written, error), by_file
+                  ({<file name>: {files, variables}}), by_variable ({<name>: {files, why}}), skipped ({<repository>:
+                  <entry>: why}), not_entered ({<folder>: 'a link' or why it cannot be read}).
+        """
+        from task_c36be4b9314a45e0.api import ctask
+
+        con = ctx['control'].get('con', False)
+        verbose = ctx['control'].get('verbose', False)
+        apply = bool(apply) and not dry_run
+        rule = ctask.env_rule(None, self.cm)
+
+        found = []          # (file, in a reproduction folder)
+        cleaned = []        # (file, in a reproduction folder, what the clean-up of the file says)
+        skipped = {}
+        not_entered = {}    # {<folder>: 'a link' or why it cannot be read}
+        where = ''
+
+        def is_link(folder):
+            return os.path.islink(folder) or getattr(os.path, 'isjunction', lambda _: False)(folder)
+
+        def clean(items):
+            for file, repro in items:
+                if repro and os.path.basename(file) == ctask.REPRO_README:
+                    cleaned.append((file, repro, ctask.clean_repro_readme(file, rule, apply)))
+                else:
+                    cleaned.append((file, repro, ctask.clean_kept_file(file, rule, apply, repro)))
+
+        def look(folder, deep):
+            """The files of KEPT_FILES in a folder, and in the folders inside it `deep` levels down."""
+            try:
+                entries = sorted(os.scandir(folder), key = lambda e: e.name)
+            except OSError as e:
+                not_entered[folder] = f'cannot be read ({type(e).__name__})'
+                return
+            for e in entries:
+                if e.is_file() and e.name in ctask.KEPT_FILES:
+                    found.append((e.path, False))
+                elif deep > 0 and e.is_dir():
+                    if is_link(e.path):
+                        not_entered[e.path] = 'a link'
+                    else:
+                        look(e.path, deep - 1)
+
+        if path:
+            root = os.path.abspath(os.path.expanduser(str(path)))
+            if not os.path.isdir(root):
+                return self.cm.error(f'cx task clean-env --path=<folder>: "{path}" is not a folder')
+            where = f'under {root}'
+            def unread(e):
+                not_entered[getattr(e, 'filename', None) or str(e)] = f'cannot be read ({type(e).__name__})'
+
+            for base, dirs, names in os.walk(root, onerror = unread):
+                links = [d for d in dirs if is_link(os.path.join(base, d))]
+                not_entered.update({os.path.join(base, d): 'a link' for d in links})
+                dirs[:] = sorted(d for d in dirs if d not in links)
+                for name in sorted(names):
+                    if name in ctask.KEPT_FILES:
+                        found.append((os.path.join(base, name), False))
+                if ctask.is_repro_folder(base):
+                    # (the README first: it is cleaned by the words of run.json, while that file still has them)
+                    found += [(os.path.join(base, n), True) for n in (ctask.REPRO_README, ctask.REPRO_REQUEST, ctask.REPRO_RUN)]
+            clean(found)
+        else:
+            cache = self.cmeta['uses_categories']['cache']
+            r = self.cm.access({'category': cache, 'command': 'classify', 'con': False})
+            if r['return'] > 0 and r['return'] != 16:
+                return r
+            entries = r.get('artifacts', []) if r['return'] == 0 else []
+            states = r.get('states', {}) if r['return'] == 0 else {}
+            where = f'in the {len(entries)} cache entries of this home'
+            seen = set()
+            for a in sorted(entries, key = lambda a: a['path']):
+                parts = a.get('cmeta_ref_parts', {})
+                # an entry is named with its repository: a command that is given a bare name of an entry looks for
+                # it in the repository "local" alone
+                alias = f"{parts.get('repo_alias') or parts.get('repo_uid') or ''}:{parts.get('artifact_alias') or parts.get('artifact_uid')}".lstrip(':')
+                if states.get(parts.get('artifact_uid'), {}).get('state') == 'running':
+                    skipped[alias] = 'a process is building it'
+                    continue
+                lock = None
+                if apply:
+                    # the lock an attempt of the task engine holds on the entry's folder (zero wait): no run starts
+                    # to build in the entry while its files are changed. One entry at a time: a lock is an open file
+                    files = self.cm.utils.files
+                    lock = files.PathLock(files._get_lockfile_path(os.path.normpath(a['path'])), logger = self.logger)
+                    try:
+                        lock.acquire(timeout = 0, note = f'cx task clean-env by pid {os.getpid()}')
+                    except TimeoutError:
+                        skipped[alias] = 'a process is building it'
+                        continue
+                    except Exception as e:
+                        skipped[alias] = f'its folder cannot be locked ({e})'
+                        continue
+                try:
+                    mark = len(found)
+                    for folder in (a['path'], (a.get('cmeta') or {}).get('path')):
+                        key = os.path.normcase(os.path.abspath(folder)) if folder else None
+                        if key and key not in seen and os.path.isdir(folder):
+                            seen.add(key)
+                            look(folder, 2)
+                    clean(found[mark:])
+                finally:
+                    if lock is not None:
+                        try:
+                            lock.release()
+                        except Exception:
+                            pass
+
+        rows, by_file, by_variable = [], {}, {}
+        for file, repro, r in cleaned:
+            if not r.get('left_out') and not r.get('error'):
+                continue
+            name = os.path.basename(file) if not repro else 'repro/' + os.path.basename(file)
+            names = sorted({n for block in (r.get('left_out') or {}).values() for n in block})
+            row = {'file': file, 'name': name, 'variables': len(names), 'left_out': r.get('left_out') or {},
+                   'changed': r.get('changed', False), 'as_written': r.get('as_written', True)}
+            if r.get('error'):
+                row['error'] = r['error']
+            rows.append(row)
+            if names:
+                b = by_file.setdefault(name, {'files': 0, 'variables': 0})
+                b['files'] += 1
+                b['variables'] += len(names)
+            for n in names:
+                v = by_variable.setdefault(n, {'files': 0, 'why': 'whole'})
+                v['files'] += 1
+                if v['why'] == 'whole':
+                    v['why'] = (r.get('why') or {}).get(n, 'whole')
+
+        result = {'return': 0, 'applied': apply, 'looked_at': len(found), 'files': rows, 'by_file': by_file,
+                  'by_variable': by_variable, 'skipped': skipped, 'not_entered': not_entered}
+        links = sorted(p for p, why in not_entered.items() if why == 'a link')
+        unread = sorted(p for p in not_entered if p not in links)
+
+        if con:
+            holding = [row for row in rows if row['left_out']]
+            failed = [row for row in rows if row.get('error')]
+            print ('')
+            print (f'cx task clean-env: {len(found)} file(s) that keep a context or a result {where}')
+            for alias, why in sorted(skipped.items()):
+                print (f'  passed over: {alias} ({why})')
+            if links:
+                print (f'  not entered: {len(links)} folder(s) that are links - each is cleaned where it really lies'
+                       + ('' if verbose else '  (-v names them)'))
+                if verbose:
+                    for p in links:
+                        print (f'    {p}')
+            for p in unread:
+                print (f'  NOT looked into: {p} ({not_entered[p]})')
+            if rule.get('config_unread'):
+                print (f'  the names this machine gives (secret_variables of config::task) could not be read: none is used ({rule["config_unread"]})')
+            print ('')
+            if not holding and not failed:
+                print ('  Nothing to leave out: no file holds a value that the task engine no longer keeps.')
+            if holding:
+                print (f'  {len(holding)} file(s) hold what is no longer kept:')
+                print ('')
+                print (f'    {"files":>7}  {"variables":>9}  file')
+                for name, b in sorted(by_file.items()):
+                    print (f'    {b["files"]:>7}  {b["variables"]:>9}  {name}')
+                secret = {n: v for n, v in by_variable.items() if v['why'] != 'whole'}
+                whole = sorted(n for n, v in by_variable.items() if v['why'] == 'whole')
+                if secret:
+                    print ('')
+                    print (f'  Variables that carry a secret ({len(secret)}):')
+                    print ('')
+                    print (f'    {"files":>7}  variable')
+                    for n, v in sorted(secret.items()):
+                        print (f'    {v["files"]:>7}  {n}  ({self.CLEAN_ENV_WHY.get(v["why"], v["why"])})')
+                if whole:
+                    print ('')
+                    print (f'  Other variables, left out with the copy of a whole environment that held them: {len(whole)}'
+                           + ('' if verbose else '  (-v names them)'))
+                    if verbose:
+                        for n in whole:
+                            print (f'    {by_variable[n]["files"]:>7}  {n}')
+            for row in failed:
+                print (f'  NOT cleaned: {row["file"]}: {row["error"]}')
+            rewritten = [row for row in holding if row['changed'] and not row['as_written']]
+            if rewritten:
+                print ('')
+                print (f'  {len(rewritten)} file(s) were not written the way cMeta writes JSON and were written again that way.')
+            print ('')
+            if holding and apply:
+                print (f'  Changed: {sum(1 for row in holding if row["changed"])} file(s), each written beside itself and put in place.')
+            elif holding:
+                words = 'cx task clean-env' + (f' --path={path}' if path else '') + ' --apply'
+                print (f'  Nothing was changed. "{words}" changes these files in place.')
+            if holding:
+                print ('  Not reached: the copies of these files elsewhere - a backup, another machine, a zip, the history of a cache')
+                print ('  repository kept in git. A secret that was in such a file is renewed, not cleaned.')
+
+        if unread and not any(row.get('error') for row in rows):
+            result['return'] = 1
+            result['error'] = f'{len(unread)} folder(s) could not be read: what they hold was not looked at'
+
+        if any(row.get('error') for row in rows):
+            result['return'] = 1
+            result['error'] = f'{sum(1 for row in rows if row.get("error"))} file(s) could not be cleaned (the others were)' if apply \
+                              else f'{sum(1 for row in rows if row.get("error"))} file(s) cannot be cleaned as they are (the plan names them)'
+
+        return result
 
     ############################################################
     def harnesses_(

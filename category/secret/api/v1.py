@@ -14,6 +14,7 @@ holds references, never values; the files live inside the artifact (self-contain
     cx secret settings <alias>              # the same settings as pairs (what "cx repo pull --identity=<alias>" gives a clone)
     cx secret render <alias> --out=<file>   # the same as a git config include file, with the ssh config stanza
     cx secret store <alias> [--password_protected]   # a token typed at a hidden prompt, kept owner-only or sealed
+    cx secret store <alias> --for=<key> [--for+=<key>]   # ... or sealed FOR keys of protection.key: no plain file is kept
     cx secret run <alias> --env.<NAME>={secret} -- <command>   # the value in the command's environment alone
 """
 
@@ -22,6 +23,7 @@ import datetime
 import getpass
 import hashlib
 import hmac
+import io
 import json
 import os
 import re
@@ -47,6 +49,49 @@ TRIES = 3
 
 # What stands for the value in the text of a variable (cx secret run --env.TWINE_PASSWORD={secret})
 VALUE_MARK = '{secret}'
+
+# The variables that carry the value in the environment of the command of "cx secret run", by their names (a list with
+# commas): the command and every process below it know them, and what writes an environment into a file leaves them
+# out whatever they are called - the task engine in its cache entries (category/task/api/ctask.py: SECRET_VARS, "What a
+# file keeps of an environment"). A list of names, never a value.
+SECRET_VARS = 'CMETA_SECRET_VARS'
+
+# A value kept sealed FOR keys (cx secret store <alias> --for=<key> --for+=<key>; 2026-12-15): a file that the engine's
+# category protection seals and opens (the form of "cx protection encode --for": it starts with CMLOCK1) - for this
+# machine's own key, a person's key kept here without a passphrase, which opens it by itself, and for the keys of
+# people and teams, who open it with theirs. No plain file of the value is kept. This category has no crypto for it:
+# the engine seals (its seal_for_stream, with public halves alone) and opens ("cx protection open", in this process).
+PROTECTION = 'protection,f879b85c86694178'
+KEYS = 'protection.key,26da69567c10456c'
+CATEGORIES = 'category,dd9ea50e7f76467f'
+FOR_KEYS = b'CMLOCK1\n'                          # what a file sealed for keys starts with, whatever its name
+FOR_KEYS_FILE = 'files/token.fpk'                # .fpk: the engine's extension of a sealed file
+FOR_KEYS_ENGINE = ('a cMeta newer than 0.48.1 does (it has "cx protection open"), with libsodium: '
+                   'pip install -U "cmeta[secure]"')
+
+
+def for_keys_readers(blob):
+    """The keys a file sealed for keys names at its start, read without any key: [(the key as alias,UID, person or
+    team)]. None when the bytes are not such a file, or its description is cut or changed."""
+    if not blob.startswith(FOR_KEYS) or len(blob) < len(FOR_KEYS) + 4:
+        return None
+    start = len(FOR_KEYS) + 4
+    n = int.from_bytes(blob[len(FOR_KEYS):start], 'big')
+    raw = blob[start:start + n]
+    try:
+        d = json.loads(raw.decode('utf-8')) if len(raw) == n else None
+    except (ValueError, RecursionError):
+        d = None
+    holders = d.get('holders') if isinstance(d, dict) else None
+    if not isinstance(holders, list) or not holders or not all(isinstance(h, dict) and isinstance(h.get('key'), str) for h in holders):
+        return None
+    return [(h['key'], str(h.get('kind') or 'person')) for h in holders]
+
+
+def _uid_of(name):
+    """The UID a key's name ends with (alias,UID), in lower case; '' when it ends with none."""
+    m = re.search(r',\s*([0-9a-fA-F]{16})$', str(name or '').strip())
+    return m.group(1).lower() if m else ''
 
 
 def _keys(password, salt, n, r, p):
@@ -120,6 +165,13 @@ def _get(d, dotted):
     return d
 
 
+def secret_vars(env, names):
+    """The value of SECRET_VARS for an environment that gets a secret in the variables `names`: those names beside
+    the ones the environment names already (a command of "cx secret run" that runs another one), sorted."""
+    known = {n.strip() for n in str((env or {}).get(SECRET_VARS) or '').split(',') if n.strip()}
+    return ','.join(sorted(known | {str(n).strip() for n in names if str(n).strip()}))
+
+
 def _ref_key(ref):
     """<category>::<artifact>[/<path inside>] -> (category alias, artifact alias, path inside): the aliases without
     their UIDs and in lower case, the path with "/" and no slash at its ends - two spellings of one place compare equal."""
@@ -181,6 +233,12 @@ class Category(InitCategory):
         if r['return'] > 0:
             return r
 
+        # a token kept sealed for keys says so, with how many (the file's own description; no key is needed)
+        for s in r['secrets']:
+            readers = self._for_keys_of(s)
+            if readers is not None:
+                s['sealed_for'] = [k for k, _ in readers]
+
         con = ctx['control'].get('con', False)
         if con:
             print ('')
@@ -189,7 +247,8 @@ class Category(InitCategory):
                 d = s['desc']
                 hosts = ','.join(_get(d, 'ssh.hosts') or [])
                 used = ', '.join(str(x) for x in (d.get('used_by') or [])) or '-'
-                print (f'{s["alias"]:<30} {str(d.get("kind", "?")):<7} {s["repo"]:<12} {hosts:<28} {used}')
+                sealed = f'  (sealed for {len(s["sealed_for"])} key(s))' if 'sealed_for' in s else ''
+                print (f'{s["alias"]:<30} {str(d.get("kind", "?")):<7} {s["repo"]:<12} {hosts:<28} {used}{sealed}')
 
         return r
 
@@ -209,6 +268,8 @@ class Category(InitCategory):
         con = ctx['control'].get('con', False)
         for s in r['secrets']:
             d = s['desc']
+            if self._for_keys_of(s) is not None:
+                s['sealed_for'] = [k for k, _ in self._for_keys_of(s)]
             if con:
                 print ('')
                 print (f'{s["alias"]}  (kind {d.get("kind", "?")}, repository {s["repo"]}, {s["path"]})')
@@ -223,6 +284,10 @@ class Category(InitCategory):
                     print (f'  {"service":<16} {d.get("service")}  (the secret a task of that service takes when --secret names none)')
                 if d.get('password_protected'):
                     print (f'  {"password":<16} protected: encrypted, the password is asked at each use')
+                readers = self._for_keys_of(s)
+                if readers is not None:
+                    print (f'  {"sealed":<16} for {len(readers)} key(s): {"; ".join(k for k, _ in readers) or "none that can be read"} - '
+                           f'opened by itself where one of them is this machine\'s own key, else with a person\'s own key')
                 if _get(d, 'token.stored'):
                     print (f'  {"stored":<16} {_get(d, "token.stored")}')
                 if d.get('used_by'):
@@ -326,10 +391,10 @@ class Category(InitCategory):
         """
         The secret that holds a copy of a file named by a reference into another artifact, and the copy's path:
         the secret whose files.from is the file's folder and whose files.names list the file, imported into its
-        files/. A host's "key: fgg.crypt::ssh-x/2026/id_ed25519" is found this way on a machine that has the secret
-        and not the fgg.crypt artifact (another orchestrator). Prints the secret and the path - never a value.
+        files/. A host's "key: my.keys::ssh-x/2026/id_ed25519" is found this way on a machine that has the secret
+        and not the my.keys artifact (another orchestrator). Prints the secret and the path - never a value.
 
-            cx secret which fgg.crypt::ssh-universal4-without-pass/20250130-without-pass/id_ed25519_fgg_universal4
+            cx secret which my.keys::ssh-lab/2025/id_ed25519_lab
         """
         ref = str(arg1 or '').replace('\\', '/').strip()
         if '::' not in ref or '/' not in ref.split('::', 1)[1]:
@@ -397,7 +462,9 @@ class Category(InitCategory):
                         rows.append((s['alias'], what, 'MISSING', f'import from {source}' if source else 'no file, no files.from'))
                         continue
 
-                if key in OWNER_ONLY_KEYS:
+                # a value sealed for keys is no secret by its file's mode: whoever reads the file reads nothing (its row
+                # says for which keys it is sealed and whether it opens here, never a mode that is "wrong")
+                if key in OWNER_ONLY_KEYS and not (key == 'token.file' and self._is_for_keys(path)):
                     # The owner-only check of the task fix-ssh-key-permissions: the mode on Linux and macOS, the ACL by SIDs on Windows
                     problem = self._key_permissions(ctx, path, check=True)
                     if problem and fix and status == 'ok':
@@ -443,6 +510,11 @@ class Category(InitCategory):
         The status of a token file against password_protected: a sealed file is looked at without its password (its
         parameters), with --unlock opened with the password asked; a plain file where a sealed one is declared is PLAIN.
         """
+        if self._is_for_keys(path):
+            return self._check_for_keys(ctx, s, path, notes, unlock)
+        if self._keys_declared(s):
+            notes.append(f'token.for names keys, but the value is kept in plain text: cx secret store {s["alias"]} --force seals it for them')
+            return 'PLAIN'
         with open(path, encoding='utf-8') as f:
             text = f.read()
         head = sealed_head(text)
@@ -474,6 +546,40 @@ class Category(InitCategory):
             return 'WRONG PW'
         notes.append(f'the password opens it ({len(value)} characters)')
         return 'ok'
+
+    def _check_for_keys(self, ctx, s, path, notes, unlock):
+        """
+        The status of a token kept sealed FOR keys: for how many and which (the file's own description; no key), and
+        whether it opens here - by itself with this machine's own key, or with --unlock for who I am, with the
+        passphrase the engine asks. Nothing of the value is printed.
+        """
+        with open(path, 'rb') as f:
+            readers = for_keys_readers(f.read())
+        if readers is None:
+            notes.append('sealed for keys, but its description cannot be read: the file is cut or changed')
+            return 'BROKEN'
+        notes.append(f'sealed for {len(readers)} key(s): {"; ".join(k for k, _ in readers)}')
+        if s['desc'].get('password_protected'):
+            notes.append('password_protected is declared, but the value is sealed for keys, not by a password')
+        declared = [_uid_of(k) for k in self._keys_declared(s)]
+        if declared and sorted(declared) != sorted(_uid_of(k) for k, _ in readers):
+            notes.append(f'token.for of _desc.yaml names other keys ({"; ".join(self._keys_declared(s))}): a renewed value is sealed for those')
+
+        r = self._opened(ctx, s, path, ask=bool(unlock))
+        if r['return'] == 0:
+            notes.append(f'opens here {"by itself " if r["unattended"] else ""}with {r["with"]} ({len(r["value"])} characters)')
+            return 'ok'
+        if r.get('too_old'):
+            notes.append(f'not opened here: {r["too_old"]}')
+            return 'ok'
+        if r.get('no_key_here') and not unlock:
+            notes.append('no key of this machine opens it by itself (--unlock opens it with your own key and its passphrase)')
+            return 'ok'
+        if r.get('no_key_here') and not self._interactive(ctx):
+            notes.append('no key of this machine opens it by itself; --unlock needs a person at a terminal (not -q)')
+            return 'ok'
+        notes.append(f'not opened: {r.get("reason") or r.get("error", "")}')
+        return 'NOT OPEN' if r.get('no_key_here') else 'BROKEN'
 
     ############################################################
     def _one(self, ctx, arg1, kinds, what):
@@ -597,6 +703,9 @@ class Category(InitCategory):
             return self.cm.error(f'{s["alias"]} takes its value from the variable {_get(d, "token.env")}: nothing to generate')
         if d.get('password_protected') or _get(d, 'token.stored') and str(_get(d, 'token.file') or '').endswith('.sealed'):
             return self.cm.error(f'{s["alias"]} keeps its value sealed by a password: cx secret store {s["alias"]} --force')
+        if self._keys_declared(s) or self._for_keys_of(s) is not None:
+            return self.cm.error(f'{s["alias"]} keeps its value sealed for keys: cx secret store {s["alias"]} --generate --force '
+                                 f'makes a new value and seals it for the same keys')
         rel = str(_get(d, 'token.file') or 'files/token')
         if ':' in rel or rel.startswith(('/', '\\')):
             return self.cm.error(f'{s["alias"]}: token.file must name a file inside the artifact (files/token) to generate it')
@@ -817,10 +926,11 @@ class Category(InitCategory):
         return self._tighten(ctx, path) if os.name == 'nt' else ''
 
     def _token_text(self, s):
-        """The text of a token's file and its path - (None, path) when there is no file."""
+        """The text of a token's file and its path - (None, path) when there is no file, or when the file is sealed
+        for keys: that one is no text, and only _opened reads it."""
         ref = _get(s['desc'], 'token.file')
         path = self._resolve(s, ref)[0] if ref else None
-        if not path or not os.path.isfile(path):
+        if not path or not os.path.isfile(path) or self._is_for_keys(path):
             return None, path
         with open(path, encoding='utf-8') as f:
             return f.read(), path
@@ -829,6 +939,148 @@ class Category(InitCategory):
         """The value of this secret is opened with a password: declared so, or its file is sealed."""
         text = self._token_text(s)[0]
         return bool(s['desc'].get('password_protected')) or (text is not None and sealed_head(text) is not None)
+
+    ############################################################
+    # a value sealed FOR keys: the engine seals and opens it
+
+    def _is_for_keys(self, path):
+        """Whether a file is sealed FOR keys: by what it starts with, not by its name."""
+        try:
+            with open(path, 'rb') as f:
+                return f.read(len(FOR_KEYS)) == FOR_KEYS
+        except OSError:
+            return False
+
+    def _for_keys_of(self, s):
+        """The keys the token of a secret is sealed for - [(alias,UID, kind)], [] when its description cannot be read -
+        or None when the token is not kept sealed for keys (or the secret is no token, or has no file)."""
+        ref = _get(s['desc'], 'token.file')
+        path = self._resolve(s, ref)[0] if ref and str(s['desc'].get('kind') or '') == 'token' else None
+        if not path or not os.path.isfile(path) or not self._is_for_keys(path):
+            return None
+        with open(path, 'rb') as f:
+            return for_keys_readers(f.read()) or []
+
+    def _keys_declared(self, s):
+        """The keys _desc.yaml says the value is sealed for (token.for: a list of alias,UID) - [] when it says none."""
+        named = _get(s['desc'], 'token.for')
+        return [str(k).strip() for k in named if str(k).strip()] if isinstance(named, list) else []
+
+    def _engine(self):
+        """The code of the engine's category protection, when this cMeta seals a value for keys and opens it again in
+        this process (cx protection open): (the code, '') - or (None, the words that say this cMeta is too old)."""
+        P = None
+        r = self.cm.access({'category': CATEGORIES, 'command': 'find', 'arg1': PROTECTION, 'con': False})
+        found = (r.get('artifacts') or []) if r.get('return', 1) == 0 else []
+        if len(found) == 1:
+            # with the words the engine's own call uses, so that the one entry of its cache serves both
+            r = self.cm.utils.sys.load_module(os.path.join(found[0]['path'], 'api', 'v1.py'), self.cm.module_cache,
+                                              init_class='Category', cmeta=self.cm, suffix=PROTECTION.split(',')[1],
+                                              self_meta=found[0]['cmeta'])
+            if r.get('return', 1) == 0:
+                P = r['cache']['python_module']
+
+        if P is None or any(not hasattr(P, n) for n in ('seal_for_stream', 'provider', 'Refused')) or \
+                not hasattr(getattr(P, 'Category', None), 'open_'):
+            try:
+                import cmeta
+                version = cmeta.__version__
+            except Exception:
+                version = '?'
+            return None, f'this cMeta ({version}) does not open a value sealed for keys in its own process: {FOR_KEYS_ENGINE}'
+        return P, ''
+
+    def _opened(self, ctx, s, path, ask=True):
+        """
+        The value of a token kept sealed FOR keys, opened by the engine in this process (cx protection open) - the one
+        reader of such a value. By itself, asking nothing, when one of its keys is this machine's own key (a person's
+        key kept here without a passphrase). Else, with a person at a terminal (not -q) and ask, for who I am on this
+        machine: with my own key or a team's key I hold, and the passphrase the engine asks its own way. Without a
+        terminal it is refused, with the keys the file is sealed for. Never printed, never written.
+
+        {'return': 0, 'value', 'with', 'unattended'}, or the error - with no_key_here when no key of this machine opens
+        it by itself (the file itself may be whole) and too_old (the words) when this cMeta does not open such a value.
+        """
+        rel = os.path.relpath(path, s['path']).replace(os.sep, '/')
+        P, old = self._engine()
+        if P is None:
+            r = self.cm.error(f'{s["alias"]}: its value is kept sealed for keys ({rel}), and {old}')
+            return dict(r, too_old=old)
+
+        got = {}                                     # the content is put here by the engine, never into its answer
+        try:
+            r = self.cm.access({'category': PROTECTION, 'command': 'open', 'arg1': path, 'unattended': True, 'into': got,
+                                'con': False})
+            unattended, nobody = True, bool(r.get('no_key_here'))
+            if r['return'] > 0 and nobody and ask and self._interactive(ctx):
+                print (f'cMeta info: {s["alias"]}: its value is sealed for keys and no key of this machine opens it by itself - '
+                       f'it is opened for who you are on this machine, with your own key:')
+                got.clear()
+                r = self.cm.access({'category': PROTECTION, 'command': 'open', 'arg1': path, 'ask': True, 'into': got,
+                                    'con': False})
+                unattended = False
+            if r['return'] > 0:
+                e = self.cm.error(f'{s["alias"]}: {rel} is sealed for keys and was not opened - {r.get("error", "")}' +
+                                  ('. A person at a terminal (not -q) opens it with their own key and its passphrase'
+                                   if nobody and unattended else ''))
+                return dict(e, no_key_here=nobody, reason=str(r.get('error', '')))
+            try:
+                value = got['content'].decode('utf-8').strip()
+            except UnicodeDecodeError:
+                return self.cm.error(f'{s["alias"]}: {rel} opens, but what it holds is not text (UTF-8)')
+            return {'return': 0, 'value': value, 'with': r.get('with'), 'unattended': unattended}
+        finally:
+            got.clear()
+
+    def _readers_for(self, named):
+        """
+        The keys a value is sealed for, as the engine knows them (cx protection.key status): {'return': 0, 'readers':
+        [{key, kind, who, public}], 'default': what said the key when none was named}, or the error. --for alone
+        (no key named) is the default key of this machine, as "cx protection encode <file>" and the task lock-file
+        take it: the key to lock for when this machine says one (cx protection.key lock_for), else who I am (cx
+        protection.key identity). A key is found by its UID whatever it is called today; nothing secret is read.
+        """
+        names = [named] if isinstance(named, str) else [str(n) for n in named] if isinstance(named, (list, tuple)) else []
+        names, default = [n.strip() for n in names if n.strip()], ''
+
+        if not names:
+            st = self.cm.access({'category': KEYS, 'command': 'status', 'con': False})
+            if st['return'] > 0:
+                return st
+            key, default = str(st.get('lock_for_now') or st.get('lock_for') or '').strip(), str(st.get('lock_for_from') or '')
+            what = 'the key to lock for'
+            if not key:
+                key, default = str(st.get('identity_now') or st.get('identity') or '').strip(), str(st.get('identity_from') or '')
+                what = 'who I am'
+            if not key:
+                return self.cm.error('--for with no key named seals for the default key of this machine, and none is said: '
+                                     '--for=<a person\'s or a team\'s key> names one ("cx protection.key status" lists them), '
+                                     '"cx protection.key lock_for <key>" or "cx protection.key identity <person key>" says the default')
+            names, default = [key], f'{what} on this machine, said by {default}'
+
+        readers, seen = [], set()
+        for name in names:
+            st = self.cm.access({'category': KEYS, 'command': 'status', 'arg1': name, 'con': False})
+            if st['return'] > 0:
+                return self.cm.error(f'{st.get("error", "")}' + (f' - it is the default key ({default})' if default else ''))
+            row = (st.get('keys') or [{}])[0]
+            full = str(row.get('name') or name)
+            if full in seen:
+                continue
+            seen.add(full)
+            try:
+                public = base64.b64decode(str(row.get('public') or '').encode('ascii', 'replace'), validate=True)
+            except ValueError:
+                public = b''
+            if len(public) != 32:
+                if row.get('kind') == 'team':
+                    return self.cm.error(f'the team\'s key {full} has no public half recorded yet: cx protection.key team "{full}" '
+                                         f'--public records it (a holder opens the key once for that)')
+                return self.cm.error(f'{full} has no public half in its description: nothing can be sealed for it')
+            readers.append({'key': full, 'kind': row.get('kind'), 'public': public,
+                            'who': row.get('team') if row.get('kind') == 'team' else row.get('who'),
+                            'here': row.get('private_sealed') == 'none'})
+        return {'return': 0, 'readers': readers, 'default': default}
 
     def _value(self, ctx, s):
         """
@@ -843,9 +1095,14 @@ class Category(InitCategory):
             return {'return': 0, 'value': value} if value else self.cm.error(f'{s["alias"]}: the variable {name} is not set')
 
         text, path = self._token_text(s)
+        if path and self._is_for_keys(path):
+            return self._opened(ctx, s, path)
         if text is None:
             return self.cm.error(f'{s["alias"]}: no value is kept ({_get(d, "token.file") or "no token.file"}): cx secret store {s["alias"]}')
         if sealed_head(text) is None:
+            if self._keys_declared(s):
+                return self.cm.error(f'{s["alias"]} is declared sealed for keys (token.for) but its value is kept in plain text, '
+                                     f'so it is not used: cx secret store {s["alias"]} --force seals it for them')
             if d.get('password_protected'):
                 return self.cm.error(f'{s["alias"]} is password_protected but its value is kept in plain text, so it is not used: '
                                      f'cx secret store {s["alias"]} --password_protected --force')
@@ -880,13 +1137,19 @@ class Category(InitCategory):
 
         --generate makes the value (the same as cx secret store --generate), --print_key shows and returns a generated
         value once, --password_protected seals it (the password is asked twice), --store asks for a typed value kept
-        owner-only, --value_env=<NAME> takes it from that variable of the calling process (a tool that has it in hand).
+        owner-only, --value_env=<NAME> takes it from that variable of the calling process (a tool that has it in hand),
+        --for=<key> (--for+=<key> for each further one) keeps it sealed for keys of protection.key, as store does.
         What needs a person at a terminal is asked for before the artifact is made.
         """
-        wants_value = store or password_protected or generate or print_key or bool(value_env)
+        # "for" is a word of Python: it comes among the other words of the request, never as a named parameter
+        named = create_params.pop('for', None)
+        wants_value = store or password_protected or generate or print_key or bool(value_env) or named is not None
 
         if print_key and not generate:
             return self.cm.error('--print_key shows a value that --generate makes: add --generate (a typed value is never shown)')
+        if named is not None and password_protected:
+            return self.cm.error('--for seals the value for keys, --password_protected with a password of its own: give one of them '
+                                 '(nothing was made)')
 
         if wants_value and ((not generate and not value_env) or password_protected) and not self._interactive(ctx):
             return self.cm.error('cx secret add with a typed value or a password asks at a hidden prompt: run it in a terminal, '
@@ -910,7 +1173,7 @@ class Category(InitCategory):
         # behind, and the next add of the name was refused)
         try:
             sr = self.store_(ctx, ref, password_protected=password_protected, force=force, generate=generate,
-                             print_key=print_key, value_env=value_env)
+                             print_key=print_key, value_env=value_env, **({} if named is None else {'for': named}))
         except BaseException:
             self._undo_add(r)
             raise
@@ -944,7 +1207,7 @@ class Category(InitCategory):
         return False
 
     def store_(self, ctx, arg1: str = None, password_protected: bool = False, force: bool = False,
-               generate: bool = False, print_key: bool = False, value_env: str = ''):
+               generate: bool = False, print_key: bool = False, value_env: str = '', plain: bool = False, **more):
         """
         Keep a value (a token) in a secret: typed at a hidden prompt, never printed. Kept owner-only in files/token,
         or with --password_protected encrypted with a password you choose (asked twice) in files/token.sealed - every
@@ -958,13 +1221,32 @@ class Category(InitCategory):
         from that environment variable of the calling process: a tool that has it in hand (checked already) keeps it
         without asking again; only the name is on the command line, never the value.
 
+        --for=<key> (--for+=<key> for each further one) keeps the value sealed FOR keys of protection.key in
+        files/token.fpk, and no plain file: for this machine's own key - a person's key kept here without a
+        passphrase, with which a server or a task opens the value by itself - and for the keys of people and teams,
+        who open it with their passphrase. The engine seals it, with public halves alone, and the sealed file is
+        proven to open before it takes its place when one of the keys is this machine's own. The keys are kept in
+        _desc.yaml (token.for, as alias,UID): a renewed value (--force) is sealed for the same keys without naming
+        them again. A value that is kept already is taken in when --for comes without --force: the same value,
+        sealed for the keys named (a plain token of before; one more key for a sealed one) - its plain file is
+        removed only after the sealed one is written and proven. --for alone, with no key named, is the default key
+        of this machine: the key to lock for (cx protection.key lock_for), else who I am. --plain is the way back:
+        the value as a plain owner-only file again, the keys forgotten.
+
             cx secret add my-vault:my-pypi --yaml --desc.service=pypi   # the artifact first; service: what it is for
             cx secret store my-pypi --password_protected
             cx secret store my-pypi --password_protected --force        # a new value or a new password
             cx secret store my-master --password_protected --generate --print_key   # a new random key, sealed, shown once
+            cx secret store mailbox --for=vm1-key --for+=site-admins    # sealed for a machine's key and a team's key
+            cx secret store mailbox --force                             # a renewed value, sealed for the same keys
         """
+        # "for" is a word of Python: it comes among the other words of the request, never as a named parameter
+        named = more.pop('for', None)
+        if more:
+            return self.cm.error(f'cx secret store takes no {", ".join("--" + k for k in sorted(more))} (--help lists what it takes)')
+
         if not arg1:
-            return self.cm.error('cx secret store <alias> [--password_protected] [--generate [--print_key]]')
+            return self.cm.error('cx secret store <alias> [--password_protected | --for=<key> [--for+=<key>]] [--generate [--print_key]]')
         if print_key and not generate:
             return self.cm.error('--print_key shows a value that --generate makes: add --generate (a typed value is never shown)')
         r = self._select(ctx, arg1)
@@ -974,6 +1256,7 @@ class Category(InitCategory):
             return self.cm.error(f'"{arg1}" matches {len(r["secrets"])} secrets: name one (a new one first: cx secret add <your secrets repository>:{arg1} --yaml)')
         s = r['secrets'][0]
         d = s['desc']
+        con = ctx['control'].get('con', False)
         kind = str(d.get('kind') or 'token')
         if kind != 'token':
             return self.cm.error(f'{s["alias"]} is a secret of kind "{kind}": store keeps the value of a token')
@@ -981,17 +1264,64 @@ class Category(InitCategory):
             return self.cm.error(f'{s["alias"]} takes its value from the variable {_get(d, "token.env")}: nothing to store')
         if value_env and generate:
             return self.cm.error('--value_env and --generate are two sources of the value: give one')
-        if ((not generate and not value_env) or password_protected) and not self._interactive(ctx):
+        if named is not None and password_protected:
+            return self.cm.error('--for seals the value for keys, --password_protected with a password of its own: give one of them')
+        if plain and (named is not None or password_protected):
+            return self.cm.error('--plain keeps the value as a plain owner-only file: neither --for nor --password_protected goes with it')
+
+        # How the value is kept: sealed for keys (--for; or the keys of before, when a value sealed for keys is
+        # renewed and no word says otherwise), with a password of its own, or plain and owner-only.
+        asked = named is not None
+        again = not asked and not password_protected and not plain and bool(self._keys_declared(s))
+        if again:
+            named = self._keys_declared(s)
+        for_keys = named is not None
+
+        kept = [p for p in (os.path.join(s['path'], 'files', 'token.sealed'), os.path.join(s['path'], 'files', 'token'),
+                            os.path.join(s['path'], *FOR_KEYS_FILE.split('/'))) if os.path.isfile(p)]
+        # A value that is kept, and --for (or --plain) without --force: the SAME value is taken in and kept the new
+        # way - no new value is asked. A new value needs --force, as before.
+        taking = bool(kept) and not force and (asked or plain) and not generate and not value_env
+
+        if ((not generate and not value_env and not taking) or password_protected) and not self._interactive(ctx):
             return self.cm.error('cx secret store asks for a value/password at a hidden prompt: run it in a terminal, without -q')
 
-        rel = 'files/token.sealed' if password_protected else 'files/token'
+        rel = FOR_KEYS_FILE if for_keys else 'files/token.sealed' if password_protected else 'files/token'
         path = os.path.join(s['path'], *rel.split('/'))
-        kept = [p for p in (os.path.join(s['path'], 'files', 'token.sealed'), os.path.join(s['path'], 'files', 'token')) if os.path.isfile(p)]
-        if kept and not force:
+        if kept and not force and not taking:
             return self.cm.error(f'{s["alias"]}: a value is kept already ({os.path.relpath(kept[0], s["path"])}): --force replaces it')
 
+        # the keys first: what does not fit is said before anything is asked or opened
+        P, readers = None, []
+        if for_keys:
+            P, old = self._engine()
+            if P is None:
+                return self.cm.error(f'{s["alias"]}: ' + ('its value is kept sealed for keys (token.for of its _desc.yaml) and a renewed '
+                                                          'one is sealed for them again' if again else '--for keeps the value sealed for keys')
+                                     + f', and {old} - nothing was written')
+            rr = self._readers_for(named)
+            if rr['return'] > 0:
+                rr['error'] = f'{rr.get("error", "")} - nothing was written' + (
+                    f' (the keys of token.for in the _desc.yaml of {s["alias"]}: --for=<key> names others, --plain keeps the value plain)'
+                    if again else '')
+                return rr
+            readers = rr['readers']
+            if rr['default'] and con:
+                print (f'cMeta warning: the key {readers[0]["key"]} is used by default ({rr["default"]}): the value is sealed FOR it. '
+                       f'--for=<key> seals for another one')
+
         try:
-            if generate:
+            if taking:
+                opened = self._value(ctx, s)
+                if opened['return'] > 0:
+                    opened['error'] = (f'{opened.get("error", "")} - the value that is kept was to be taken in, and it was not opened: '
+                                       f'nothing was written (--force stores a new value instead)')
+                    return opened
+                value = opened['value']
+                del opened
+                if not value:
+                    return self.cm.error(f'{s["alias"]}: the value that is kept is empty: nothing was written (--force stores a new one)')
+            elif generate:
                 # 256 random bits as URL-safe text (43 characters)
                 value = secrets.token_urlsafe(32)
             elif value_env:
@@ -999,7 +1329,7 @@ class Category(InitCategory):
                 if not value:
                     return self.cm.error(f'the variable {value_env} (--value_env) is not set or empty: nothing was written')
             else:
-                if ctx['control'].get('con', False):
+                if con:
                     what = f' ({d["service"]})' if d.get('service') else ''
                     print (f'cMeta info: {s["alias"]}{what} keeps one value - an API key, the password of a service or of a keystore: '
                            'type or paste it at the next prompt (a * for every character, Backspace takes one away, Escape all)'
@@ -1023,15 +1353,24 @@ class Category(InitCategory):
         except RuntimeError as e:
             return self.cm.error(f'{e}: nothing was written')
 
-        left = self._write_owner_only(ctx, path, text)
-        if left:
-            return self.cm.error(f'{s["alias"]}: {rel} written but not made owner-only ({left})')
+        proven, opens_with = None, ''
+        if for_keys:
+            w = self._write_for_keys(s, P, readers, path, rel, text)
+            if w['return'] > 0:
+                return w
+            proven, opens_with = w['proven'], w['with']
+        else:
+            left = self._write_owner_only(ctx, path, text)
+            if left:
+                return self.cm.error(f'{s["alias"]}: {rel} written but not made owner-only ({left})')
         # the other form of the value (plain or sealed) does not stay behind
+        removed = []
         for p in kept:
             if os.path.normcase(p) != os.path.normcase(path):
                 os.remove(p)
+                removed.append(os.path.relpath(p, s['path']).replace(os.sep, '/'))
 
-        # _desc.yaml: kind, password_protected, token.file and token.stored (an existing file keeps its other text)
+        # _desc.yaml: kind, password_protected, token.file, token.stored and token.for (an existing file keeps its other text)
         desc_path = os.path.join(s['path'], DESC_FILE)
         stamp = datetime.datetime.now().astimezone().isoformat(timespec='minutes')
         if not os.path.isfile(desc_path):
@@ -1039,7 +1378,9 @@ class Category(InitCategory):
                 f.write(f'# A token kept by "cx secret store" - never printed; "cx secret show {s["alias"]}" says how.\n'
                         'kind: token\n'
                         + ('password_protected: true    # encrypted: the password is asked at each use\n' if password_protected else '')
-                        + f'token:\n  file: {rel}\n  stored: \'{stamp}\'\n')
+                        + f'token:\n  file: {rel}\n  stored: \'{stamp}\'\n'
+                        + ('  for:                        # sealed for these keys (alias,UID): a renewed value is sealed for them again\n'
+                           + ''.join(f'    - {json.dumps(x["key"], ensure_ascii=False)}\n' for x in readers) if for_keys else ''))
         else:
             new = dict(d)
             new['kind'] = 'token'
@@ -1048,6 +1389,10 @@ class Category(InitCategory):
             else:
                 new.pop('password_protected', None)
             new['token'] = dict(new.get('token') or {}, file=rel, stored=stamp)
+            if for_keys:
+                new['token']['for'] = [x['key'] for x in readers]
+            else:
+                new['token'].pop('for', None)
             try:
                 rw = self.cm.utils.files.safe_write_file(desc_path, new, sort_keys=False, preserve=True)
             except TypeError:
@@ -1056,22 +1401,97 @@ class Category(InitCategory):
             if rw['return'] > 0:
                 return rw
 
-        if ctx['control'].get('con', False):
-            how = f'encrypted in {rel} - every use asks for the password' if password_protected else f'in {rel}, readable by you alone'
-            print (f'cMeta info: {s["alias"]}: the value ({len(value)} characters) is kept {how}')
+        if con:
+            if taking:
+                print (f'cMeta info: {s["alias"]}: the value that was kept is taken in as it is (no new one was asked)')
+            if for_keys:
+                print (f'cMeta info: {s["alias"]}: the value ({len(value)} characters) is kept sealed for {len(readers)} key(s) in {rel}: '
+                       f'{"; ".join(x["key"] for x in readers)}')
+                if proven:
+                    print (f'cMeta info: {s["alias"]}: proven - the sealed file opens on this machine by itself, with {opens_with}, '
+                           f'and gives the value back')
+                else:
+                    print (f'cMeta warning: {s["alias"]}: none of these keys opens on this machine without a passphrase, so the sealed '
+                           f'file was not opened here. Proven: it is whole and names these keys. NOT proven: that it opens - '
+                           f'"cx secret check {s["alias"]} --unlock" opens it with your own key and its passphrase, and a machine whose '
+                           f'own key is among them opens it by itself')
+            else:
+                how = f'encrypted in {rel} - every use asks for the password' if password_protected else f'in {rel}, readable by you alone'
+                print (f'cMeta info: {s["alias"]}: the value ({len(value)} characters) is kept {how}')
+            if removed:
+                print (f'cMeta info: {s["alias"]}: {" and ".join(removed)} of before removed' +
+                       (': no plain file of the value is kept' if for_keys else ''))
             if password_protected and len(password) < 8:
                 print ('cMeta warning: a password of fewer than 8 characters keeps the value from a casual reader, '
                        'not from someone who copies the file and tries passwords')
         result = {'return': 0, 'secret': s['alias'], 'file': path, 'password_protected': bool(password_protected)}
+        if for_keys:
+            result.update({'sealed_for': [x['key'] for x in readers], 'proven': bool(proven), 'opens_with': opens_with or None})
+        if taking:
+            result['taken_in'] = True
+        if removed:
+            result['removed'] = removed
         if generate:
             result['generated'] = True
         # a generated value shown and returned once, when asked: a key that must be backed up elsewhere
         if print_key:
-            if ctx['control'].get('con', False):
+            if con:
                 print (f'cMeta info: {s["alias"]}: the value: {value}')
                 print ( '            back it up now in a safe place - it is not shown again')
             result['value'] = value
         return result
+
+    def _write_for_keys(self, s, P, readers, path, rel, text):
+        """
+        A value sealed FOR keys into its file: sealed by the engine in memory, with the public halves alone (no plain
+        file is ever written), into a new file beside its place; proven there - it names the keys, and it opens by
+        itself and gives the value back when one of the keys is this machine's own - and only then put in place
+        (what was there stays whole until that moment). {'return': 0, 'proven', 'with'} or the error.
+        """
+        data = text.encode('utf-8')
+        try:
+            out = io.BytesIO()
+            P.seal_for_stream(io.BytesIO(data).read, out.write, [{k: x[k] for k in ('key', 'kind', 'who', 'public')} for x in readers],
+                              {'name': 'token', 'kind': 'the value of a secret'}, P.provider())
+        except ImportError as e:
+            return self.cm.error(f'{s["alias"]}: this Python reaches no libsodium ({e}): "cx protection check" says what gives one - '
+                                 f'nothing was written')
+        except P.Refused as e:
+            return self.cm.error(f'{s["alias"]}: not sealed ({e}) - nothing was written')
+        blob = out.getvalue()
+        if len(for_keys_readers(blob) or []) != len({x['public'] for x in readers}):
+            return self.cm.error(f'{s["alias"]}: the sealed value does not name the keys it was sealed for - nothing was written')
+
+        tmp = f'{path}.new-{os.getpid()}-{secrets.token_hex(4)}'
+        got = {}                                     # the content is put here by the engine, never into its answer
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, 'wb') as f:
+                f.write(blob)
+                f.flush()
+                os.fsync(f.fileno())
+
+            r = self.cm.access({'category': PROTECTION, 'command': 'open', 'arg1': tmp, 'unattended': True, 'into': got, 'con': False})
+            mine = [x['key'] for x in readers if x['here']]
+            if r['return'] == 0:
+                if got.get('content') != data:
+                    return self.cm.error(f'{s["alias"]}: the sealed value does not open again as it was sealed - nothing was written')
+                proven = True
+            elif r.get('no_key_here') and not mine:
+                proven = False
+            else:
+                return self.cm.error(f'{s["alias"]}: the sealed value does not open again on this machine'
+                                     + (f', and {"; ".join(mine)} is its own key' if mine else '')
+                                     + f' ({r.get("error", "")}) - nothing was written')
+            os.replace(tmp, path)
+        except OSError as e:
+            return self.cm.error(f'{s["alias"]}: {rel} was not written ({e})')
+        finally:
+            got.clear()
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        return {'return': 0, 'proven': proven, 'with': r.get('with') if proven else ''}
 
     ############################################################
     def call_(self, ctx, arg1: str = None, func = None):
@@ -1159,6 +1579,11 @@ class Category(InitCategory):
             for k, v in env.items():
                 child[str(k)] = str(v).replace(VALUE_MARK, opened['value'])
             del opened
+
+            # the variables that carry the value, named for the command and everything it starts: the ones given the
+            # value here, and the secret's own variable (token.env) that the command inherits
+            carriers = [k for k, v in env.items() if VALUE_MARK in str(v)] + [_get(s['desc'], 'token.env') or '']
+            child[SECRET_VARS] = secret_vars(child, carriers)
             result = self._command(words, child, log)
 
         verdict = 'SUCCESS' if result['return'] == 0 else f'FAILED: {result.get("error", "")}'

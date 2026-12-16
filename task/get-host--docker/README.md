@@ -9,7 +9,7 @@ cx task run get-host--docker ubuntu --template.os_version=26.04
 cx task run get-host--docker ubuntu --compute=cuda              # the template's CUDA overlay and its GPU run flags
 cx task run get-host--docker ubuntu --arch=arm64                # --platform linux/arm64 (emulated on an x86 engine)
 cx task run get-host--docker ubuntu --instance=my-test          # a name of your own
-cx task run get-host--docker ubuntu --repos=ctuninglabs@cmeta-aops,fgg-hosts
+cx task run get-host--docker ubuntu --repos=ctuninglabs@cmeta-aops,my-hosts
 cx task run get-host--docker ubuntu --data=models               # the data repositories (config::task cache_repos) mounted under ~/data: all by default, a subset, key=alias, or none
 cx task run get-host--docker ubuntu --new_host                  # another instance of the same place (-2, -3 ...)
 cx task run get-host--docker ubuntu --engine=podman

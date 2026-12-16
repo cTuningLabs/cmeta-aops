@@ -77,7 +77,7 @@ def test_windows_entry_reused_on_posix_paths(category):
 
 
 def test_posix_entry_reused_on_another_posix_path(category):
-    saved = "/home/fursin/CMETA/repos/local/cache/task--download-file--abc"
+    saved = "/home/alice/CMETA/repos/local/cache/task--download-file--abc"
     here = "/mnt/data/cache/task--download-file--abc"
     result = {"return": 0, "_cmeta_entry_path": saved, "path": saved + "/content/file.tar.gz",
               "env": {"CMETA_FILE": saved + "/content/file.tar.gz"}}

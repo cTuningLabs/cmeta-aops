@@ -815,7 +815,7 @@ OpenCode; the bill moves, or the model is local. The choice for a run, in order:
    machine's default. `-ln` together with a gateway flag is an error;
 2. what the project ran with last: `run_ai_config.gateway` of its `_desc.yaml` (above), with its harness;
 3. what the project declares: `ai_gateway: <alias> | login` in its `_desc.yaml` - a company's work item says its
-   gateway, a task that needs the claude.ai connectors (HubSpot, Microsoft 365) says `login`;
+   gateway, a task that needs the claude.ai connectors (a CRM, Microsoft 365) says `login`;
 4. this machine's `config::default`: `run_ai_gateway_<harness>: login | <alias>` per harness, else `run_ai_gateway:
    true` with `run_ai_gateway_name: <alias>`;
 5. `login`.

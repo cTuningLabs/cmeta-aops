@@ -2,6 +2,159 @@
 
 All notable changes to cMeta AOps are documented here, newest first.
 
+## 0.92.0
+- **run-website: a new repository of a state names the person who prepares it.** The first preparation of a
+  website state creates its source and input repositories; their `_cmr.yaml` carried one fixed author's name,
+  whoever ran the task. It now names the person at work - `CMETA_AUTHORS`, as for the artifacts cMeta creates (or
+  the variable the engine's configuration names for it) - and has no `authors` line when nobody is named
+  (`tests/cmeta_aops_basic_tests/test_website_repo_authors.py`).
+- **No record begins with a byte-order mark.** 29 records (the `_cmeta.yaml` of three categories, of the containers
+  and of three tasks; the `_desc*.yaml` of four datasets and of the models) and 9 READMEs began with the UTF-8
+  byte-order mark that an editor on Windows adds; it is removed (the readers skipped it: nothing in behaviour
+  changes), and `tests/cmeta_aops_basic_tests/test_records_have_no_bom.py` keeps every record without one. The
+  sources of the test tasks (C, C++, CUDA, Objective-C++, Go, Rust, Swift) keep theirs.
+- **Neutral names in examples, tests, docs and comments.** The example scripts, the tests, the docs, the comments
+  and past entries of this file use made-up repositories, people, machines and devices (`my-repo`, `my.keys`,
+  `alice`, `lab-*` ...) in place of real ones, neutral words for the machines where something was seen (a Linux
+  laptop, a Mac, a mini PC), and neutral technical comments in place of personal notes. Renamed:
+  the digit pictures of `dataset/ctuning-image-png-digits` and of `program/model-cnn-ylecun-mnist-pytorch`
+  (`digit3.png`, `digit4.png`, `digit9.png`) and `task/get-mlperf-inference-results/test_get_v6.0_from_a_fork.bat`;
+  the v6.0 example scripts that clone the MLPerf results from a fork take its owner from `MLPERF_FORK`. Nothing in
+  behaviour changes.
+- **task: the files of a run no longer keep the values of the environment, and never a secret.** A context holds the
+  environment of the process that ran a task - the host task's `os_env`, the `cur_env` of every command - and the task
+  engine wrote it whole, values included, into every cache entry (`cmeta-task-cached-ctx.json`), into what `--save`
+  and `--save_here` write and into a program's build folder (`_repro_ctx_*.json`): the key of an AI gateway a session
+  runs through, a token that `cx secret run` gave the process, the secrets a server holds - in files that backups and
+  syncs copy. Nothing read those values back: a reuse reads the result of an entry, and the key of an entry never held
+  a value of an environment. The rule is now in one place for every writer (`category/task/api/ctask.py`, "What a file
+  keeps of an environment"): the NAMES are kept; a VALUE only where something reads it back (the variables a task sets
+  for the commands after it, the `os_env` of a file that is used again), and never when the variable carries a secret
+  - because the secret category or a gateway put it into the environment (`cx secret run` now names the variables it
+  fills in `CMETA_SECRET_VARS`, as a gateway run does in `CMETA_AI_GATEWAY_VARS`: lists of names that travel with the
+  environment), because this machine names it (`secret_variables` of `config::task`,
+  `--use.init.secret_variables=<names>` for one run), because its value is a URL with a password or a credential
+  inside or a private key, or because its name says so (`KEY`, `TOKEN`, `AUTH`, `SECRET`, `PASSWORD`, `PASSPHRASE`,
+  `CREDENTIAL`, `COOKIE`, `SESSION`, `PRIVATE`, `SIGNATURE`, `BEARER`, `PAT`, `DSN` ... as a part of the name; `PWD`,
+  `SSH_AUTH_SOCK`, `GPG_TTY`, `XAUTHORITY`, `KEYBOARD_LAYOUT`, the sessions of a desktop, a name that ends with a
+  word for a place (`..._PATH`, `..._FILE`, `..._DIR`) and a switch stay, and `not_secret_variables` names a false
+  friend of your own). A variable that is left out is REMOVED from its block
+  and named, with the length of its value, in the file's record `_env_left_out`; nothing stands in the place of a
+  value, because a kept result hands its variables to the next commands and a program's compile context is merged back
+  into the next run - only the words of a command line keep `--env.<NAME>=<left out: N characters>`. A reused entry
+  gives the commands what its result kept; a variable that was left out comes from the environment of the reusing
+  process, so a token is never taken from a cache and a renewed one is used at once; the same entry is found whatever
+  the variables are. The same rule for a reproduction folder (`-r`: the request has no such variable, `run.json` names
+  them in `env_left_out`), for `cx container render --out` (`cmeta-params.json`: the run secrets by name alone), for
+  the script a command keeps of itself (`save_script`: such a variable is named in its last line, not set - before,
+  `hide_in_env` hid a value on the screen and still wrote it into the script) and for the result of the gateway task,
+  which no longer stays in the context of the harness task that asked for it. A writer of its own asks the task
+  category (`cm.access({'category': 'task', 'command': 'kept', 'data': {...}})`). The files made before are read as
+  they are, and **`cx task clean-env`** cleans them in place: a plan by default (counts of files by kind and of
+  variables by NAME, never a value), the change with `--apply` (each file written beside itself and put in place, the
+  rest of its text byte for byte, once), for the cache entries of the home (under the lock of each entry; one that a
+  process is building is passed over) or with `--path=<folder>` for a copy elsewhere, a folder where `--save_here`,
+  `-r` or `--dump` wrote, a program's build folder. It does not reach backups, other machines and the git history of a
+  cache repository: a secret that was in such a file is renewed, not cleaned. Not covered: what the cMeta engine
+  itself writes on request (`cmeta-repro-input.json` and `cmeta-repro-output.json` of `-r`, `--dump`, `-j`) until
+  `clean-env` is run there, a secret given as an ordinary parameter, what a command prints. An independent review
+  of the first version found more, all closed with tests that fail on that version: the words of a command line
+  as the engine reads them (`--env-secrets.X=`, `--env.X,=`, `--env.linux.X=`) and the line of a run delegated with
+  `--on` kept a value; so did a key that holds a credential outside any block (`apiKey` among a harness's
+  providers), a variable given as a structure, bytes, or a list of `NAME=value`; a variable blanked on purpose was
+  dropped, so a reuse let the command inherit the real one (an empty value stays now); the task engine v1 never gave
+  the left-out variables of a kept host result back (every command takes them from the process now); names that are
+  no secrets were taken for some (`GIT_CONFIG_KEY_<n>`, `..._PATH` / `..._FILE` / `..._DIR` after `KEY` or `TOKEN`,
+  the identifier of a session, a switch); `clean-env --apply` held the lock - an open file - of every entry until the
+  end and cleaned nothing in a home with more entries than a process may hold open files (one entry at a time now),
+  replaced a file that is a link by a plain one, wrote through a link planted as `<file>.new`, and cleaned the
+  README of a reproduction folder only together with `run.json` (a file of its own now). Measured: the context file
+  of a tool's entry 22536 -> 14231 bytes with a 36-name environment; a program build kept a made-up token in 8 files
+  before (5 cache entries, 3 `_repro_ctx_*.json`) and in none after, and reuses its build before, after, and after the
+  clean-up of the entries of before. `category/task/api/` (`ctask.py`, `v2.py`, `v1.py`, `provenance.py`),
+  `category/secret/api/v1.py`, `category/container/api/v1.py`, `task/cmd`, `task/host`, `task/init`,
+  `task/compile-and-run-program`; [docs/cmeta-aops/task-engine.md](docs/cmeta-aops/task-engine.md); 44 tests in
+  `tests/cmeta_aops_basic_tests/` (`test_task_env_kept.py`, `test_task_clean_env.py`, `test_task_env_kept_runs.py`).
+- **ai.gateway: a gateway that answers with an error is a refusal with its reason, never "start it".** A gateway
+  whose account ran out of its monthly budget answered `http 403` with its own code and words, and `cx ai.gateway
+  connect` (and so every run through that gateway) said "the gateway does not answer; start it: cx task run
+  run-ai-gateway-server ..." - a server to start on this machine, for a gateway that runs somewhere else and said
+  why it refused. A gateway that ANSWERS is now told from one that does not: the message says "the gateway answers
+  and refuses", what that usually means (a used-up quota or budget of the account behind it, a key it does not take
+  - with the command that renews the secret -, a rate limit, a service behind it that does not answer), the status,
+  the address, and the gateway's own code and words (an OpenAI- or Anthropic-style `error` block, or plain text, cut
+  at 300 characters). The start command is kept for what it is for: nothing listens, or no answer at all.
+  `category/ai.gateway/api/v1.py` (`_refusal`, `_catalog(..., answer=)`); one test with a stand-in on 127.0.0.1 in
+  `tests/cmeta_aops_basic_tests/test_ai_gateway.py`.
+- **secret: a token sealed for keys - no plain file, opened by a machine by itself.** A token was a plain owner-only
+  file (`files/token`), readable in every copy of the repository that holds it, or a password-protected one that a
+  person opens at each use - which a server cannot. `cx secret store <alias> --for=<key> --for+=<key>` keeps the
+  value sealed FOR keys of the engine's category `protection.key` in `files/token.fpk` and keeps no plain file: this
+  machine's own key (a person's key kept without a passphrase) opens it by itself, a person's or a team's key with
+  its passphrase. Only the engine seals and opens (`seal_for_stream` with public halves, in memory; `cx protection
+  open` in this process). The keys are kept in `_desc.yaml` (`token.for`, as `alias,UID`): `store --force` seals a
+  renewed value for the same keys, found by their UIDs. `--for` without `--force` takes in the value that is kept -
+  a plain token of before, a value sealed for other keys - and removes the plain file only after the sealed one was
+  written and proven to open with this machine's own key; with keys that open here with a passphrase only, the
+  command says what was proven (the file is whole and names the keys) and what was not (that it opens). `--for`
+  alone is the default key of this machine, as `cx protection encode` and the task `lock-file` take it (the key to
+  lock for, else who I am); `--plain` is the way back; `cx secret add ... --for=...` makes the artifact and its
+  sealed value in one step. Every reader of a token goes through one function: `run`, `call` and the tasks that use
+  them (`upload-to-pypi`, `upload-to-hf`, `check-secret`) open a sealed value by itself or - with a person at a
+  terminal - ask the passphrase the engine's way, and refuse without a terminal before the command starts; `check`
+  (and so the table at the end of `cx host push --secrets`) says "sealed for N key(s)" and whether it opens here,
+  never a mode that is wrong; `show` and `ls` say for how many keys; `generate` leaves such a token alone. An engine
+  without `cx protection open` (cMeta 0.48.1 and before) refuses `--for` and the reading of a sealed value in so
+  many words; everything else is unchanged on it. A plain and a password-protected token are what they were.
+  `category/secret/` (`api/v1.py`, README); 15 tests in `tests/cmeta_aops_basic_tests/test_secret_for_keys.py` (13
+  need the newer engine and a libsodium).
+- **sync: a pair of `mode: git` carries the tags of the branch too.** The mode (new in this DEV VERSION, in no
+  release yet) fetched with `--no-tags`: a release named on one machine (`git tag v1.4.0`) never reached the clone on
+  the far side, and a site whose git door serves that clone had no version with a name. A run now carries, by
+  default, the tags that point into the history of the carried branch - annotated and lightweight, at the head or at
+  an older commit; a tag of a commit that only another branch holds stays. `tags: no` in the pair switches it off (the
+  word is refused in a file pair). `--plan` says how many tags the history has and which are new since the last run;
+  `--dry-run` reads the far side and names them (`<old>..<new> (main): 1 commit, 2 files, 1 tag (v1.4.0) would
+  travel`). A run with nothing but a new tag still runs (`0 commits, 1 tag (v1.4.0) carried`; a lightweight tag
+  alone sends no bundle). A tag the far side has at another commit - or as another tag object of the same commit - is
+  refused before any change, with what to do, and never moved silently; `--force` moves it and keeps the old one
+  there as `refs/cmeta-sync/tags-before-<run id>/<tag>` (a folder of its own: git cannot keep names under
+  `refs/cmeta-sync/before-<run id>`, the far head a forced run keeps). A tag deleted here is NOT deleted there, and a
+  tag made there is left. The far side sets the tags of a run in one `git update-ref --stdin`, all or none, each from
+  the object that was read. A tag is carried when its name is letters, digits and `. _ / + @ -`; another one stays,
+  and the run says so. Two things a trial of releases through a site's git door showed: a far branch that was set
+  back there since the last run is fast-forwarded again, and the dry run and the verdict now say so (to take commits
+  back, revert them at the source); a far clone parked at a commit or a tag by hand (a detached HEAD) is refused with
+  words that fit - it said "or name its branch in the pair (branch: a detached HEAD)". `task/sync/api_v1.py`, its
+  README; 29 tests in `tests/cmeta_aops_basic_tests/test_sync_mode_git_tags.py`.
+- **sync: a pair of `mode: git` carries a git clone's history to a clone on the far side.** A file sync never
+  carries a `.git`, so a repository without a git remote reached another machine as files without history, and a
+  site's git door (served from a real clone) could not serve it. A named sync pair of mode git takes the commits of a
+  branch (`branch:`, default the source's current one) of a clone here to a folder on a host or here: a missing or
+  empty folder becomes a new clone, a clone of the same history at an older commit is fast-forwarded. The transport is
+  git's own: `git bundle create` of what the far side lacks, copied into its `.git/` as the file modes copy (rclone over
+  the host's ssh, key and jump host), then `git fetch` and `merge --ff-only` there through `cx host run`; the far side
+  needs git and a POSIX shell, no remote and no config change. Uncommitted changes of the source are not carried (the
+  plan and the verdict say how many). `--plan` shows the branch, the head and the range since the last run;
+  `--dry-run` reads the far side and says the range (`<old>..<new> (main): 3 commits, 7 files would travel`).
+  Refused, with what to do: uncommitted changes there, commits the source lacks (ahead or diverged), a folder of
+  files without a clone, another branch checked out, another history (no common first commit), a bare repository.
+  `--force` (a new word of the task, for mode git only) takes over the first three and keeps what was there: the far
+  head as `refs/cmeta-sync/before-<run id>`, its changes in a stash. SUCCESS / FAILED in large letters, the record in
+  the pair's result (`state.json` with the far head, `last-result.json`, `runs/<run id>.log`), the far repository
+  reindexed after a change (with the endpoint's `cx:`). A pair of mode git and a file pair over one folder (one
+  inside the other) are refused, whichever runs - the source may sit in a file pair that leaves `.git` out. Existing
+  pairs are unchanged. `task/sync/` (`api_v1.py`, `_desc.yaml`, README); 42 tests in
+  `tests/cmeta_aops_basic_tests/test_sync_mode_git.py` (the far side's script run by a local POSIX shell).
+- **cx host archive: a path inside another account's home of mode 700 is archived.** tar reads the paths through
+  sudo, but the script asked whether each one exists as the login user, who cannot enter such a home: a part made of
+  such a path was "none of the paths exists on the host" and nothing was sent (beside other paths, it was left out as
+  missing). A path is there now when the user sees it or `sudo -n test -e` does - as tar will find it; the estimate
+  tests an excluded path so too. Where sudo does not answer without a password, or there is none, the user's own test
+  decides, as before. `category/host/api/v1.py`, its README; two tests in
+  `tests/cmeta_aops_basic_tests/test_host_archive.py` (one runs the script in bash with a folder the user cannot
+  enter and a stand-in sudo, on Linux and macOS).
+
 ## 0.91.0
 - **lock-file `--repeat=<n>`: a passphrase mistyped at the console is asked again.** cMeta 0.48.1 asks a passphrase
   typed at the console three times in all when it does not open the key; `--repeat` of an unlock (one file or
@@ -1461,8 +1614,8 @@ All notable changes to cMeta AOps are documented here, newest first.
   the repositories they read and never the names of the others; an administrator of the host
   (`misc.sensitivity_admin`) sees all of them; without a scope the list is shown only to the server's own machine, a
   browser past its password, or an administrator; the write column only where the engine limits writes (a site that
-  keeps its own write rules passes none). It follows the shared theme and the cPlatform shell. Needs cMeta 0.44 for
-  the live lesson; older engines get a sentence.
+  keeps its own write rules passes none). It follows the shared theme and the cTuning.ai site's shell. Needs cMeta
+  0.44 for the live lesson; older engines get a sentence.
 
 ## 0.74.0
 - **A terminal that keeps its history asks the harnesses for their inline modes: `CMETA_NO_ALT_SCREEN`.** A harness
@@ -2203,7 +2356,7 @@ All notable changes to cMeta AOps are documented here, newest first.
   ended at once with "No saved session found" (the project's Codex SQLite store travels, the rollout did not). Now
   run-ai keeps a copy of the session's files in `!AI/sessions/<harness>/` after every run and, before a resume, puts the
   copy back where the harness looks on this machine when the session is missing here or went on elsewhere (the copy
-  holds more): the harness resumes it natively. Proven between the laptop and the P14s Gen 4 for both harnesses. A
+  holds more): the harness resumes it natively. Proven between the laptop and a Linux laptop for both harnesses. A
   Codex session is resumed only where its rollout is; the other harnesses go on with the hand-over as before. Tests:
   `test_run_ai_conversations.py`.
 - **run-ai tells the harness where results go**: what the user asks to produce (a document, a message, code, data meant
@@ -2281,7 +2434,7 @@ All notable changes to cMeta AOps are documented here, newest first.
   Tests: `test_framework_probes_use_the_runs_python`, `test_framework_report_checks`.
 
 ## 0.61.3
-- **The suite passes under a Windows profile with a space in its name** (the NucBox, `C:\Users\Grigori Fursin`,
+- **The suite passes under a Windows profile with a space in its name** (a mini PC, `C:\Users\Alice Example`,
   with its temp folder under it): four tests had assumed a path without spaces - two expected the program's
   CMake variables unquoted where the engine quotes such a path (and their stand-in engine quoted an already
   quoted path again, which the engine's `quote_path` never does), one the conda prefix unquoted, and one ran a
@@ -2291,7 +2444,7 @@ All notable changes to cMeta AOps are documented here, newest first.
   put the shared system folder (`/usr/lib/x86_64-linux-gnu`, there for OpenSSL) before the folder of the
   `lib-openmp` entry when that folder lay in another LLVM entry than the run's `llvm` - the "default"
   lib-openmp entry had been made with LLVM 22 and served the LLVM 23 builds - so the linker took the
-  distribution's `libomp.so.5` and the program loaded it (the strict-provenance matrix on the P14s Gen 4,
+  distribution's `libomp.so.5` and the program loaded it (the strict-provenance matrix on a Linux laptop,
   2026-11-01: a warning). Now every folder inside cMeta's cache counts as cMeta's for the order of the link
   line and of the run's library path, `lib-openmp` follows the LLVM of the build (`cache_params_use`
   llvm, as tool/clang-cpp: another LLVM gets a lib-openmp entry of its own), and its detection puts the
@@ -2316,7 +2469,7 @@ All notable changes to cMeta AOps are documented here, newest first.
 - **A plain Python request takes the environment activated in the shell first**: the Python of `VIRTUAL_ENV`
   (a venv's `activate`) or of `CONDA_PREFIX` (`conda activate <env>`) comes before the Python cMeta itself runs
   on. For a cMeta installed as a uv tool that Python is a venv of its own, and it used to win: `conda activate ml`
-  then `cx program run <p>` ran the program on cMeta's Python, without the environment's packages (the Mac mini,
+  then `cx program run <p>` ran the program on cMeta's Python, without the environment's packages (a Mac,
   2026-11-01; a cMeta installed into the system Python already took the activated environment, it being first
   on the PATH). A conda base does not count as activated (`conda init` activates it in every shell) and is taken
   as before. Test: `test_update_paths_puts_the_activated_environment_first`; live with a conda environment on
@@ -2334,7 +2487,7 @@ All notable changes to cMeta AOps are documented here, newest first.
   sync does not count them, the verdict stays SUCCESS with the skipped files listed under it. Without listings to
   put back the pair goes to a person, as before. A sync entry may also name the repository's `local:` folder (a
   repository plugged from outside the repositories folder; default `<repos folder>/<name>` as before). Tests:
-  `test_host_sync_locked_files.py`; live on a throwaway pair with the T470p (a byte-range lock here, a file made
+  `test_host_sync_locked_files.py`; live on a throwaway pair with a test machine (a byte-range lock here, a file made
   unreadable there).
 - **`cx host down <wsl host>` is refused while someone has a session open in the distro**: the stop (`wsl -t`) ends
   every process of the distro, a terminal tab included, and Docker Desktop's WSL integration starts the distro again
@@ -2555,7 +2708,7 @@ All notable changes to cMeta AOps are documented here, newest first.
 - **A login run is a login run:** `run-claude` with the login (the flag, a project's `ai_gateway: login`, the config)
   drops the gateway variables inherited from the parent process (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
   `ANTHROPIC_BASE_URL`, `ANTHROPIC_CUSTOM_HEADERS`) before starting Claude Code: an import launched from a session that
-  runs through a company gateway (the HubSpot and Teams fetches, 2026-10-27) found the claude.ai connectors switched
+  runs through an organisation's gateway (CRM and Teams fetches, 2026-10-27) found the claude.ai connectors switched
   off ("ANTHROPIC_API_KEY ... takes precedence over your claude.ai login"); it says which variables it dropped.
 - **A stopped website lets its port go:** `__run_server.sh --stop` (manage-cmeta-project `kill_tree`) ends with
   SIGKILL any process of the server's tree that is still alive after the SIGTERM and the wait - the worker processes
@@ -2751,7 +2904,7 @@ All notable changes to cMeta AOps are documented here, newest first.
   engine's `--on=<host> --on_detach` starts a run on another machine that outlives this one.
 - **host: a partial repository (`artifacts:`):** a repository too big to copy travels as a selection of its
   artifacts, two-way like any other: `artifacts:` in its sync entry (or `--artifacts="a;b"` on a push) takes cRef
-  patterns - `fgg.project::cMeta/!AI` (a path inside an artifact, with its `_cmeta` and `_desc`), `work::2026*` (a
+  patterns - `my.project::cMeta/!AI` (a path inside an artifact, with its `_cmeta` and `_desc`), `work::2026*` (a
   folder glob through the category's shard folders, so an artifact made later on either side is in it). The
   repository's `_cmr.yaml` and the definitions of the categories it holds itself come along (not those of a
   repository nested in its folder), and the first sync or push plugs it on the host. A filtered bisync is kept safe:
@@ -2759,7 +2912,7 @@ All notable changes to cMeta AOps are documented here, newest first.
   `--resync`. `PARTIAL.md` at the root of the host's copy says what it holds, from where and since when. A partial
   repository is never pushed whole.
 - **host: the keys of another orchestrator, and a repository of secrets:** a host key named by a reference whose
-  artifact is not on this machine (`key: fgg.crypt::ssh-x/2026/id_ed25519` on a second orchestrator) is the copy a
+  artifact is not on this machine (`key: my.keys::ssh-x/2026/id_ed25519` on a second orchestrator) is the copy a
   `secret` artifact holds (its `files.from` and `files.names`), before the old fallback to `~/.ssh/<name>`, which now
   warns. A repository with `secrets: true` is never synced; `cx host push <host> <repo> --artifacts="secret::a;..."
   --secrets` sends the secrets a host needs, by name, into a folder only its user can read, plugs it and runs
@@ -3281,7 +3434,7 @@ All notable changes to cMeta AOps are documented here, newest first.
   protector without exporting key contents to cMeta. `managed`, `slurm`, `kubernetes`, `aks` and
   `mpi` profiles select no services by default; controller registration and workload launchers
   remain separate. Includes safe metadata reports and a usage/maintenance guide. Validation:
-  13 focused tests, interactive/quiet Windows CLI checks and read-only NucBox inspection;
+  13 focused tests, interactive/quiet Windows CLI checks and read-only inspection of a mini PC;
   generalized live provisioning and Linux/macOS apply still need disposable-host integration tests.
 
 ## 0.46.0
@@ -3681,7 +3834,7 @@ All notable changes to cMeta AOps are documented here, newest first.
   administrator rights, nothing registered, nothing on the PATH. The version is conda's own (`--version=26.7.2`
   = Miniforge 26.7.2-0); `--versions` lists the releases. The usual folders of Miniforge, Miniconda and Anaconda
   are searched first. On Windows the installer refuses a destination holding `!`, `%`, `^`, `&`, `;`, `=` or `,`
-  (a cMeta home such as `D:\!FGG_Repos`): the installation then goes to `%LOCALAPPDATA%\cmeta\tools\conda`.
+  (a cMeta home such as `D:\!My_Repos`): the installation then goes to `%LOCALAPPDATA%\cmeta\tools\conda`.
 - **A conda environment as the Python of a request: `--use.python.with.conda`.** The `venv` task has `--conda`: a
   conda environment in `.conda-env` of the python entry (or of the request's venv path) instead of a uv venv, made
   by the conda cMeta set up (`tool/conda`) with `conda create -y -p ... python[=<version>] pip`
@@ -4606,7 +4759,7 @@ All notable changes to cMeta AOps are documented here, newest first.
   features of the tool set up in the same call. `target--metal` and `target--xpu` parse the probe that
   runs in each call, and `target--cpu` probes again when its host fingerprint changes. `target--xpu`
   also uses PowerShell CIM instead of `wmic`, which current Windows 11 builds no longer have.
-- **Fix: source builds and `test-vllm` use their own Python venv.** On the P14s, `build-pytorch` reused
+- **Fix: source builds and `test-vllm` use their own Python venv.** On a Linux laptop, `build-pytorch` reused
   the venv `build-vllm` had filled and replaced vLLM's torch 2.13.0 with the 2.14.1 it had built. The
   new torch then failed to import ("undefined symbol: cublasLtGroupedMatrixLayoutCreate"): it was built
   with the CUDA 13.3 toolkit (cuBLAS 13.6), but loaded the pip cuBLAS 13.1 of vLLM's torch. A build

@@ -68,7 +68,7 @@ def order_lib_paths(lib_paths, cache_roots):
             entry = os.path.normcase(os.path.normpath(root))
             roots.append(entry)
             # the whole cache folder the entry sits in: a library folder inside another entry of the same cache (a
-            # lib-openmp found in an LLVM entry that is not this run's llvm, the P14s on 2026-11-01) is cMeta's too,
+            # lib-openmp found in an LLVM entry that is not this run's llvm, a laptop on 2026-11-01) is cMeta's too,
             # and went after the distribution's folder, whose libomp the linker then took
             cache = os.path.dirname(entry)
             if cache and cache != entry and cache not in roots:
@@ -251,7 +251,7 @@ class CTask(InitCTask):
 
         # A tool without compiler flags in its features is not a compiler (tool/llvm holds the toolchain, tool/clang
         # is the compiler): refused here, before a command without -o builds "a.exe" and the run stops at a missing
-        # target (the NucBox, 2026-10-25, --use.compiler-c.name=llvm) - unless the tool declares itself a compiler
+        # target (a mini PC, 2026-10-25, --use.compiler-c.name=llvm) - unless the tool declares itself a compiler
         # (features: all: compiler: true - tool/javac, which takes the program's own flags; refused as a toolchain
         # from 0.55.0 to 0.61.1)
         if not is_compiler_tool(compiler_features):

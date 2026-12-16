@@ -80,7 +80,7 @@ def headless_docker_config():
     """
     Docker Desktop keeps registry credentials in the OS keychain (macOS) or credential manager (Windows) through
     a credsStore in ~/.docker/config.json, and a session without user interaction - ssh, a service - cannot open
-    it: every pull then fails with "error getting credentials" (the Mac mini over ssh, 2026-10-15). When the
+    it: every pull then fails with "error getting credentials" (a Mac over ssh, 2026-10-15). When the
     store's helper cannot list, the docker commands of this process get a copy of the config without the store
     (DOCKER_CONFIG, removed at exit): anonymous pulls work; a private registry needs a desktop session or a
     DOCKER_CONFIG of your own. Returns the folder set, '' when nothing was needed.
@@ -126,7 +126,7 @@ def headless_docker_config():
         json.dump(cfg, f, indent=2)
     if not os.environ.get('DOCKER_BUILDKIT'):
         # Docker Desktop pulls through its own backend, which asks the store whatever the config says; the
-        # classic builder pulls a public base image anonymously (checked over ssh on the Mac mini, 2026-10-15,
+        # classic builder pulls a public base image anonymously (checked over ssh on a Mac, 2026-10-15,
         # and on a Windows host signed in with an ssh key, 2026-10-16)
         os.environ['DOCKER_BUILDKIT'] = '0'
     # the endpoints (Docker Desktop: desktop-linux) and the CLI plugins (buildx, compose) live next to the config
@@ -1232,12 +1232,35 @@ class Category(InitCategory):
                         f.write(content)
                 for c in s['copy_files']:
                     shutil.copy2(c['src'], os.path.join(d, c['dst']))
+
+                # the parameters as a file keeps them (the task category's rule): the run secrets by their names
+                # alone (run.env_secrets), as they are printed above, and no variable of run.env that carries one
+                rk = self._kept({'image': s['image'], 'params': s['cmeta'], 'run': s['run'], 'tests': s['tests']})
+                if rk['return'] > 0:
+                    return rk
                 with open(os.path.join(d, 'cmeta-params.json'), 'w', encoding='utf-8') as f:
-                    json.dump({'image': s['image'], 'params': s['cmeta'], 'run': s['run'], 'tests': s['tests']}, f, indent=2, default=str)
+                    json.dump(rk['data'], f, indent=2, default=str)
             print('')
             print(f'written to {out}')
         return {'return': 0, 'image': spec['image'], 'base_image': spec['base_image'], 'params': spec['cmeta'], 'tests': spec['tests'],
                 'params_hash': spec['params_hash'], 'files': spec['files']}
+
+    def _kept(self, data):
+        """
+        `data` as a file keeps it - the rule of the task category (category/task/api/ctask.py, "What a file keeps of
+        an environment"), asked of the rule's own file beside this category, so that no value passes through a call
+        (which a debug log would record); only where that file is not there, through the task category's command.
+        """
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'task', 'api', 'ctask.py')
+        try:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location('cmeta_aops_ctask_for_container', path)
+            ctask = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(ctask)
+            kept, left_out = ctask.for_file(data, ctask.env_rule(None, self.cm))
+        except (OSError, ImportError, AttributeError):
+            return self.cm.access({'category': TASK_CATEGORY, 'command': 'kept', 'con': False, 'data': data})
+        return {'return': 0, 'data': kept, 'left_out': left_out}
 
     def build_(self, ctx, arg1=None, distro='', engine='', compute='', template={}, secret=None, platform='',
                rebuild=False, pull=False, no_clone=False, port=None, copy_repo=None, copy_repos=None, refresh_cmeta=False,

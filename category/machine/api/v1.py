@@ -32,7 +32,7 @@ class Category(InitCategory):
         ctx,
         arg1=None,          # machine alias, UID or wildcard (default: all)
         tags=None,          # only machines with these tags
-        owner=None,         # only this owner (fgg, acme, ctuning ...)
+        owner=None,         # only this owner (alice, acme, ctuning ...)
         kind=None,          # only this kind (laptop, desktop, vm, phone, tablet, cluster ...)
         sort=None,          # accepted for compatibility with the base command
         skip_uids=False,    # accepted for compatibility with the base command
@@ -41,7 +41,7 @@ class Category(InitCategory):
         The machines as a table, with the hosts that live on each.
 
             cx machine ls
-            cx machine ls --owner=fgg
+            cx machine ls --owner=alice
         """
 
         con = ctx['control'].get('con', False)

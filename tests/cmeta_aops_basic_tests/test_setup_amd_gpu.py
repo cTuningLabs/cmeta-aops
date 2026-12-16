@@ -78,16 +78,16 @@ SYSTEM_GROUPS = {'render', 'video', 'users', 'sudo'}
 
 
 def plan(mod, access, user_groups, memlock, setfacl = True, conf = False, npu = True, devices = DEVICES):
-    return mod["plan"](devices, {n: access for n in NODES} if isinstance(access, bool) else access, GROUPS, 'fursin',
+    return mod["plan"](devices, {n: access for n in NODES} if isinstance(access, bool) else access, GROUPS, 'alice',
                        set(user_groups), SYSTEM_GROUPS, memlock, setfacl, conf, 4242, npu = npu)
 
 
 def test_a_fresh_account_over_ssh(mod):
     steps = plan(mod, False, {'users', 'sudo'}, DEFAULT_LIMIT)
     assert [(s[0], s[3]) for s in steps] == [('groups', 'lasting'), ('access', 'now'), ('memlock', 'lasting'), ('memlock-now', 'now')]
-    assert steps[0][1] == 'usermod -aG render,video fursin'
-    assert steps[1][1] == 'setfacl -m u:fursin:rw /dev/dri/renderD128 /dev/kfd /dev/accel/accel0'
-    assert '90-amd-npu-memlock.conf' in steps[2][1] and 'fursin  -  memlock  unlimited' in steps[2][1]
+    assert steps[0][1] == 'usermod -aG render,video alice'
+    assert steps[1][1] == 'setfacl -m u:alice:rw /dev/dri/renderD128 /dev/kfd /dev/accel/accel0'
+    assert '90-amd-npu-memlock.conf' in steps[2][1] and 'alice  -  memlock  unlimited' in steps[2][1]
     assert steps[3][1] == 'prlimit --pid 4242 --memlock=unlimited:unlimited'
     assert all(s[2] for s in steps)                                 # every step needs root
 
@@ -122,7 +122,7 @@ def test_the_npu_left_out(mod):
 def test_an_npu_alone_asks_for_render_only(mod):
     devices = {'gpus': [], 'kfd': None, 'npus': [{'node': '/dev/accel/accel0'}]}
     steps = plan(mod, False, {'users'}, DEFAULT_LIMIT, devices = devices)
-    assert steps[0][1] == 'usermod -aG render fursin'               # "video" is for the GPU
+    assert steps[0][1] == 'usermod -aG render alice'                # "video" is for the GPU
 
 
 def test_sudo_never_waits_at_a_hidden_prompt(mod):

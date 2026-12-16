@@ -339,8 +339,8 @@ def test_a_detached_run_asks_for_no_terminal_even_from_one(module, monkeypatch):
 
 
 def test_detach_is_refused_where_it_cannot_work(module):
-    c = category(module, hosts=('nucbox',), host_os='windows', shell='powershell')
-    _, r = run_on(c, ['task', 'run', 'test-python', '--on=nucbox', '--on_detach'], 'nucbox', {'on_detach': True})
+    c = category(module, hosts=('lab-pc',), host_os='windows', shell='powershell')
+    _, r = run_on(c, ['task', 'run', 'test-python', '--on=lab-pc', '--on_detach'], 'lab-pc', {'on_detach': True})
     assert r['return'] == 1 and 'Windows host' in r['error']
 
     c = category(module)

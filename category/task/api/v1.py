@@ -874,7 +874,7 @@ class Category(InitCategory):
             # Check if success or fail
             if result['return']>0:
                 if cache:
-                    r = self.cm.utils.files.write_file(self.CACHE_FILE_WITH_RESULTS, result)
+                    r = self.cm.utils.files.write_file(self.CACHE_FILE_WITH_RESULTS, self._for_file(result, ctx, keep_os_env = True))
                     if self.cm.catch_error(r): return r
 
                 # the error keeps what the task returned beside it (2026-11-11: the results of a sequence of syncs
@@ -926,9 +926,9 @@ class Category(InitCategory):
 
         # Save result to cache for reuse
         if cache:
-            r = self.cm.utils.files.write_file(self.CACHE_FILE_WITH_RESULTS, result)
+            r = self.cm.utils.files.write_file(self.CACHE_FILE_WITH_RESULTS, self._for_file(result, ctx, keep_os_env = True))
             if self.cm.catch_error(r): return r
-            r = self.cm.utils.files.write_file(self.CACHE_FILE_WITH_CTX, ctx)
+            r = self.cm.utils.files.write_file(self.CACHE_FILE_WITH_CTX, self._for_file(ctx, ctx))
             if self.cm.catch_error(r): return r
 
         # Finish run
@@ -946,6 +946,17 @@ class Category(InitCategory):
 
         return result
 
+
+    ###########################################################################################
+    def _for_file(self, data, ctx, keep_os_env = False):
+        """
+        A context or a result as a file keeps it (ctask.py, "What a file keeps of an environment"; the same as in
+        api/v2.py): a copy without the values of the environment that nothing reads back and without the variables
+        that carry a secret - the file names them, with the length of their values, in its record _env_left_out.
+        """
+        from task_c36be4b9314a45e0.api.ctask import env_rule, for_file
+
+        return for_file(data, env_rule(ctx, self.cm), keep_os_env)[0]
 
     ###########################################################################################
     # Finalize run
@@ -985,9 +996,9 @@ class Category(InitCategory):
                 print ('')
                 print (f'SAVE: in path "{x}"')
 
-            r = self.cm.utils.files.write_file(self.SAVE_FILE_WITH_RESULTS, result)
+            r = self.cm.utils.files.write_file(self.SAVE_FILE_WITH_RESULTS, self._for_file(result, ctx, keep_os_env = True))
             if self.cm.catch_error(r): return r
-            r = self.cm.utils.files.write_file(self.SAVE_FILE_WITH_CTX, ctx)
+            r = self.cm.utils.files.write_file(self.SAVE_FILE_WITH_CTX, self._for_file(ctx, ctx))
             if self.cm.catch_error(r): return r
 
         if con and verbose and work_dir != cur_dir:
@@ -1002,9 +1013,9 @@ class Category(InitCategory):
                 print ('')
                 print (f'SAVE: in path "{cur_dir}"')
 
-            r = self.cm.utils.files.write_file(self.SAVE_FILE_WITH_RESULTS, result)
+            r = self.cm.utils.files.write_file(self.SAVE_FILE_WITH_RESULTS, self._for_file(result, ctx, keep_os_env = True))
             if self.cm.catch_error(r): return r
-            r = self.cm.utils.files.write_file(self.SAVE_FILE_WITH_CTX, ctx)
+            r = self.cm.utils.files.write_file(self.SAVE_FILE_WITH_CTX, self._for_file(ctx, ctx))
             if self.cm.catch_error(r): return r
 
         

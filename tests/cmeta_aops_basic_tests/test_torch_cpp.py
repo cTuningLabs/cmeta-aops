@@ -41,7 +41,7 @@ VERSION_H = """#pragma once
 
 def quoted(path):
     """A path as the engine's quote_path hands it to a command line: in double quotes when it holds a space, a comma
-    or a plus (a temp folder under a Windows profile with a space, the NucBox on 2026-11-01), else as it is."""
+    or a plus (a temp folder under a Windows profile with a space, a mini PC on 2026-11-01), else as it is."""
     return f'"{path}"' if any(c in path for c in ' ,+') else path
 
 
@@ -407,7 +407,7 @@ def test_customize_pytorch_installs_apart_from_the_build(tmp_path):
     local = ctx["tasks"]["local"]
     install = os.path.join(str(build), "install")
     assert local["install_prefix"] == install
-    # the program quotes a path with a space as the engine does (a temp folder under a profile with one: the NucBox)
+    # the program quotes a path with a space as the engine does (a temp folder under a profile with one: a mini PC)
     assert f"-DCMAKE_INSTALL_PREFIX={quoted(install)}" in local["cmake_d_vars"]
     assert local["target_path_exe"] == os.path.join(install, "lib", "libtorch.so")
     assert local["run_time_env"]["PYTHONPATH"].startswith(os.path.join(install, "lib", "python"))

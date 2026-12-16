@@ -115,7 +115,7 @@ def test_how_each_harness_starts_and_resumes_a_session():
 def test_a_codex_session_resumes_only_where_its_rollout_is(tmp_path, monkeypatch):
     """A row in a Codex store (state_*.sqlite) is not the session: "codex resume <id>" works where the rollout file is,
     in the CODEX_HOME of that machine, and only there (2026-11-03, the store then travelling in the project's !AI: a
-    session of the P14s Gen 4 continued on the laptop ended with "No saved session found with ID ...")."""
+    session of a Linux laptop continued on the laptop ended with "No saved session found with ID ...")."""
     import sqlite3
     home, store = tmp_path / "codex-home", tmp_path / "project" / "!AI" / "codex"
     store.mkdir(parents = True)
@@ -140,7 +140,7 @@ def test_a_claude_session_travels_with_the_project(tmp_path, monkeypatch):
     another path of the project) it is put back into that machine's Claude Code folder and the session resumes there;
     a copy that went on elsewhere (bigger) replaces the local file, an older one does not (2026-11-03)."""
     ai = tmp_path / "project" / "!AI"
-    here, there = tmp_path / "laptop" / "task", tmp_path / "p14s" / "task"
+    here, there = tmp_path / "laptop" / "task", tmp_path / "lab-linux" / "task"
     here.mkdir(parents = True)
     there.mkdir(parents = True)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-laptop"))
@@ -151,14 +151,14 @@ def test_a_claude_session_travels_with_the_project(tmp_path, monkeypatch):
     assert (ai / "sessions" / "claude" / (SID + ".jsonl")).is_file() and (ai / "sessions" / "claude" / SID / "subagents" / "a.jsonl").is_file()
     assert C.stash_session(str(ai), "claude", SID, str(here)) == 0, "a copy as new as the file is left"
 
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-p14s"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-lab-linux"))
     assert not C.session_exists("claude", SID, str(there))
     assert C.restore_session(str(ai), "claude", SID, str(there)) == (2, "")
     assert C.session_exists("claude", SID, str(there))
-    assert (tmp_path / "claude-p14s" / "projects" / slug(there) / SID / "subagents" / "a.jsonl").is_file()
+    assert (tmp_path / "claude-lab-linux" / "projects" / slug(there) / SID / "subagents" / "a.jsonl").is_file()
 
-    # it goes on on the P14s: its copy grows, and the laptop takes it back
-    local = tmp_path / "claude-p14s" / "projects" / slug(there) / (SID + ".jsonl")
+    # it goes on on the Linux laptop: its copy grows, and the laptop takes it back
+    local = tmp_path / "claude-lab-linux" / "projects" / slug(there) / (SID + ".jsonl")
     local.write_text(local.read_text(encoding = "utf-8") + json.dumps({"type": "assistant"}) + "\n", encoding = "utf-8")
     assert C.stash_session(str(ai), "claude", SID, str(there)) == 1
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-laptop"))
@@ -172,9 +172,9 @@ def test_a_codex_session_travels_with_the_project(tmp_path, monkeypatch):
     """The rollout file goes into !AI/sessions/codex/<date>/ after a run and comes back under CODEX_HOME/sessions/<date>/
     on another machine, where "codex resume <id>" then finds it (2026-11-03)."""
     ai = tmp_path / "project" / "!AI"
-    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-p14s"))
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-lab-linux"))
     name = "rollout-2026-11-02T17-50-37-%s.jsonl" % SID
-    put(tmp_path / "codex-p14s" / "sessions" / "2026" / "11" / "02" / name, [{"type": "session_meta"}])
+    put(tmp_path / "codex-lab-linux" / "sessions" / "2026" / "11" / "02" / name, [{"type": "session_meta"}])
     assert C.stash_session(str(ai), "codex", SID, ".") == 1
     assert (ai / "sessions" / "codex" / "2026" / "11" / "02" / name).is_file()
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-laptop"))
@@ -541,11 +541,11 @@ def test_markers_of_this_machine_are_checked_by_pid_and_those_of_others_reported
 
     # a run of this machine that is gone, a fresh run on another machine, and one on another machine long ago
     put(log / "20261022-090000.running", [{"stamp": "20261022-090000", "host": C.host_name(), "pid": 999999999, "harness": "codex", "started": "2026-10-22T09:00:00"}])
-    put(log / "20261022-080000.running", [{"stamp": "20261022-080000", "host": "p14s-gen4", "pid": 4242, "harness": "claude", "started": C.now_iso(), "conversation": "x"}])
-    put(log / "20261001-080000.running", [{"stamp": "20261001-080000", "host": "p14s-gen4", "pid": 4243, "harness": "claude", "started": "2026-10-01T08:00:00"}])
+    put(log / "20261022-080000.running", [{"stamp": "20261022-080000", "host": "lab-linux", "pid": 4242, "harness": "claude", "started": C.now_iso(), "conversation": "x"}])
+    put(log / "20261001-080000.running", [{"stamp": "20261001-080000", "host": "lab-linux", "pid": 4243, "harness": "claude", "started": "2026-10-01T08:00:00"}])
     elsewhere, here, cleared = C.other_runs(str(log), mine = mine)
     assert here == [] and [d["stamp"] for d in cleared] == ["20261022-090000"] and not (log / "20261022-090000.running").exists()
-    assert [(d["stamp"], d["host"]) for d in elsewhere] == [("20261001-080000", "p14s-gen4"), ("20261022-080000", "p14s-gen4")]
+    assert [(d["stamp"], d["host"]) for d in elsewhere] == [("20261001-080000", "lab-linux"), ("20261022-080000", "lab-linux")]
     assert elsewhere[0]["hours"] > C.STALE_HOURS and elsewhere[1]["hours"] < 1
     assert (log / "20261022-080000.running").exists(), "a marker of another machine is never removed here"
 
@@ -561,7 +561,7 @@ def test_a_marker_names_the_folders_its_run_may_write(tmp_path):
     """The project and the !AI of the artifacts the run uses: a two-way sync leaves them out while the run lives
     (cx host sync reads "areas"; a marker without them, of an older run-ai, stands for its own project)."""
     log = tmp_path / "work" / "item" / "!AI" / "log"
-    project, used = str(tmp_path / "work" / "item"), str(tmp_path / "fgg.project" / "cmeta-aops" / "!AI")
+    project, used = str(tmp_path / "work" / "item"), str(tmp_path / "my.project" / "cmeta-aops" / "!AI")
     mine = C.write_running(str(log), "20261117-144547", "20261117-144547", "claude", project = project, areas = [project, used, ""])
     data = json.loads(pathlib.Path(mine).read_text(encoding = "utf-8"))
     assert data["project"] == project and data["areas"] == [project, used]
@@ -581,7 +581,7 @@ def test_two_versions_of_a_conversation_record_are_merged_into_one(tmp_path):
     a_data = {k: v for k, v in a.items() if not k.startswith("_")}
     b = json.loads(json.dumps(a_data))
     b["runs"] = [dict(a["runs"][0]), dict(a["runs"][1], finished = "2026-10-22T11:09:00"),
-                 {"stamp": "20261022-120000", "harness": "codex", "started": "2026-10-22T12:00:00", "finished": "2026-10-22T12:30:00", "host": "p14s-gen4"}]
+                 {"stamp": "20261022-120000", "harness": "codex", "started": "2026-10-22T12:00:00", "finished": "2026-10-22T12:30:00", "host": "lab-linux"}]
     b["sessions"] = {"claude": {"id": "s2", "started": "2026-10-22T12:00:00", "runs": 1, "previous": [{"id": "s1", "started": "2026-10-22T10:00:00", "runs": 2}]},
                      "codex": {"id": "t1", "started": "2026-10-22T12:00:00", "runs": 1}}
     b["updated"] = "2026-10-22T12:30:00"
@@ -599,7 +599,7 @@ def test_two_versions_of_a_conversation_record_are_merged_into_one(tmp_path):
     m = convs[0]
     assert [r["stamp"] for r in m["runs"]] == ["20261022-100000", "20261022-110000", "20261022-120000"]
     assert m["runs"][1]["finished"] == "2026-10-22T11:09:00", "the version of a run that has an end wins"
-    assert [r.get("host") for r in m["runs"]] == ["laptop", "laptop", "p14s-gen4"]
+    assert [r.get("host") for r in m["runs"]] == ["laptop", "laptop", "lab-linux"]
     assert m["sessions"]["claude"]["id"] == "s2" and [p["id"] for p in m["sessions"]["claude"]["previous"]] == ["s1"]
     assert m["sessions"]["codex"]["id"] == "t1" and m["updated"] == "2026-10-22T12:30:00" and m["summary"] == {"runs": 3}
     assert m["started"] == a_data["started"] and m["title"] == "a title"

@@ -102,7 +102,7 @@ def listing(path, files):
 @pytest.fixture()
 def pair(tmp_path, host):
     """Two sides and the listings of their last good run: every file given to "both" was the same then."""
-    here, there, work = tmp_path / 'repos' / 'fgg', tmp_path / 'there' / 'fgg', tmp_path / 'work'
+    here, there, work = tmp_path / 'repos' / 'my-repo', tmp_path / 'there' / 'my-repo', tmp_path / 'work'
     for d in (here, there, work):
         d.mkdir(parents=True)
     entry = {'method': 'bisync', 'local': str(here), 'remote': there.as_posix(), 'blacklist': ['tmp*/', '*.sqlite-wal'],
@@ -124,7 +124,7 @@ def pair(tmp_path, host):
 
 
 def look(host, pair, mode='ask', word='', per=None, sessions=False):
-    return host._conflicts_before(None, HOST, 'fgg', pair['entry'], pair['rules'], False, mode, word, per or {}, False,
+    return host._conflicts_before(None, HOST, 'my-repo', pair['entry'], pair['rules'], False, mode, word, per or {}, False,
                                   not sessions, False, False)
 
 
@@ -155,7 +155,7 @@ def test_the_sessions_that_are_open_on_a_side(module, tmp_path):
     keep a folder out of every sync)."""
     repos = tmp_path / 'repos'
     me = socket.gethostname().split('.')[0].lower()
-    shared = repos / 'fgg' / 'fgg.project' / 'cmeta-aops' / '!AI'
+    shared = repos / 'my-repo' / 'my.project' / 'cmeta-aops' / '!AI'
     shared.mkdir(parents=True)
 
     def marker(repo, item, stamp, **fields):
@@ -165,22 +165,22 @@ def test_the_sessions_that_are_open_on_a_side(module, tmp_path):
                                                               'started': '2026-11-17T14:45:47'}, **fields)), encoding='utf-8')
         return str(d / (stamp + '.running'))
 
-    old_style = marker('fgg', 'one', '1')                                  # no areas: its own folder
-    marker('fgg', 'two', '2', areas=[str(repos / 'fgg' / 'work' / 'two'), str(shared)])
+    old_style = marker('my-repo', 'one', '1')                                  # no areas: its own folder
+    marker('my-repo', 'two', '2', areas=[str(repos / 'my-repo' / 'work' / 'two'), str(shared)])
     marker('other-repo', 'three', '3', areas=[str(repos / 'other-repo' / 'work' / 'three'), str(shared)])
-    marker('fgg', 'dead', '4', pid=2 ** 22 + 12345)                        # its process is gone
-    marker('fgg', 'elsewhere', '5', host='another-machine')               # a marker a sync brought from another machine
-    outlived = marker('fgg', 'outlived', '7')                              # written a day before this process began
+    marker('my-repo', 'dead', '4', pid=2 ** 22 + 12345)                        # its process is gone
+    marker('my-repo', 'elsewhere', '5', host='another-machine')               # a marker a sync brought from another machine
+    outlived = marker('my-repo', 'outlived', '7')                              # written a day before this process began
     os.utime(outlived, (NOW - 86400, NOW - 86400))
-    (repos / 'fgg' / 'work' / 'broken' / '!AI' / 'log').mkdir(parents=True)
-    (repos / 'fgg' / 'work' / 'broken' / '!AI' / 'log' / '6.running').write_text('not json', encoding='utf-8')
+    (repos / 'my-repo' / 'work' / 'broken' / '!AI' / 'log').mkdir(parents=True)
+    (repos / 'my-repo' / 'work' / 'broken' / '!AI' / 'log' / '6.running').write_text('not json', encoding='utf-8')
 
-    ask = {'do': 'recent', 'root': str(repos / 'fgg'), 'rules': [], 'since': NOW + 1, 'sessions': True}
+    ask = {'do': 'recent', 'root': str(repos / 'my-repo'), 'rules': [], 'since': NOW + 1, 'sessions': True}
     found = {os.path.basename(s['project']): s for s in module._sync_side(ask)['sessions']}
     assert sorted(found) == ['one', 'three', 'two']
     assert found['one']['under'] == ['work/one']
-    assert found['two']['under'] == ['work/two', 'fgg.project/cmeta-aops/!AI']
-    assert found['three']['under'] == ['fgg.project/cmeta-aops/!AI']       # its own folder is in another repository
+    assert found['two']['under'] == ['work/two', 'my.project/cmeta-aops/!AI']
+    assert found['three']['under'] == ['my.project/cmeta-aops/!AI']       # its own folder is in another repository
     assert found['one']['harness'] == 'claude' and found['one']['started'] == '2026-11-17T14:45:47'
     # the session that runs the sync is not among them
     own = sorted(os.path.basename(s['project']) for s in module._sync_side(dict(ask, own_marker=old_style))['sessions'])
@@ -254,9 +254,9 @@ def test_a_listing_of_the_last_good_run_is_read(host, tmp_path):
 
 
 def test_the_rules_that_leave_a_session_s_folders_out(host):
-    assert host._area_rules(['work/2026 [a] {b}', 'fgg.project/cmeta-aops/!AI']) == [
+    assert host._area_rules(['work/2026 [a] {b}', 'my.project/cmeta-aops/!AI']) == [
         '+ /work/2026 \\[a\\] \\{b\\}/!AI/log/*.running', '- /work/2026 \\[a\\] \\{b\\}/**',     # its marker travels
-        '- /fgg.project/cmeta-aops/!AI/**']
+        '- /my.project/cmeta-aops/!AI/**']
     assert host._area_rules(['']) == ['+ /**/!AI/log/*.running', '- /**']                     # a whole repository
     assert host._area_rules([]) == []
 
@@ -404,7 +404,7 @@ def test_resolve_decides_the_ones_that_wait(host, pair):
 def test_the_plan_is_applied_and_what_it_replaces_is_kept(host, pair, tmp_path):
     stale_copies(pair)
     r = look(host, pair, per={'work/a/desc.yaml': 'host'})
-    notes, failed = host._settle_conflicts(None, HOST, 'fgg', pair['entry'], r['plan'], False, False)
+    notes, failed = host._settle_conflicts(None, HOST, 'my-repo', pair['entry'], r['plan'], False, False)
     assert failed == {} and len(notes) == 4
 
     def both(name):
@@ -430,7 +430,7 @@ def test_keep_both_the_newer_under_the_name(host, pair):
     stale_copies(pair)
     r = look(host, pair, per={'work/a/desc.yaml': 'both'})
     plan = [(c, ch) for c, ch in r['plan'] if ch == 'both']
-    notes, failed = host._settle_conflicts(None, HOST, 'fgg', pair['entry'], plan, False, False)
+    notes, failed = host._settle_conflicts(None, HOST, 'my-repo', pair['entry'], plan, False, False)
     assert failed == {}
     for root in (pair['here'], pair['there']):
         assert (root / 'work' / 'a' / 'desc.yaml').read_text() == 'name: a\nstate: there\n'           # the newer
@@ -441,13 +441,13 @@ def test_a_copy_that_cannot_be_put_is_left_out_of_the_run(host, pair, monkeypatc
     stale_copies(pair)
     r = look(host, pair, word='suggested')
     monkeypatch.setattr(host, '_rclone', lambda *a, **k: {'return': 1, 'error': 'rclone copyto returned 1: permission denied'})
-    notes, failed = host._settle_conflicts(None, HOST, 'fgg', pair['entry'], r['plan'], False, False)
+    notes, failed = host._settle_conflicts(None, HOST, 'my-repo', pair['entry'], r['plan'], False, False)
     assert notes == [] and len(failed) == 4 and set(failed.values()) == {'rclone copyto returned 1: permission denied'}
     # a file another process holds says so in a few words, whatever the length of rclone's own line
     held = ('rclone copyto returned 1: Attempt 3/3 failed with 1 errors and: rename ' + 'x' * 300
             + ': The process cannot access the file because it is being used by another process.')
     monkeypatch.setattr(host, '_rclone', lambda *a, **k: {'return': 1, 'error': held})
-    notes, failed = host._settle_conflicts(None, HOST, 'fgg', pair['entry'], r['plan'], False, False)
+    notes, failed = host._settle_conflicts(None, HOST, 'my-repo', pair['entry'], r['plan'], False, False)
     assert notes == [] and set(failed.values()) == {'another process holds the file'}
 
 
@@ -477,17 +477,17 @@ def test_the_folders_of_open_sessions_are_left_out(host, pair, tmp_path):
 def test_the_stop_is_kept_for_a_page_and_for_resolve(host, pair):
     stale_copies(pair)
     r = look(host, pair)
-    path = host._remember_conflicts(HOST, 'fgg', pair['entry'], r['conflicts'])
+    path = host._remember_conflicts(HOST, 'my-repo', pair['entry'], r['conflicts'])
     data = json.loads(pathlib.Path(path).read_text(encoding='utf-8'))
-    assert data['host'] == 'far-away' and data['repository'] == 'fgg' and data['choices'] == ['here', 'host', 'both', 'later']
+    assert data['host'] == 'far-away' and data['repository'] == 'my-repo' and data['choices'] == ['here', 'host', 'both', 'later']
     assert [(c['path'], c['suggested'], c['choice']) for c in data['conflicts']] == [('work/a/desc.yaml', 'host', '')]
     # filled in, the file is what --resolve takes
     data['conflicts'][0]['choice'] = 'here'
     pathlib.Path(path).write_text(json.dumps(data), encoding='utf-8')
     assert host._resolve_choices(path) == ('', {'work/a/desc.yaml': 'here'}, '')
-    assert host._remember_conflicts(HOST, 'fgg', pair['entry'], []) == '' and not os.path.exists(path)
-    text = host._conflict_text(r['conflicts'][0], 1, 1, 'far-away / fgg')
-    assert text[0] == 'CONFLICT 1 of 1 (far-away / fgg): work/a/desc.yaml' and "keep the host's" in text[3]
+    assert host._remember_conflicts(HOST, 'my-repo', pair['entry'], []) == '' and not os.path.exists(path)
+    text = host._conflict_text(r['conflicts'][0], 1, 1, 'far-away / my-repo')
+    assert text[0] == 'CONFLICT 1 of 1 (far-away / my-repo): work/a/desc.yaml' and "keep the host's" in text[3]
 
 
 # --------------------------------------------------------------------------- after a run
@@ -595,7 +595,7 @@ def test_the_entries_of_a_folder_left_out_go_back_into_the_listings(host, tmp_pa
 
 
 def test_the_state_of_a_host_s_syncs_for_the_list(host, pair, monkeypatch):
-    entries = {'fgg': pair['entry'], 'aops': dict(pair['entry'])}
+    entries = {'my-repo': pair['entry'], 'aops': dict(pair['entry'])}
     monkeypatch.setattr(host, '_sync_entries', lambda h: entries)
     assert host._sync_state(HOST) == ('-', {})                                   # nothing synced from here yet
     selected = list(entries.items())
@@ -603,16 +603,16 @@ def test_the_state_of_a_host_s_syncs_for_the_list(host, pair, monkeypatch):
     text, facts = host._sync_state(HOST)
     assert text.startswith('ok ') and facts['ok'] and facts['failed'] == []
     # one repository stopped at conflicts, the other went well: the one that is apart is named with its last good run
-    host._remember_sync(HOST, selected, ['far-away / fgg: 3 file(s) changed on both sides and different now - nothing was changed'], True)
+    host._remember_sync(HOST, selected, ['far-away / my-repo: 3 file(s) changed on both sides and different now - nothing was changed'], True)
     text, facts = host._sync_state(HOST)
-    assert text.startswith('! fgg (ok ') and not facts['ok'] and facts['failed'][0]['repository'] == 'fgg'
+    assert text.startswith('! my-repo (ok ') and not facts['ok'] and facts['failed'][0]['repository'] == 'my-repo'
     assert '3 file(s) changed on both sides' in facts['failed'][0]['problem']
     rec = json.loads((pair['work'] / 'cmeta-sync.json').read_text(encoding='utf-8'))
-    assert rec['repos']['aops']['ok'] and not rec['repos']['fgg']['ok'] and rec['repos']['fgg']['ok_time']
+    assert rec['repos']['aops']['ok'] and not rec['repos']['my-repo']['ok'] and rec['repos']['my-repo']['ok_time']
     # a record of before: the host's last run as a whole
-    (pair['work'] / 'cmeta-sync.json').write_text(json.dumps({'last': {'ok': False, 'time': '2026-11-17 12:58:04', 'repos': ['fgg'],
+    (pair['work'] / 'cmeta-sync.json').write_text(json.dumps({'last': {'ok': False, 'time': '2026-11-17 12:58:04', 'repos': ['my-repo'],
                                                               'problems': ['x']}, 'last_ok': {'time': '2026-11-13 20:09:53'}}), encoding='utf-8')
-    assert host._sync_state(HOST)[0] == '! fgg (ok 11-13 20:09)'
+    assert host._sync_state(HOST)[0] == '! my-repo (ok 11-13 20:09)'
 
 
 def test_how_a_conflict_is_met_comes_from_the_command_then_the_config(host, monkeypatch):
@@ -635,7 +635,7 @@ def robust(host, pair, answers, **more):
     host._sync_repo = fake_sync_repo
     host._remote_empty = lambda ctx, h, entry: False
     host._long_names = lambda h, name, entry: []
-    r = host._sync_repo_robust({}, HOST, 'fgg', pair['entry'], resync=False, resync_mode='newer', unlock=False, dry_run=False,
+    r = host._sync_repo_robust({}, HOST, 'my-repo', pair['entry'], resync=False, resync_mode='newer', unlock=False, dry_run=False,
                                con=False, verbose=False, backup=False, retries=2, **more)
     return r, seen
 
@@ -710,7 +710,7 @@ def run_sync(host, pair, monkeypatch, **kw):
     monkeypatch.setattr(host, '_select', lambda ctx, *a, **k: {'return': 0, 'hosts': [h]})
     monkeypatch.setattr(host, '_is_explicit', lambda arg1, hosts: True)
     monkeypatch.setattr(host, '_status_all', lambda ctx, hosts, **k: None)
-    monkeypatch.setattr(host, '_sync_entries', lambda hh: {'fgg': pair['entry']})
+    monkeypatch.setattr(host, '_sync_entries', lambda hh: {'my-repo': pair['entry']})
     monkeypatch.setattr(host, '_usable', lambda hh: True)
     monkeypatch.setattr(host, '_sync_repo_robust', fake_robust)
     monkeypatch.setattr(host, '_check_repo', lambda *a, **k: {'ok': True, 'errors': 0, 'equal': 5, 'conflicts': []})
@@ -725,14 +725,14 @@ def test_the_sync_stops_before_the_run_and_changes_nothing(host, pair, monkeypat
     r, runs = run_sync(host, pair, monkeypatch)
     assert r['return'] == 1 and r['status'] == 'conflicts' and runs == []                 # rclone was never started
     assert [c['path'] for c in r['conflicts'][0]['conflicts']] == ['work/a/desc.yaml']
-    assert r['conflicts'][0]['host'] == 'far-away' and r['conflicts'][0]['repository'] == 'fgg'
+    assert r['conflicts'][0]['host'] == 'far-away' and r['conflicts'][0]['repository'] == 'my-repo'
     assert os.path.isfile(r['conflicts'][0]['file']) and 'texts' not in r['conflicts'][0]['conflicts'][0]
     assert 'nothing was changed' in r['problems'][0] and r['report'][0][3].startswith('CONFLICTS: 1 file(s)')
     # the safe ones wait with it: nothing at all was touched
     assert (pair['there'] / 'work' / 'a' / 'notes.md').read_text() == '# notes\none\ntwo\n'
     assert not (pair['work'].parent / 'backup-here').exists()
     # the state of the host says which repository is apart
-    assert host._sync_state(dict(HOST, desc={'sync': {}}))[0].startswith('! fgg')
+    assert host._sync_state(dict(HOST, desc={'sync': {}}))[0].startswith('! my-repo')
 
 
 def test_the_sync_goes_on_once_every_conflict_is_decided(host, pair, monkeypatch):
@@ -789,7 +789,7 @@ def test_a_file_left_for_later_is_named_in_the_verdict(host, pair, monkeypatch):
     stale_copies(pair)
     r, runs = run_sync(host, pair, monkeypatch, resolve='later')
     assert r['return'] == 0 and r['status'] == 'ok' and len(runs) == 1 and runs[0]['later'] == ['work/a/desc.yaml']
-    assert r['later'] == ['far-away / fgg: work/a/desc.yaml']
+    assert r['later'] == ['far-away / my-repo: work/a/desc.yaml']
     assert '1 file(s) left for later (asked again at the next sync)' in r['summary']
     assert (pair['here'] / 'work' / 'a' / 'desc.yaml').read_text() == 'name: a\nstate: here\n'    # as it is on each side
 
@@ -802,20 +802,20 @@ def test_the_files_a_stop_kept_are_listed_again_and_one_is_shown_line_by_line(ho
     r, runs = run_sync(host, pair, monkeypatch)                                 # the stop keeps them beside the listings
     assert r['status'] == 'conflicts'
     out = host.conflicts_(ctx)
-    assert [(w['host'], w['repository']) for w in out['waiting']] == [('far-away', 'fgg')]
+    assert [(w['host'], w['repository']) for w in out['waiting']] == [('far-away', 'my-repo')]
     assert [c['path'] for c in out['waiting'][0]['conflicts']] == ['work/a/desc.yaml'] and os.path.isfile(out['waiting'][0]['file'])
     assert out['waiting'][0]['conflicts'][0]['suggested'] == 'host'
     assert host.conflicts_(ctx, repos='another-repository')['waiting'] == []
 
-    d = host.conflicts_(ctx, 'far-away', repos='fgg', diff='work/a/desc.yaml')
+    d = host.conflicts_(ctx, 'far-away', repos='my-repo', diff='work/a/desc.yaml')
     assert d['return'] == 0 and d['note'] == '' and '-state: there' in d['diff'] and '+state: here' in d['diff']
     assert d['here']['size'] == 20 and d['there']['size'] == 21 and d['diff'][0].startswith('--- far-away (')
     # only a file that waits is shown: the command reads no other file of either side
-    bad = host.conflicts_(ctx, 'far-away', repos='fgg', diff='work/a/notes.md')
+    bad = host.conflicts_(ctx, 'far-away', repos='my-repo', diff='work/a/notes.md')
     assert bad['return'] > 0 and 'waits for a decision' in bad['error']
     # a copy that is not a text is said, not shown
     (pair['here'] / 'work' / 'a' / 'desc.yaml').write_bytes(b'\x00\x01binary')
-    assert 'not a text' in host.conflicts_(ctx, 'far-away', repos='fgg', diff='work/a/desc.yaml')['note']
+    assert 'not a text' in host.conflicts_(ctx, 'far-away', repos='my-repo', diff='work/a/desc.yaml')['note']
     put(pair['here'], 'work/a/desc.yaml', 'name: a\nstate: here\n', NOW - 100)
 
     r, runs = run_sync(host, pair, monkeypatch, resolve='suggested')            # decided: nothing waits

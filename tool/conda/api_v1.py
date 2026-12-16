@@ -36,7 +36,7 @@ INSTALL_DIR = 'miniforge3'
 
 # The Windows installer (NSIS, conda's constructor) refuses a destination folder holding one of these
 # characters ("'Destination Folder' contains the following invalid character: !", seen 2026-10-07 with a
-# cMeta home under D:\!FGG_Repos): such an installation goes outside the cache entry, under %LOCALAPPDATA%
+# cMeta home under D:\!My_Repos): such an installation goes outside the cache entry, under %LOCALAPPDATA%
 NSIS_REFUSED = '!%^&;=,'
 OUTSIDE_DIR = ('cmeta', 'tools', 'conda')
 
