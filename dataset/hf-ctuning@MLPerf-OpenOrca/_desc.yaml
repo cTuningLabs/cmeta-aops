@@ -1,4 +1,4 @@
-﻿uses:
+uses:
 uses:
   - task: get-hf-dataset,9865f4ce243f4984
     repo: ctuning/MLPerf-OpenOrca

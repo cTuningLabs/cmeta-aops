@@ -3,6 +3,11 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.91.0.1)
+- **No record begins with a byte-order mark.** 29 records (the `_cmeta.yaml` of three categories, of the containers
+  and of three tasks; the `_desc*.yaml` of four datasets and of the models) and 9 READMEs began with the UTF-8
+  byte-order mark that an editor on Windows adds; it is removed (the readers skipped it: nothing in behaviour
+  changes), and `tests/cmeta_aops_basic_tests/test_records_have_no_bom.py` keeps every record without one. The
+  sources of the test tasks (C, C++, CUDA, Objective-C++, Go, Rust, Swift) keep theirs.
 - **Neutral names in examples, tests, docs and comments.** The example scripts, the tests, the docs, the comments
   and past entries of this file use made-up repositories, people, machines and devices (`my-repo`, `my.keys`,
   `alice`, `lab-*` ...) in place of real ones, and neutral technical comments in place of personal notes. Renamed:

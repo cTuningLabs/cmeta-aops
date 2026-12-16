@@ -1,4 +1,4 @@
-﻿uses:
+uses:
   - task: get-hf-model,b3392bae07d14e7e
     repo: facebook/convnext-small-224
     auth: False

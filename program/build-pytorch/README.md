@@ -1,4 +1,4 @@
-﻿# Tested configurations:
+# Tested configurations:
 
 ## 2.12.0
 

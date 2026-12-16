@@ -1,2 +1,2 @@
-﻿A computer mouse.
+A computer mouse.
 

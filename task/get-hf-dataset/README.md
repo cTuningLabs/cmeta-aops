@@ -1,4 +1,4 @@
-﻿# get-hf-dataset
+# get-hf-dataset
 
 A dataset of the Hugging Face Hub downloaded once into the cache with the hf CLI (`hf download`), and the
 files of it a program takes. A dataset artifact asks for it in its `_desc.yaml`:
