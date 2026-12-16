@@ -43,8 +43,8 @@ class SystemId(unittest.TestCase):
         self.assertEqual(module.system_id_of(None), '')
 
     def test_system_id_wins_over_a_changed_hostname(self):
-        # the Mac mini: the declared hostname is old, the probe recorded the id
-        self.assertTrue(self.cat._here(host('mac', 'Mac-001', module.system_id_of('local-machine-guid'))))
+        # a Mac: the declared hostname is old, the probe recorded the id
+        self.assertTrue(self.cat._here(host('mac', 'Mac-2', module.system_id_of('local-machine-guid'))))
 
     def test_another_system_id_is_not_here_even_with_the_same_hostname(self):
         self.assertFalse(self.cat._here(host('twin', self.me, module.system_id_of('another'))))

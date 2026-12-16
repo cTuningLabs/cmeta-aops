@@ -57,10 +57,10 @@ def common_build():
 
 
 @pytest.mark.parametrize("cpus, ram, available, device, nvcc_threads, expected", [
-    (16, 31.5, None, "cuda", 1, 7),     # the p14s laptops: 4 GiB per CUDA job after 2 GiB for the system
+    (16, 31.5, None, "cuda", 1, 7),     # the test laptops: 4 GiB per CUDA job after 2 GiB for the system
     (16, 15.0, None, "cuda", 1, 3),     # WSL with half the RAM
     (16, 31.5, None, "cuda", 2, 3),     # nvcc threads multiply the memory of a job
-    (16, 31.5, None, "cpu", 1, 9),      # C++ only: 3 GiB per job (15 jobs of 2 GiB: an OOM kill on the P14s Gen 4)
+    (16, 31.5, None, "cpu", 1, 9),      # C++ only: 3 GiB per job (15 jobs of 2 GiB: an OOM kill on a Linux laptop)
     (16, 31.5, 13.4, "cpu", 1, 3),      # the RAM available now bounds the budget (a build next to another)
     (16, 31.5, 60.0, "cpu", 1, 9),      # ... and never above the machine's RAM
     (16, 31.5, 1.0, "cpu", 1, 1),       # ... and never below one job
@@ -200,12 +200,12 @@ def cpu():
                      ["from task_c36be4b9314a45e0.api.ctask import InitCTask", "from . import logic"])
 
 
-FP = {"node": "lab-ThinkPad-P14s-Gen-4", "machine": "x86_64", "cpus": 16}
+FP = {"node": "lab-linux-laptop", "machine": "x86_64", "cpus": 16}
 
 
 @pytest.mark.parametrize("result, stale", [
     ({"host": dict(FP), "features": {"logical_cpu_count": 16}}, False),
-    ({"host": dict(FP, node = "LAB-LENOVO-P14S"), "features": {"logical_cpu_count": 16}}, True),
+    ({"host": dict(FP, node = "LAB-OTHER-LAPTOP"), "features": {"logical_cpu_count": 16}}, True),
     ({"host": dict(FP, cpus = 4), "features": {"logical_cpu_count": 4}}, True),
     ({"features": {"logical_cpu_count": 16}}, False),   # an entry from before the fingerprint
     ({"features": {"logical_cpu_count": 4}}, True),

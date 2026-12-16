@@ -185,7 +185,7 @@ class CProgram(InitCProgram):
         # The CUDA operators are compiled by the toolkit of this run against this torch, and torch refuses a
         # toolkit of another major version than the one it was built for. That used to come out after the
         # clone, inside pip's output, as "failed with return code 1" (a torch for CUDA 12.8 in the Python the
-        # run took, a CUDA 13.3 toolkit: the P14s Gen 4, 2026-10-09). Said here, before anything is cloned,
+        # run took, a CUDA 13.3 toolkit: a Linux laptop, 2026-10-09). Said here, before anything is cloned,
         # with the ways out. Without --use.python.venv_path the program takes the Python cMeta finds (a venv
         # of another run can be the one): the message names it.
         if 'cuda' in _global['target']['compute']:

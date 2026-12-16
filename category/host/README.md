@@ -26,7 +26,7 @@ Declared by hand in `_desc.yaml`; observed by `cx host probe` in `state.yaml` (n
 ```
 my-pc            my-pc-win   my-pc-wsl2   my-pc-docker-ubuntu24-amd64
 lab-laptop                lab-laptop-ubuntu
-lab-mac-mini             lab-mac-mini-macos
+lab-mac                  lab-mac-macos
 my-phone         my-phone-android
 my-azure-vm              my-azure-vm-ubuntu         
 prod-azure-vm      prod-azure-vm-ubuntu

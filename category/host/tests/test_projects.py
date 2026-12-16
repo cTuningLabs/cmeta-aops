@@ -298,7 +298,7 @@ class Projects(unittest.TestCase):
         r, _ = self.restart(before=('down', 'unreachable'), stub_wait=False, check_timeout=0)
         self.assertEqual(r['return'], 0, r.get('error'))
 
-    # cx host up <host> --project=<name>: the declared "server: start" of one project (2026-10-31: the P14s's cserver
+    # cx host up <host> --project=<name>: the declared "server: start" of one project (2026-10-31: a laptop's cserver
     # stayed down after a reboot, and the host page could only say so)
 
     def start_server(self, statuses, start='setsid nohup ~/start.sh > ~/start.log 2>&1 < /dev/null &', host_status='up',

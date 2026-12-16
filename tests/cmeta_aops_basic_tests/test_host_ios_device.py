@@ -59,7 +59,7 @@ def test_ios_is_a_type_and_the_address_names_the_mac():
         # the category class under whatever name: the one with _address_text
         CHost = next(v for v in vars(m).values() if isinstance(v, type) and hasattr(v, '_address_text'))
     host = CHost.__new__(CHost)
-    h = {'alias': 'lab-iphone-17-ios', 'type': 'ios', 'via': 'lab-mac-mini-macos', 'via_list': ['lab-mac-mini-macos'],
+    h = {'alias': 'lab-iphone-17-ios', 'type': 'ios', 'via': 'lab-mac-macos', 'via_list': ['lab-mac-macos'],
          'desc': {'access': {'udid': '00008150-001A2B3C4D5E6F70'}}}
-    assert host._address_text(h) == 'ios 00008150-001A2B3C4D5E6F70 via lab-mac-mini-macos'
+    assert host._address_text(h) == 'ios 00008150-001A2B3C4D5E6F70 via lab-mac-macos'
     assert 'xcrun devicectl list devices' in m.DEVICECTL_LIST and '--json-output' in m.DEVICECTL_LIST_JSON

@@ -19,7 +19,7 @@
     "via": "cmeta 0.33.1"
   },
   "last_update_timestamp": "2026-10-08T13:37:57.264955+00:00",
-  "note": "added on 2026-10-08 with the pairing of program/build-pytorchvision; verified on the P14s Gen 4 (CUDA 13.3)",
+  "note": "added on 2026-10-08 with the pairing of program/build-pytorchvision; verified on a Linux laptop (CUDA 13.3)",
   "tags": [
     "python",
     "pytorch",

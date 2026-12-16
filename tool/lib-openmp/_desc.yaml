@@ -6,7 +6,7 @@ names:
   - libomp{{global.host.vars.file_ext_dlib}}
 
 # The runtime follows the LLVM of the build, as tool/clang-cpp does: another LLVM gets a lib-openmp entry of its
-# own, found in its own folders (a "default" entry made with LLVM 22 served the clang 23 builds on the P14s until
+# own, found in its own folders (a "default" entry made with LLVM 22 served the clang 23 builds on a Linux laptop until
 # 2026-11-01: the link line pointed at the older LLVM's folder and the loader took the distribution's libomp)
 cache_params_use:
   all:

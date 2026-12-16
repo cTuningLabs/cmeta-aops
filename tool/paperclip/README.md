@@ -36,5 +36,5 @@ honours), unless the caller set the variable.
 | Node.js | 24.11 or newer (`engines` of the package) |
 | data | `~/.paperclip` by default; the task `run-paperclip` uses `~/.local/state/paperclip` (`PAPERCLIP_HOME`) |
 
-Tested on Ubuntu 26.04 (the P14s Gen 4) on 2026-10-22. On Windows the CLI installs the same way; its server is run
+Tested on Ubuntu 26.04 (a Linux laptop) on 2026-10-22. On Windows the CLI installs the same way; its server is run
 in WSL2 or on another host (the task says so).

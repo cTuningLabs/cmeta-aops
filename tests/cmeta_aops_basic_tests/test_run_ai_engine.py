@@ -1054,7 +1054,7 @@ def host():
 
 
 def marker(log, stamp, **fields):
-    data = {"stamp": stamp, "conversation": "x", "harness": "claude", "host": "p14s-gen4", "pid": 4242,
+    data = {"stamp": stamp, "conversation": "x", "harness": "claude", "host": "lab-linux", "pid": 4242,
             "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
     data.update(fields)
     return put(log / (stamp + ".running"), json.dumps(data))
@@ -1101,14 +1101,14 @@ def test_a_marker_of_another_machine_is_reported_and_only_on_request_refused(fre
     r = lab.run(prompt = "go on")
     assert r["return"] == 0, r.get("error")
     rec = read(r["record"])
-    assert "recorded as running on p14s-gen4: 20261022-080000 (claude, conversation %s" % first["conversation"] in rec and "go on with care" in rec
-    assert "running on another machine (p14s-gen4 since %s" % now16 in read(lab.scratch / "prompt.txt")
+    assert "recorded as running on lab-linux: 20261022-080000 (claude, conversation %s" % first["conversation"] in rec and "go on with care" in rec
+    assert "running on another machine (lab-linux since %s" % now16 in read(lab.scratch / "prompt.txt")
     assert (log / "20261022-080000.running").exists(), "a marker of another machine is never removed here"
-    assert "NOTE: a run of this project is recorded as running on p14s-gen4" in lab.run(conversations = True)["text"]
+    assert "NOTE: a run of this project is recorded as running on lab-linux" in lab.run(conversations = True)["text"]
 
     # refuse; ask without a terminal (the suite has none) refuses too, --yes goes on; the config key is the default
     r = lab.run(prompt = "again", other_runs = "refuse")
-    assert r["return"] > 0 and "recorded as running on p14s-gen4" in r["error"] and "--other_runs=report" in r["error"]
+    assert r["return"] > 0 and "recorded as running on lab-linux" in r["error"] and "--other_runs=report" in r["error"]
     assert lab.run(prompt = "again", other_runs = "ask")["return"] > 0
     r = lab.run(prompt = "again", other_runs = "ask", yes = True)
     assert r["return"] == 0 and "continued (--yes)" in read(r["record"])
@@ -1144,7 +1144,7 @@ def test_the_copies_the_sync_kept_are_merged_for_records_and_listed_for_memories
     # and kept two versions of a memory and of the index
     other = json.loads(json.dumps(data))
     other["runs"] = other["runs"][:1] + [{"stamp": "20261022-120000", "harness": "codex", "started": other["runs"][0]["started"],
-                                          "finished": other["runs"][0]["started"], "host": "p14s-gen4", "prompt": "three"}]
+                                          "finished": other["runs"][0]["started"], "host": "lab-linux", "prompt": "three"}]
     (log / (cid + ".conversation.json")).rename(log / (cid + ".conversation.json.conflict1"))
     put(log / (cid + ".conversation.json.conflict2"), json.dumps(other))
     (log / (cid + ".transcript.md")).rename(log / (cid + ".transcript.md.conflict1"))

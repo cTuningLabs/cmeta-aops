@@ -379,7 +379,7 @@ class CTask(InitCTask):
         """
         Rootless podman on Linux: the containers of a user belong to the user's systemd manager, which stops when the
         user's last session ends unless "linger" is on - an instance started over ssh was stopped with the session
-        (seen 2026-10-16 on the T470p: every instance of a test round "Created" again). Linger on for this user
+        (seen 2026-10-16 on a test machine: every instance of a test round "Created" again). Linger on for this user
         (loginctl enable-linger, else through a passwordless sudo), said once; a warning with the cure when neither
         works. Undo: loginctl disable-linger.
         """
@@ -750,7 +750,7 @@ class CTask(InitCTask):
             if engine == 'podman' and sys.platform == 'darwin' and 'statfs' in (err + out):
                 # podman machine shares only the folders it was made with (/Users, /private, /var/folders by default)
                 hint = (' - the podman machine does not share that folder: remake it with "podman machine init -v <folder>:<folder>" '
-                        '(the Mac mini: its external drive), or use --engine=docker')
+                        '(a Mac: its external drive), or use --engine=docker')
             return self.cm.error(f'{engine} run failed: {err.strip() or out.strip()}{hint}')
 
         # ---- wait until the entrypoint has plugged the repositories and built the index

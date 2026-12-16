@@ -625,7 +625,7 @@ def codex_exists(sid):
     """Whether "codex resume <sid>" can continue the session on THIS machine: its rollout file is under CODEX_HOME here.
     The rollout is the session: with it, Codex resumes a thread its own store never listed and lists it again
     (2026-11-17: a session made with the store in a project resumed with the store at home, history whole); a row in
-    state_*.sqlite without it is not enough - a session of the P14s Gen 4 continued on the laptop ended at once with
+    state_*.sqlite without it is not enough - a session of a Linux laptop continued on the laptop ended at once with
     "No saved session found with ID ..." (2026-11-03, the store travelling in the project's !AI, the rollout not).
     So the rollout travels (restore_session puts the copy of !AI/sessions back); without it the conversation goes on in
     a new native session with the transcript handed over."""
@@ -659,7 +659,7 @@ def codex_misplaced(sid):
 # The native session files travel with the project (2026-11-03): a copy of each in !AI/sessions/<harness>/, made after a
 # run and put back where the harness looks on another machine before a resume - Claude Code's <slug>/<id>.jsonl (and
 # its <id>/ folder) and Codex's sessions/<date>/rollout-*-<id>.jsonl live in the user's home, not in the project, and a
-# conversation continued on another machine had to start a new native session. Proven on the P14s Gen 4 -> laptop:
+# conversation continued on another machine had to start a new native session. Proven on a Linux laptop -> the laptop:
 # both harnesses resumed a session made on the other machine from such a copy.
 SESSIONS_DIR = 'sessions'
 NATIVE_COPIED = ('claude', 'codex')

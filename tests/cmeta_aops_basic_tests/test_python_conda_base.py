@@ -198,7 +198,7 @@ def test_a_venv_python_that_resolves_to_the_base_is_still_the_venv(py, tmp_path,
 def test_update_paths_puts_the_activated_environment_first(py, tmp_path, monkeypatch):
     """A plain request takes the environment activated in the shell - VIRTUAL_ENV, or CONDA_PREFIX of a conda
     environment - before the python cMeta runs on (a uv tool's own venv took precedence over "conda activate ml"
-    on the Mac mini, 2026-11-01); a conda base, which conda init activates in every shell, does not count."""
+    on a Mac, 2026-11-01); a conda base, which conda init activates in every shell, does not count."""
     import sys
     tool = object.__new__(py['CTool'])
     tool.cm = types.SimpleNamespace(debug = False)

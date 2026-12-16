@@ -80,7 +80,7 @@ def headless_docker_config():
     """
     Docker Desktop keeps registry credentials in the OS keychain (macOS) or credential manager (Windows) through
     a credsStore in ~/.docker/config.json, and a session without user interaction - ssh, a service - cannot open
-    it: every pull then fails with "error getting credentials" (the Mac mini over ssh, 2026-10-15). When the
+    it: every pull then fails with "error getting credentials" (a Mac over ssh, 2026-10-15). When the
     store's helper cannot list, the docker commands of this process get a copy of the config without the store
     (DOCKER_CONFIG, removed at exit): anonymous pulls work; a private registry needs a desktop session or a
     DOCKER_CONFIG of your own. Returns the folder set, '' when nothing was needed.
@@ -126,7 +126,7 @@ def headless_docker_config():
         json.dump(cfg, f, indent=2)
     if not os.environ.get('DOCKER_BUILDKIT'):
         # Docker Desktop pulls through its own backend, which asks the store whatever the config says; the
-        # classic builder pulls a public base image anonymously (checked over ssh on the Mac mini, 2026-10-15,
+        # classic builder pulls a public base image anonymously (checked over ssh on a Mac, 2026-10-15,
         # and on a Windows host signed in with an ssh key, 2026-10-16)
         os.environ['DOCKER_BUILDKIT'] = '0'
     # the endpoints (Docker Desktop: desktop-linux) and the CLI plugins (buildx, compose) live next to the config

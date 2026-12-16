@@ -160,7 +160,7 @@ def test_backend_from_compute(ll, compute, uname, backend):
 
 def test_a_cuda_build_must_carry_kernels_for_the_gpu(ll):
     """CUDA 13 dropped Maxwell, Pascal and Volta: a GeForce 940MX (sm_50) with a driver for CUDA 13.0 gets the CUDA 12
-    build, never the CUDA 13.4 one (its run ended with exit 99 on the T470p, 2026-10-30)."""
+    build, never the CUDA 13.4 one (its run ended with exit 99 on an older Linux laptop, 2026-10-30)."""
     sel = ll.select_asset("11324", "linux", "amd64", "cuda", assets=B11324, cuda_driver="13.0", gpu_arch_min=50)
     assert sel["asset"] == "llama-b11324-bin-ubuntu-cuda-12.8-x64.tar.gz", sel
     assert sel["cudart"] == "cudart-llama-b11324-bin-ubuntu-cuda-12.8-x64.tar.gz" and "sm_50" in sel["note"]

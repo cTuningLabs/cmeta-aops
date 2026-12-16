@@ -71,7 +71,7 @@ an activated conda base or venv found by a plain request is still used and exten
 `VIRTUAL_ENV` (a venv's `activate`) or of `CONDA_PREFIX` (`conda activate <env>`) before the Python cMeta
 itself runs on - which, for a cMeta installed as a uv tool, is a venv of its own that used to win: `conda
 activate ml` then `cx program run <p>` ran the program on cMeta's Python, without the environment's packages
-(the Mac mini, 2026-11-01). A conda *base* does not count as activated (`conda init` activates it in every
+(a Mac, 2026-11-01). A conda *base* does not count as activated (`conda init` activates it in every
 shell): it is taken as before, where the PATH puts it. The activated environment's Python is registered as a
 detected one, as above, so later plain requests reuse it.
 

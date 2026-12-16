@@ -116,10 +116,10 @@ def test_evidence_per_version_and_machine(ev):
     records = [verdict("x", "1.1.0", True, "windows"), verdict("x", "1.1.0", True, "linux"),
                verdict("x", "1.2.0", False, "linux", "setup", "No matching version for 1.2.0"),
                verdict("x", "latest", True, "darwin", obtained="1.1.0")]
-    records[1]["host"]["hostname"] = "t470p"
+    records[1]["host"]["hostname"] = "lab-laptop"
 
     table = ev["evidence_of"](records)
-    assert table == {"x": {"1.1.0": {"works": ["darwin", "linux (t470p)", "windows"], "fails": []},
+    assert table == {"x": {"1.1.0": {"works": ["darwin", "linux (lab-laptop)", "windows"], "fails": []},
                            "1.2.0": {"works": [], "fails": ["linux: not available"]}}}
 
 

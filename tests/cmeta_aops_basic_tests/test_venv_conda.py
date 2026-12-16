@@ -67,7 +67,7 @@ def test_a_conda_environment_is_made_by_conda_and_recorded(venv, tmp_path, monke
     t.cm = CM(env_python = py)
     r = t.run(ctx(), conda = True, version = "3.12", conda_packages = "numpy, scipy", channel = "conda-forge", env = {}, timeout = None)
     assert r["return"] == 0, r.get("error")
-    # the prefix quoted as the engine quotes a path with a space (a temp folder under a profile with one: the NucBox)
+    # the prefix quoted as the engine quotes a path with a space (a temp folder under a profile with one: a mini PC)
     q = f'"{prefix}"' if any(c in str(prefix) for c in ' ,+') else str(prefix)
     assert t.cm.cmds == [f"conda create -y -p {q} python=3.12 pip numpy scipy -c conda-forge --override-channels"]
     assert r["env_kind"] == "conda" and r["made_by"] == "conda 26.7.2" and r["path_to_activate_script"] == ""

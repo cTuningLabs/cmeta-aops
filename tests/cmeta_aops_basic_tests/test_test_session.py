@@ -360,7 +360,7 @@ def test_helpers(helpers):
     assert helpers["name_of"]("20261002-1338.ubuntu-npu-xpu") == "20261002/1338.ubuntu-npu-xpu"
     assert helpers["name_of"]("test-session.20261002-1338.x-2") == "20261002/1338.x-2"
     assert helpers["name_of"]("not-an-id") is None and helpers["name_of"]("2026/1338.x") is None
-    assert helpers["tag_of"]("LAB-LENOVO-P14S") == "lab-lenovo-p14s" and helpers["tag_of"]("Self Test") == "self-test"
+    assert helpers["tag_of"]("LAB-LINUX-LAPTOP") == "lab-linux-laptop" and helpers["tag_of"]("Self Test") == "self-test"
 
 
 def test_migrate_the_old_folders(session, cm, tmp_path):

@@ -69,9 +69,9 @@ A new installation takes the release, or the channel `--with.channel=esr|release
 | Machine | Thunderbird | What ran |
 |---|---|---|
 | Windows 11 laptop | 153.7.0 ESR, installed by Mozilla's installer (winget does not link it) | `--status`: up to date (winget `Mozilla.Thunderbird.ESR`); `upgrade`: nothing to do; `--with.channel` kept out |
-| Windows 11 (NucBox) | none | `--status`: winget `Mozilla.Thunderbird` 159.0, Mozilla 160.0 as a note; an install with winget (159.0, found again at that version), removed again |
-| macOS (Mac mini) | none; Mozilla's ESR disk image mounted read-only | `--status`: cask `thunderbird` 160.0; `--tool_path=<the mounted app>`: ESR (from `--version`), cask `thunderbird@esr` 153.7.0, up to date; an install of the cask `thunderbird`, removed again - its check then waited on the quarantined app's `--version`, so the version now comes from `application.ini` (not run again since) |
-| Ubuntu 26.04 (P14s Gen 4), WSL Ubuntu 26.04 | none | `--status`: the snap's `latest/stable` 160.0; an install of the snap (160.0, found again at that version), removed again with the snaps it brought |
+| Windows 11 (a mini PC) | none | `--status`: winget `Mozilla.Thunderbird` 159.0, Mozilla 160.0 as a note; an install with winget (159.0, found again at that version), removed again |
+| macOS (a Mac) | none; Mozilla's ESR disk image mounted read-only | `--status`: cask `thunderbird` 160.0; `--tool_path=<the mounted app>`: ESR (from `--version`), cask `thunderbird@esr` 153.7.0, up to date; an install of the cask `thunderbird`, removed again - its check then waited on the quarantined app's `--version`, so the version now comes from `application.ini` (not run again since) |
+| Ubuntu 26.04 (a Linux laptop), WSL Ubuntu 26.04 | none | `--status`: the snap's `latest/stable` 160.0; an install of the snap (160.0, found again at that version), removed again with the snaps it brought |
 | Debian 12 container | installed by the tool | install (apt); 140.12.0 -> 153.7.0 by `upgrade`; `--upgrade` of a missing one; no-op upgrades |
 | Fedora 44 container | installed by the tool | install (dnf) 158.0; `--upgrade` of a missing one; no-op upgrades |
 

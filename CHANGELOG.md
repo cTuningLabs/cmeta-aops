@@ -15,7 +15,8 @@ All notable changes to cMeta AOps are documented here, newest first.
   sources of the test tasks (C, C++, CUDA, Objective-C++, Go, Rust, Swift) keep theirs.
 - **Neutral names in examples, tests, docs and comments.** The example scripts, the tests, the docs, the comments
   and past entries of this file use made-up repositories, people, machines and devices (`my-repo`, `my.keys`,
-  `alice`, `lab-*` ...) in place of real ones, and neutral technical comments in place of personal notes. Renamed:
+  `alice`, `lab-*` ...) in place of real ones, neutral words for the machines where something was seen (a Linux
+  laptop, a Mac, a mini PC), and neutral technical comments in place of personal notes. Renamed:
   the digit pictures of `dataset/ctuning-image-png-digits` and of `program/model-cnn-ylecun-mnist-pytorch`
   (`digit3.png`, `digit4.png`, `digit9.png`) and `task/get-mlperf-inference-results/test_get_v6.0_from_a_fork.bat`;
   the v6.0 example scripts that clone the MLPerf results from a fork take its owner from `MLPERF_FORK`. Nothing in
@@ -2355,7 +2356,7 @@ All notable changes to cMeta AOps are documented here, newest first.
   ended at once with "No saved session found" (the project's Codex SQLite store travels, the rollout did not). Now
   run-ai keeps a copy of the session's files in `!AI/sessions/<harness>/` after every run and, before a resume, puts the
   copy back where the harness looks on this machine when the session is missing here or went on elsewhere (the copy
-  holds more): the harness resumes it natively. Proven between the laptop and the P14s Gen 4 for both harnesses. A
+  holds more): the harness resumes it natively. Proven between the laptop and a Linux laptop for both harnesses. A
   Codex session is resumed only where its rollout is; the other harnesses go on with the hand-over as before. Tests:
   `test_run_ai_conversations.py`.
 - **run-ai tells the harness where results go**: what the user asks to produce (a document, a message, code, data meant
@@ -2443,7 +2444,7 @@ All notable changes to cMeta AOps are documented here, newest first.
   put the shared system folder (`/usr/lib/x86_64-linux-gnu`, there for OpenSSL) before the folder of the
   `lib-openmp` entry when that folder lay in another LLVM entry than the run's `llvm` - the "default"
   lib-openmp entry had been made with LLVM 22 and served the LLVM 23 builds - so the linker took the
-  distribution's `libomp.so.5` and the program loaded it (the strict-provenance matrix on the P14s Gen 4,
+  distribution's `libomp.so.5` and the program loaded it (the strict-provenance matrix on a Linux laptop,
   2026-11-01: a warning). Now every folder inside cMeta's cache counts as cMeta's for the order of the link
   line and of the run's library path, `lib-openmp` follows the LLVM of the build (`cache_params_use`
   llvm, as tool/clang-cpp: another LLVM gets a lib-openmp entry of its own), and its detection puts the
@@ -2468,7 +2469,7 @@ All notable changes to cMeta AOps are documented here, newest first.
 - **A plain Python request takes the environment activated in the shell first**: the Python of `VIRTUAL_ENV`
   (a venv's `activate`) or of `CONDA_PREFIX` (`conda activate <env>`) comes before the Python cMeta itself runs
   on. For a cMeta installed as a uv tool that Python is a venv of its own, and it used to win: `conda activate ml`
-  then `cx program run <p>` ran the program on cMeta's Python, without the environment's packages (the Mac mini,
+  then `cx program run <p>` ran the program on cMeta's Python, without the environment's packages (a Mac,
   2026-11-01; a cMeta installed into the system Python already took the activated environment, it being first
   on the PATH). A conda base does not count as activated (`conda init` activates it in every shell) and is taken
   as before. Test: `test_update_paths_puts_the_activated_environment_first`; live with a conda environment on
@@ -2486,7 +2487,7 @@ All notable changes to cMeta AOps are documented here, newest first.
   sync does not count them, the verdict stays SUCCESS with the skipped files listed under it. Without listings to
   put back the pair goes to a person, as before. A sync entry may also name the repository's `local:` folder (a
   repository plugged from outside the repositories folder; default `<repos folder>/<name>` as before). Tests:
-  `test_host_sync_locked_files.py`; live on a throwaway pair with the T470p (a byte-range lock here, a file made
+  `test_host_sync_locked_files.py`; live on a throwaway pair with a test machine (a byte-range lock here, a file made
   unreadable there).
 - **`cx host down <wsl host>` is refused while someone has a session open in the distro**: the stop (`wsl -t`) ends
   every process of the distro, a terminal tab included, and Docker Desktop's WSL integration starts the distro again
@@ -3433,7 +3434,7 @@ All notable changes to cMeta AOps are documented here, newest first.
   protector without exporting key contents to cMeta. `managed`, `slurm`, `kubernetes`, `aks` and
   `mpi` profiles select no services by default; controller registration and workload launchers
   remain separate. Includes safe metadata reports and a usage/maintenance guide. Validation:
-  13 focused tests, interactive/quiet Windows CLI checks and read-only NucBox inspection;
+  13 focused tests, interactive/quiet Windows CLI checks and read-only inspection of a mini PC;
   generalized live provisioning and Linux/macOS apply still need disposable-host integration tests.
 
 ## 0.46.0
@@ -4758,7 +4759,7 @@ All notable changes to cMeta AOps are documented here, newest first.
   features of the tool set up in the same call. `target--metal` and `target--xpu` parse the probe that
   runs in each call, and `target--cpu` probes again when its host fingerprint changes. `target--xpu`
   also uses PowerShell CIM instead of `wmic`, which current Windows 11 builds no longer have.
-- **Fix: source builds and `test-vllm` use their own Python venv.** On the P14s, `build-pytorch` reused
+- **Fix: source builds and `test-vllm` use their own Python venv.** On a Linux laptop, `build-pytorch` reused
   the venv `build-vllm` had filled and replaced vLLM's torch 2.13.0 with the 2.14.1 it had built. The
   new torch then failed to import ("undefined symbol: cublasLtGroupedMatrixLayoutCreate"): it was built
   with the CUDA 13.3 toolkit (cuBLAS 13.6), but loaded the pip cuBLAS 13.1 of vLLM's torch. A build

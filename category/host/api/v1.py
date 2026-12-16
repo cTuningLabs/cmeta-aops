@@ -1408,8 +1408,8 @@ def local_system_id():
     """
     The system_id of the OS this process runs on (cached): Linux /etc/machine-id (else /var/lib/dbus/machine-id),
     the macOS IOPlatformUUID, the Windows MachineGuid; '' when there is none (a container without a machine-id).
-    It stays across reboots and renames of the machine - a hostname does not (the Mac mini: Mac, Grigoris-Mac-mini,
-    Mac-001, Mac.lan) - and it is one per OS installation (a WSL distro has its own).
+    It stays across reboots and renames of the machine - a hostname does not (a Mac: Mac, Alices-Mac,
+    Mac-2, Mac.lan) - and it is one per OS installation (a WSL distro has its own).
     """
     global _LOCAL_SYSTEM_ID
     if _LOCAL_SYSTEM_ID is not None:
@@ -1639,7 +1639,7 @@ class Category(InitCategory):
         is observed only.
 
             cx host probe                    # the whole fleet, hosts that are down are skipped and reported
-            cx host probe lab-mac-mini-macos # one host: being down is an error
+            cx host probe lab-mac-macos      # one host: being down is an error
         """
 
         con = ctx['control'].get('con', False)
@@ -1871,7 +1871,7 @@ class Category(InitCategory):
         """
         Open an interactive shell on a host: ssh, wsl.exe -d, docker exec -it, adb shell.
 
-            cx host ssh lab-mac-mini-macos               (also: cx host shell / login)
+            cx host ssh lab-mac-macos                    (also: cx host shell / login)
             cx host ssh lab-thinkpad-ubuntu --x11       # a remote GUI program shows up here
             cx host ssh lab-thinkpad-ubuntu --forward=1455   # a login page the host serves on localhost:1455 opens in this browser
             cx host ssh lab-thinkpad-ubuntu --screen         # create/reconnect cx-host; SSH may disconnect
@@ -3355,7 +3355,7 @@ class Category(InitCategory):
 
             cx host push lab-thinkpad-ubuntu ctuninglabs@cmeta-aops --dirs=task/run-ai/,tool/agy/
             cx host push lab-laptop-ubuntu ctuninglabs@cmeta-aops --dirs=task/run-ai/ --dry_run
-            cx host push lab-mac-mini-macos D:\\tmp\\check.sh --to=/Users/user/cmeta-tests/check.sh
+            cx host push lab-mac-macos D:\\tmp\\check.sh --to=/Users/user/cmeta-tests/check.sh
             cx host push lab-laptop-ubuntu my-repo --artifacts="work::2026*;my.project::x/!AI"
             cx host push lab-laptop-ubuntu my-secrets --artifacts="secret::git-work-without-pass" --secrets
 
@@ -3523,8 +3523,8 @@ class Category(InitCategory):
         of a run there (verdicts, logs, records). A folder's files go into --to with their sub-folders, a file
         goes into --to; nothing here is deleted. rclone is set up when missing (-q: without asking).
 
-            cx host pull lab-laptop-ubuntu cmeta-tests/20261014-1407-versions/work --to=D:\\runs\\t470p -q
-            cx host pull lab-mac-mini-macos cmeta-tests/20261014-1407-versions/work --files=*.jsonl --to=D:\\runs\\mac
+            cx host pull lab-laptop-ubuntu cmeta-tests/20261014-1407-versions/work --to=D:\\runs\\laptop -q
+            cx host pull lab-mac-macos cmeta-tests/20261014-1407-versions/work --files=*.jsonl --to=D:\\runs\\mac
         """
 
         con = ctx['control'].get('con', False)
@@ -6058,7 +6058,7 @@ class Category(InitCategory):
                     # "uv tool install ... --force", not "uv tool upgrade": a tool installed with an exact
                     # version pin (cmeta==0.32.5) is never upgraded by the latter - it only prints a hint.
                     # The extras of the existing install ([server] for a cserver host) must be repeated, or
-                    # the reinstall silently drops them (seen 2026-10-06: cserver gone on the P14s Gen 4):
+                    # the reinstall silently drops them (seen 2026-10-06: cserver gone on a Linux laptop):
                     # declared as "cmeta: extras: [server]", else read from uv's receipt of the tool.
                     extras = cm.get('extras')
                     if extras:
@@ -9773,7 +9773,7 @@ class Category(InitCategory):
         After a sync that moved files: the repository rescanned on the host ("cx repo reindex" there, plugged the
         first time - after a two-way sync only when a meta file changed on that side) and, after a two-way sync,
         here too (what came back) - so a new artifact is found at once on both sides. Without it a synced work
-        item stayed invisible until a reindex by hand (the P14s, 2026-10-26).
+        item stayed invisible until a reindex by hand (a Linux laptop, 2026-10-26).
         """
         if on_host:
             changed = self._sync_changed_meta(h, entry, 2) if method == 'bisync' else None
