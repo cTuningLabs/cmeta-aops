@@ -383,7 +383,7 @@ The framework's own documentation, in the public
 | [`docs/error-handling.md`](https://github.com/cTuningLabs/cmeta/blob/main/docs/error-handling.md) | The full error contract: return codes, `catch_error`, soft errors, CLI/CI handling in bash/batch/PowerShell, debugging in VS Code / Visual Studio / PyCharm. |
 | [`docs/using-cmeta.md`](https://github.com/cTuningLabs/cmeta/blob/main/docs/using-cmeta.md) | End-to-end walkthrough: mental model, artifacts from Python and CLI, `alias`/UID resolution, the repo model, `_cmr.yaml`, configuration, adding categories and artifacts, the fast index. |
 | [`docs/configuration.md`](https://github.com/cTuningLabs/cmeta/blob/main/docs/configuration.md) | Working with `config` artifacts. |
-| [`docs/cplatform.md`](https://github.com/cTuningLabs/cmeta/blob/main/docs/cplatform.md) | Connecting to the cTuning.ai platform and testing its API. |
+| [`docs/ctuning-ai.md`](https://github.com/cTuningLabs/cmeta/blob/main/docs/ctuning-ai.md) | Connecting to the cTuning.ai platform and testing its API. |
 | [`AGENTS.md`](https://github.com/cTuningLabs/cmeta/blob/main/AGENTS.md) | Framework brief for AI agents: `access()` dispatch, `ctx`, resolution, reindexing, command naming, the `{'return':0}` contract. |
 
 The engine also ships Claude Code skills under `.claude/skills/` —
