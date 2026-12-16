@@ -77,7 +77,7 @@ def test_a_block_of_another_tool_is_left_as_it_is(cm, tmp_path):
 
 
 def test_overlap_and_filtered_nested_home(cm, tmp_path):
-    nested = tmp_path / 'a/repos/fgg/project/CMETA'
+    nested = tmp_path / 'a/repos/my-repo/project/CMETA'
     name = definition(cm, tmp_path, destination={'path': str(nested)})
     assert run(cm, name)['return'] != 0
     name = definition(cm, tmp_path, destination={'path': str(nested)}, repos=['local'])

@@ -28,7 +28,7 @@
   function stored(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function store(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private mode */ } }
 
-  // the theme: inside the cPlatform's shell the shell's (it may switch without a reload; no switch of our own); on a
+  // the theme: inside the cTuning.ai shell the shell's (it may switch without a reload; no switch of our own); on a
   // cMeta server the one theme of its pages (cmeta.theme in this browser), this page's switch, followed when another
   // page (another tab) changes it; else the server's (?dark=1)
   function setDark(dark) {

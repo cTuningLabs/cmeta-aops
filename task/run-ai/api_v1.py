@@ -2747,7 +2747,7 @@ class CTask(InitCTask):
         # actually used"): the tool's own login, or a gateway - its address, where it passes the traffic on, who pays
         gateway_line = self._gateway_line(hk, gateway_name, gateway_how)
         if gateway_name != 'login' and hk == 'claude' and not self._gateway_own_login(gateway_name):
-            notes.append('the claude.ai connectors (HubSpot, Microsoft 365, ...) are unavailable in a gateway session - -ln for a login session')
+            notes.append('the claude.ai connectors (a CRM, Microsoft 365, ...) are unavailable in a gateway session - -ln for a login session')
 
         # how long the provider is asked to keep the prompt cache of this conversation: the flag; else, on a key -
         # where a harness asks for the short lifetime by itself - this machine's default; else the harness decides

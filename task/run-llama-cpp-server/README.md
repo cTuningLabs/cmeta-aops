@@ -31,7 +31,7 @@ cxai --gateway=llama-cpp-local "..."                                  # Claude C
   (16384)"), so a smaller window stops it before the first answer; the KV cache grows with it (a few GB at 32k).
 - **Which harness works with which model** depends on the model's tool calling: Claude Code and Codex send large
   tool sets; a model of eight billion parameters follows them slowly and sometimes badly, OpenCode is the forgiving
-  one. The matrix of 2026-10-25 is in the fgg work item of the AI gateway.
+  one. The matrix of 2026-10-25 is kept outside this repository.
 - `--host=0.0.0.0` serves other machines (a remote gateway artifact then names this host's address); there is no key,
   so only on a private network.
 

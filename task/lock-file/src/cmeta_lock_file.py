@@ -237,7 +237,7 @@ class Engine:
     @staticmethod
     def lock_for(status):
         """(the default key to lock FOR, what says it) from an answer of status(): protection_lock_for of the default
-        config, which `cx protection.key lock_for <key>` writes as alias,UID (2026-12-14, D454) - under the name the
+        config, which `cx protection.key lock_for <key>` writes as alias,UID (2026-12-14) - under the name the
         key has today when it was renamed since (the engine's lock_for_now). ('', '') when none is said, or with an
         engine that does not know it: then a lock with no --key is for who I am, as before."""
         name = str(status.get('lock_for_now') or status.get('lock_for') or '').strip()

@@ -1544,7 +1544,7 @@ class Category(InitCategory):
                                         ii['ctx'] = ctx
 
                                         r = self.cm.access(ii)
-                                        # FGG: Note that if something goes wrong with detection of the version,
+                                        # Note that if something goes wrong with detection of the version,
                                         # the command will fail, but we should not fail and quit here but continue working ...
                                         # I also added error 32 if we didn't detect tool or there was some fail.
                                         # We may want to improve this functionality based on convenience...

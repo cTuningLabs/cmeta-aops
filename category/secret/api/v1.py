@@ -391,10 +391,10 @@ class Category(InitCategory):
         """
         The secret that holds a copy of a file named by a reference into another artifact, and the copy's path:
         the secret whose files.from is the file's folder and whose files.names list the file, imported into its
-        files/. A host's "key: fgg.crypt::ssh-x/2026/id_ed25519" is found this way on a machine that has the secret
-        and not the fgg.crypt artifact (another orchestrator). Prints the secret and the path - never a value.
+        files/. A host's "key: my.keys::ssh-x/2026/id_ed25519" is found this way on a machine that has the secret
+        and not the my.keys artifact (another orchestrator). Prints the secret and the path - never a value.
 
-            cx secret which fgg.crypt::ssh-universal4-without-pass/20250130-without-pass/id_ed25519_fgg_universal4
+            cx secret which my.keys::ssh-lab/2025/id_ed25519_lab
         """
         ref = str(arg1 or '').replace('\\', '/').strip()
         if '::' not in ref or '/' not in ref.split('::', 1)[1]:

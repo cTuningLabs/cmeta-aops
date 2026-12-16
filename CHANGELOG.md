@@ -3,6 +3,13 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.91.0.1)
+- **Neutral names in examples, tests, docs and comments.** The example scripts, the tests, the docs, the comments
+  and past entries of this file use made-up repositories, people, machines and devices (`my-repo`, `my.keys`,
+  `alice`, `lab-*` ...) in place of real ones, and neutral technical comments in place of personal notes. Renamed:
+  the digit pictures of `dataset/ctuning-image-png-digits` and of `program/model-cnn-ylecun-mnist-pytorch`
+  (`digit3.png`, `digit4.png`, `digit9.png`) and `task/get-mlperf-inference-results/test_get_v6.0_from_a_fork.bat`;
+  the v6.0 example scripts that clone the MLPerf results from a fork take its owner from `MLPERF_FORK`. Nothing in
+  behaviour changes.
 - **task: the files of a run no longer keep the values of the environment, and never a secret.** A context holds the
   environment of the process that ran a task - the host task's `os_env`, the `cur_env` of every command - and the task
   engine wrote it whole, values included, into every cache entry (`cmeta-task-cached-ctx.json`), into what `--save`
@@ -1596,8 +1603,8 @@ All notable changes to cMeta AOps are documented here, newest first.
   the repositories they read and never the names of the others; an administrator of the host
   (`misc.sensitivity_admin`) sees all of them; without a scope the list is shown only to the server's own machine, a
   browser past its password, or an administrator; the write column only where the engine limits writes (a site that
-  keeps its own write rules passes none). It follows the shared theme and the cPlatform shell. Needs cMeta 0.44 for
-  the live lesson; older engines get a sentence.
+  keeps its own write rules passes none). It follows the shared theme and the cTuning.ai site's shell. Needs cMeta
+  0.44 for the live lesson; older engines get a sentence.
 
 ## 0.74.0
 - **A terminal that keeps its history asks the harnesses for their inline modes: `CMETA_NO_ALT_SCREEN`.** A harness
@@ -2416,7 +2423,7 @@ All notable changes to cMeta AOps are documented here, newest first.
   Tests: `test_framework_probes_use_the_runs_python`, `test_framework_report_checks`.
 
 ## 0.61.3
-- **The suite passes under a Windows profile with a space in its name** (the NucBox, `C:\Users\Grigori Fursin`,
+- **The suite passes under a Windows profile with a space in its name** (a mini PC, `C:\Users\Alice Example`,
   with its temp folder under it): four tests had assumed a path without spaces - two expected the program's
   CMake variables unquoted where the engine quotes such a path (and their stand-in engine quoted an already
   quoted path again, which the engine's `quote_path` never does), one the conda prefix unquoted, and one ran a
@@ -2690,7 +2697,7 @@ All notable changes to cMeta AOps are documented here, newest first.
 - **A login run is a login run:** `run-claude` with the login (the flag, a project's `ai_gateway: login`, the config)
   drops the gateway variables inherited from the parent process (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
   `ANTHROPIC_BASE_URL`, `ANTHROPIC_CUSTOM_HEADERS`) before starting Claude Code: an import launched from a session that
-  runs through a company gateway (the HubSpot and Teams fetches, 2026-10-27) found the claude.ai connectors switched
+  runs through an organisation's gateway (CRM and Teams fetches, 2026-10-27) found the claude.ai connectors switched
   off ("ANTHROPIC_API_KEY ... takes precedence over your claude.ai login"); it says which variables it dropped.
 - **A stopped website lets its port go:** `__run_server.sh --stop` (manage-cmeta-project `kill_tree`) ends with
   SIGKILL any process of the server's tree that is still alive after the SIGTERM and the wait - the worker processes
@@ -2886,7 +2893,7 @@ All notable changes to cMeta AOps are documented here, newest first.
   engine's `--on=<host> --on_detach` starts a run on another machine that outlives this one.
 - **host: a partial repository (`artifacts:`):** a repository too big to copy travels as a selection of its
   artifacts, two-way like any other: `artifacts:` in its sync entry (or `--artifacts="a;b"` on a push) takes cRef
-  patterns - `fgg.project::cMeta/!AI` (a path inside an artifact, with its `_cmeta` and `_desc`), `work::2026*` (a
+  patterns - `my.project::cMeta/!AI` (a path inside an artifact, with its `_cmeta` and `_desc`), `work::2026*` (a
   folder glob through the category's shard folders, so an artifact made later on either side is in it). The
   repository's `_cmr.yaml` and the definitions of the categories it holds itself come along (not those of a
   repository nested in its folder), and the first sync or push plugs it on the host. A filtered bisync is kept safe:
@@ -2894,7 +2901,7 @@ All notable changes to cMeta AOps are documented here, newest first.
   `--resync`. `PARTIAL.md` at the root of the host's copy says what it holds, from where and since when. A partial
   repository is never pushed whole.
 - **host: the keys of another orchestrator, and a repository of secrets:** a host key named by a reference whose
-  artifact is not on this machine (`key: fgg.crypt::ssh-x/2026/id_ed25519` on a second orchestrator) is the copy a
+  artifact is not on this machine (`key: my.keys::ssh-x/2026/id_ed25519` on a second orchestrator) is the copy a
   `secret` artifact holds (its `files.from` and `files.names`), before the old fallback to `~/.ssh/<name>`, which now
   warns. A repository with `secrets: true` is never synced; `cx host push <host> <repo> --artifacts="secret::a;..."
   --secrets` sends the secrets a host needs, by name, into a folder only its user can read, plugs it and runs
@@ -3816,7 +3823,7 @@ All notable changes to cMeta AOps are documented here, newest first.
   administrator rights, nothing registered, nothing on the PATH. The version is conda's own (`--version=26.7.2`
   = Miniforge 26.7.2-0); `--versions` lists the releases. The usual folders of Miniforge, Miniconda and Anaconda
   are searched first. On Windows the installer refuses a destination holding `!`, `%`, `^`, `&`, `;`, `=` or `,`
-  (a cMeta home such as `D:\!FGG_Repos`): the installation then goes to `%LOCALAPPDATA%\cmeta\tools\conda`.
+  (a cMeta home such as `D:\!My_Repos`): the installation then goes to `%LOCALAPPDATA%\cmeta\tools\conda`.
 - **A conda environment as the Python of a request: `--use.python.with.conda`.** The `venv` task has `--conda`: a
   conda environment in `.conda-env` of the python entry (or of the request's venv path) instead of a uv venv, made
   by the conda cMeta set up (`tool/conda`) with `conda create -y -p ... python[=<version>] pip`

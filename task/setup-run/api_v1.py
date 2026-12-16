@@ -588,7 +588,7 @@ class CTask(InitCTask):
                 if uname == 'windows':
                     run_time_cmds.append(f'{wpr} -stop tmp-cmeta-wpr.etl')
 
-#                    FGG: To be improved if needed - currently the profile is not exporting functions
+#                    To be improved if needed - currently the profile is not exporting functions
 #                    wpae = self.cm.q(os.path.join(x, 'wpaexporter'))
 #                    run_time_cmds.append(f'{wpae} -i tmp-cmeta-wpr.etl -profile wpa-profile-cpu-usage.wpaProfile -symbols -outputfolder out')
 

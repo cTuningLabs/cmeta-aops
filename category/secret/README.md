@@ -219,9 +219,9 @@ cm.access({'category': 'secret', 'command': 'call', 'arg1': <alias>, 'func': f})
 ## On another machine: a copy of the keys a host references
 
 A host artifact names its ssh key by a reference into a private repository that stays on the first machine
-(`key: fgg.crypt::ssh-x/2026/id_ed25519`). A secret whose `files.from` is that folder (`fgg.crypt::ssh-x/2026`) and
+(`key: my.keys::ssh-x/2026/id_ed25519`). A secret whose `files.from` is that folder (`my.keys::ssh-x/2026`) and
 whose `files.names` list the file holds a copy of it once imported; on a machine that has the secret and not the
-private repository, `cx secret which fgg.crypt::ssh-x/2026/id_ed25519` names that copy, and `cx host` uses it.
+private repository, `cx secret which my.keys::ssh-x/2026/id_ed25519` names that copy, and `cx host` uses it.
 The secrets a second orchestrator needs go there once, by name:
 
 ```

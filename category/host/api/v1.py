@@ -1944,7 +1944,7 @@ class Category(InitCategory):
         "cx task run run-openssh --host=<host>" allows: a machine serves the fleet with the key the fleet reaches it with.
 
             cx host key lab-laptop-ubuntu
-            cx host key fgg.crypt::ssh-x/2026/id_ed25519
+            cx host key my.keys::ssh-x/2026/id_ed25519
         """
 
         con = ctx['control'].get('con', False)
@@ -3336,7 +3336,7 @@ class Category(InitCategory):
         arg1=None,          # host alias
         arg2=None,          # a repository name from the host's sync list, a repository registered here (its alias), or a local path (then --to)
         dirs=None,          # only these directories/files of it (comma-separated, relative, "task/run-ai/")
-        artifacts=None,     # only these artifacts: cRef patterns separated by ";" ("work::2026*;fgg.project::cMeta/!AI"); a partial repository's own by default
+        artifacts=None,     # only these artifacts: cRef patterns separated by ";" ("work::2026*;my.project::cMeta/!AI"); a partial repository's own by default
         to=None,            # remote path (required for a local path; default for a repository: its remote)
         dry_run=False,      # show what would be copied, copy nothing
         delete=False,       # rclone sync instead of copy: also delete remote files missing locally (within --dirs)
@@ -7237,7 +7237,7 @@ class Category(InitCategory):
 
         # A host kept in an archive repository ("archive: true" in its _cmr.yaml - a machine given back or deleted,
         # moved there with "cx host move <host> <archive repo>:") is out of every fleet selection, listing and page;
-        # named exactly, it is still found (2026-11-02, the user's deleted Scaleway VM in fgg-arc)
+        # named exactly, it is still found (2026-11-02, a deleted cloud VM in an archive repository)
         exact = arg1 is not None and not any(c in str(arg1) for c in '*?')
 
         hosts = []
@@ -9070,8 +9070,8 @@ class Category(InitCategory):
         The anchored rclone whitelist of a partial repository from its artifact patterns,
         "<category>::<artifact>[/<path inside>]" - cRefs whose aliases compare without case, with * and ? as wildcards:
 
-            fgg.project::cMeta/!AI      that artifact's !AI folder, and its _cmeta and _desc
-            fgg.project::cmeta-aops     the whole artifact (it must exist here)
+            my.project::cMeta/!AI       that artifact's !AI folder, and its _cmeta and _desc
+            my.project::cmeta-aops      the whole artifact (it must exist here)
             work::2026*                 every artifact of the category whose alias starts with 2026 - a folder glob
                                         through the category's shard folders, so an artifact made later on either
                                         side is in it and the rules do not change between runs

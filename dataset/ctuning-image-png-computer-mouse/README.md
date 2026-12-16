@@ -1,2 +1,2 @@
-﻿Grigori Fursin's computer mouse.
+﻿A computer mouse.
 

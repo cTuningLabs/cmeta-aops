@@ -1,2 +1,2 @@
-﻿Grigori Fursin's drawn digits to test MNIST.
+﻿Hand-drawn digits to test MNIST.
 

@@ -123,7 +123,7 @@ transfers: 4
   `/local/config/default/**` instead.
 * Endpoint selections must not overlap. A nested CMETA home is supported when
   the selected directories are disjoint, e.g. only the parent home's `local`
-  repository and a project home beneath its unselected `fgg` repository.
+  repository and a project home beneath its unselected `my-repo` repository.
 
 The task always excludes its reserved `sync--*` state directories and
 `.cmeta-sync*` locks/backups. Other exclusions are explicit in the definition;

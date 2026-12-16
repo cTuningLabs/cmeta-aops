@@ -12,22 +12,22 @@ import pytest
 
 ROOTS = (r'D:\work\repos\personal', r'D:\work\sites\copy\repos\personal')
 
-# a real run of 2026-11-11 (the names made generic): the first statistics block during the run, the conflict lines,
-# the final block
-REAL_RUN = r"""
+# a made-up run in the shape of an rclone bisync log: the first statistics block during the run, the conflict
+# lines, the final block
+A_RUN = r"""
 2026/11/11 20:03:08 INFO  : Path1:  180 changes:  147 new,   33 modified,    0 deleted
 2026/11/11 20:03:08 INFO  : Path2:  106 changes:   10 new,   22 modified,   74 deleted
 2026/11/11 20:03:08 INFO  : Checking potential conflicts...
 2026/11/11 20:03:08 INFO  : Finished checking the potential conflicts. %!s(<nil>)
-2026/11/11 20:03:08 NOTICE: - WARNING           New or changed in both paths                - category/cserver.track-food/api/v1.py
-2026/11/11 20:03:08 INFO  : category/cserver.track-food/api/v1.py: Files are equal but will copy anyway to update modtime (will not rename)
-2026/11/11 20:03:08 NOTICE: - WARNING           New or changed in both paths                - category/cserver.track-food/files/js/food.js
-2026/11/11 20:03:08 INFO  : - Path1             Renaming Path1 copy                         - D:\work\repos\personal\category/cserver.track-food/files/js/food.js.conflict1
-2026/11/11 20:03:08 INFO  : category/cserver.track-food/files/js/food.js: Moved (server-side) to: category/cserver.track-food/files/js/food.js.conflict1
-2026/11/11 20:03:08 INFO  : - Path2             Renaming Path2 copy                         - D:\work\sites\copy\repos\personal\category/cserver.track-food/files/js/food.js.conflict2
-2026/11/11 20:03:08 INFO  : category/cserver.track-food/files/js/food.js: Moved (server-side) to: category/cserver.track-food/files/js/food.js.conflict2
-2026/11/11 20:03:08 INFO  : category/cserver.track-food/files/js/food.js.conflict2: Copied (new)
-2026/11/11 20:03:08 INFO  : category/cserver.track-food/files/js/food.js.conflict1: Copied (new)
+2026/11/11 20:03:08 NOTICE: - WARNING           New or changed in both paths                - category/example.category/api/v1.py
+2026/11/11 20:03:08 INFO  : category/example.category/api/v1.py: Files are equal but will copy anyway to update modtime (will not rename)
+2026/11/11 20:03:08 NOTICE: - WARNING           New or changed in both paths                - category/example.category/files/js/page.js
+2026/11/11 20:03:08 INFO  : - Path1             Renaming Path1 copy                         - D:\work\repos\personal\category/example.category/files/js/page.js.conflict1
+2026/11/11 20:03:08 INFO  : category/example.category/files/js/page.js: Moved (server-side) to: category/example.category/files/js/page.js.conflict1
+2026/11/11 20:03:08 INFO  : - Path2             Renaming Path2 copy                         - D:\work\sites\copy\repos\personal\category/example.category/files/js/page.js.conflict2
+2026/11/11 20:03:08 INFO  : category/example.category/files/js/page.js: Moved (server-side) to: category/example.category/files/js/page.js.conflict2
+2026/11/11 20:03:08 INFO  : category/example.category/files/js/page.js.conflict2: Copied (new)
+2026/11/11 20:03:08 INFO  : category/example.category/files/js/page.js.conflict1: Copied (new)
 2026/11/11 20:03:08 INFO  : team.link/Search: Removing directory
 2026/11/11 20:03:08 INFO  :
 Transferred:   	    1.000 MiB / 1.559 MiB, 64%, 0 B/s, ETA -
@@ -54,12 +54,12 @@ def sync(task_namespace):
     return types.SimpleNamespace(**task_namespace('sync'))
 
 
-def test_the_summary_of_a_real_run_with_a_conflict(sync):
-    s = sync.run_summary(REAL_RUN, ROOTS)
+def test_the_summary_of_a_run_with_a_conflict(sync):
+    s = sync.run_summary(A_RUN, ROOTS)
     assert s['files'] == 186 and s['bytes'] == '1.6 MB' and s['deleted'] == 74 and s['errors'] == 0   # 1000-based (2026-11-12)
-    assert s['conflicts'] == [{'file': 'category/cserver.track-food/files/js/food.js',
-                               'copies': ['category/cserver.track-food/files/js/food.js.conflict1',
-                                          'category/cserver.track-food/files/js/food.js.conflict2']}]
+    assert s['conflicts'] == [{'file': 'category/example.category/files/js/page.js',
+                               'copies': ['category/example.category/files/js/page.js.conflict1',
+                                          'category/example.category/files/js/page.js.conflict2']}]
 
 
 def test_a_dry_run_names_the_conflict_and_skips_equal_files(sync):
@@ -91,10 +91,10 @@ def test_the_banner_and_the_words_of_the_conflicts(sync):
     assert lines[0] == '=' * 100 and lines[-1] == '=' * 100 and len(lines) == 10
     assert '#' in lines[1] and lines[-3] == '  STATUS: CONFLICTS - one' and lines[-2] == '  two'
     assert len(sync.banner('SUCCESS!', 'x').splitlines()) == 9
-    s = sync.run_summary(REAL_RUN, ROOTS)
+    s = sync.run_summary(A_RUN, ROOTS)
     t = sync.conflicts_text(s, ('the source ...work/repos/personal', 'the destination on my-vm'))
     assert t.startswith('CONFLICTS: 1 file changed on BOTH sides') and '.conflict1 (the source ...work/repos/personal)' in t
-    assert '    category/cserver.track-food/files/js/food.js' in t.split(' | ') and 'run the sync again' in t
+    assert '    category/example.category/files/js/page.js' in t.split(' | ') and 'run the sync again' in t
 
 
 def test_a_carried_conflict_copy_alone_is_no_new_conflict(sync):
@@ -220,7 +220,7 @@ def test_the_newer_copy_keeps_the_name_and_the_verdict_says_whose_it_is(sync):
     assert t[3].startswith('look at each kept copy') and 'the name itself is gone' not in ' | '.join(t)
 
     # the same time on both sides: no newer copy, both renamed as before - said apart when a run has both kinds
-    both = sync.run_summary(NEWER_RUN + REAL_RUN, ROOTS)
+    both = sync.run_summary(NEWER_RUN + A_RUN, ROOTS)
     t = sync.conflicts_text(both, ('here', 'there'))
     assert t.startswith('CONFLICTS: 3 files changed on BOTH sides since the last run | 2 with a newer copy')
     assert '1 with the same time on both sides, no newer copy - kept as .conflict1 (here) and .conflict2 (there)' in t

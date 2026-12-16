@@ -279,7 +279,7 @@ class CTask(InitCTask):
 
         tar_path = ctx['tasks']['global']['tar']['qpath']
 
-# FGG: should not make such default since can break logic in related tasks
+# Note: should not make such default since can break logic in related tasks
 #        if not directory:
 #            directory = 'content'
 

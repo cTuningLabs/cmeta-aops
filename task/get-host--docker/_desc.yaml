@@ -13,7 +13,7 @@ authors: Grigori Fursin
 #   cx task run get-host--docker ubuntu --arch=arm64                # --platform linux/arm64 (emulated on an x86 engine)
 #   cx task run get-host--docker ubuntu --instance=my-test          # the instance's name; default:
 #                                                                   # <this host>-<engine>-<template>-<os_version>[-<compute>][-<arch>]
-#   cx task run get-host--docker ubuntu --repos=ctuninglabs@cmeta-aops,fgg-hosts   # mounted inside (default: ctuninglabs@cmeta-aops)
+#   cx task run get-host--docker ubuntu --repos=ctuninglabs@cmeta-aops,my-hosts   # mounted inside (default: ctuninglabs@cmeta-aops)
 #   cx task run get-host--docker ubuntu --new_host                  # another instance of the same place (-2, -3 ...)
 #   cx task run get-host--docker ubuntu --engine=podman
 #   cx task run get-host--docker ubuntu --instance=node-1 --network=lab  # on a network of the engine: instances reach each other by name

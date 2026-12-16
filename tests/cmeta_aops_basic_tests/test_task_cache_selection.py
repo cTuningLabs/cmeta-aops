@@ -28,7 +28,7 @@ TASK_KEYS = 'test-cache-order-keys'    # a task with `sort_keys` of its own, as 
 RESULT = 'cmeta-task-cached-result.json'
 CONST = {'compute': ['cpu']}           # the constant match parameter the synthetic tasks add
 
-TASK_DESC = '''authors: Grigori Fursin
+TASK_DESC = '''authors: cMeta tests
 
 cache: True
 
@@ -37,7 +37,7 @@ cache_params:
   - "@version"
 '''
 
-TASK_KEYS_DESC = '''authors: Grigori Fursin
+TASK_KEYS_DESC = '''authors: cMeta tests
 
 cache: True
 

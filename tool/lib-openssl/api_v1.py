@@ -317,7 +317,7 @@ class CTool(InitCTool):
                  'qroot': self.cm.q(path_home),
              }
 
-             # FGG: bin is only needed on Windows for DLLs ...
+             # Note: bin is only needed on Windows for DLLs ...
              if uname == 'windows' and os.path.isdir(path_bin):
                  paths['dynamic_lib'] = path_bin
                  paths['qdynamic_lib'] = self.cm.q(path_bin)

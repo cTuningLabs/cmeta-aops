@@ -74,12 +74,12 @@ def test_flag_values_and_the_generator_record(hermes):
 # ---------------------------------------------------------------------------------------------- run-ai's adapters
 LIST = """Title                        Workspace          Last Active   ID
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
-Reply with exactly one wor   fursin             just now      20261007_164925_b9a55e
-Run the shell command: ech   fursin             just now      20261007_164916_280b35
-x                            fursin             6m ago        20261007_164229_0fdf2d
+Reply with exactly one wor   alice              just now      20261007_164925_b9a55e
+Run the shell command: ech   alice              just now      20261007_164916_280b35
+x                            alice              6m ago        20261007_164229_0fdf2d
 """
 
-EXPORT = {"id": "20261007_164916_280b35", "source": "oneshot", "model": "qwen2.5:0.5b", "cwd": "/home/fursin",
+EXPORT = {"id": "20261007_164916_280b35", "source": "oneshot", "model": "qwen2.5:0.5b", "cwd": "/home/alice",
           "messages": [
               {"role": "user", "content": "Run the shell command: echo hello-from-tool.", "timestamp": "2026-10-07T16:49:16.682224Z", "tool_calls": None},
               {"role": "assistant", "content": "hello-from-tool", "timestamp": "2026-10-07T16:49:18.864388Z",

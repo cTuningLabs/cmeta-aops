@@ -150,7 +150,7 @@ class Category(InitCategory):
         ctx,  # Execution context dictionary with category, command, and control data.
         urls,  # The host's URLs: url (this page), url_files (files/ of this category), url_server.
         query = {},  # GET and POST parameters (?lesson=N opens a lesson).
-        misc = {},  # Session bits: theme, ctuning_server (cPlatform), client_local / password_gate (the engine's
+        misc = {},  # Session bits: theme, ctuning_server (cTuning.ai), client_local / password_gate (the engine's
                     # cserver), sensitivity_admin (a host's owners and admins see every repository in the live lesson).
     ):
         """

@@ -114,7 +114,7 @@ def test_the_lesson_the_theme_and_the_host(cm):
     assert '"lesson": 8' in page(cm, lesson = '99')['html_meta']['html']           # clamped
     assert '"lesson": 1' in page(cm, lesson = 'x')['html_meta']['html']
     body = page(cm, misc = {'ctuning_server': True, 'theme': 'dark'})['html_meta']['html']
-    assert '"hosted": true' in body and '"dark_mode": true' in body             # the cPlatform's shell and its theme
+    assert '"hosted": true' in body and '"dark_mode": true' in body             # the cTuning.ai shell and its theme
     assert '"dark_mode": true' in page(cm, dark = '1')['html_meta']['html']
 
 

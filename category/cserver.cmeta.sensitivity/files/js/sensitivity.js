@@ -23,7 +23,7 @@
   function store(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private mode */ } }
 
   // ------------------------------------------------------------------ the theme and the size
-  // inside the cPlatform's shell the shell's theme (it may switch without a reload; no switch of our own); on a cMeta
+  // inside the cTuning.ai shell the shell's theme (it may switch without a reload; no switch of our own); on a cMeta
   // server the one theme of its pages (cmeta.theme), this page's switch, followed when another tab changes it
   function paintLabels() {
     var dark = root.classList.contains('dark');

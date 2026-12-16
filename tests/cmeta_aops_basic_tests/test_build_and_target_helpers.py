@@ -200,12 +200,12 @@ def cpu():
                      ["from task_c36be4b9314a45e0.api.ctask import InitCTask", "from . import logic"])
 
 
-FP = {"node": "fgg-ThinkPad-P14s-Gen-4", "machine": "x86_64", "cpus": 16}
+FP = {"node": "lab-ThinkPad-P14s-Gen-4", "machine": "x86_64", "cpus": 16}
 
 
 @pytest.mark.parametrize("result, stale", [
     ({"host": dict(FP), "features": {"logical_cpu_count": 16}}, False),
-    ({"host": dict(FP, node = "FGG-LENOVO-P14S"), "features": {"logical_cpu_count": 16}}, True),
+    ({"host": dict(FP, node = "LAB-LENOVO-P14S"), "features": {"logical_cpu_count": 16}}, True),
     ({"host": dict(FP, cpus = 4), "features": {"logical_cpu_count": 4}}, True),
     ({"features": {"logical_cpu_count": 16}}, False),   # an entry from before the fingerprint
     ({"features": {"logical_cpu_count": 4}}, True),

@@ -561,7 +561,7 @@ def test_a_marker_names_the_folders_its_run_may_write(tmp_path):
     """The project and the !AI of the artifacts the run uses: a two-way sync leaves them out while the run lives
     (cx host sync reads "areas"; a marker without them, of an older run-ai, stands for its own project)."""
     log = tmp_path / "work" / "item" / "!AI" / "log"
-    project, used = str(tmp_path / "work" / "item"), str(tmp_path / "fgg.project" / "cmeta-aops" / "!AI")
+    project, used = str(tmp_path / "work" / "item"), str(tmp_path / "my.project" / "cmeta-aops" / "!AI")
     mine = C.write_running(str(log), "20261117-144547", "20261117-144547", "claude", project = project, areas = [project, used, ""])
     data = json.loads(pathlib.Path(mine).read_text(encoding = "utf-8"))
     assert data["project"] == project and data["areas"] == [project, used]

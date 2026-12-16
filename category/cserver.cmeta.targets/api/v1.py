@@ -23,7 +23,7 @@ The data:
     ?native_action=matrix                           the JSON the page renders
 
 Nothing is run and nothing is written. A host may name the only repositories whose programs are shown (only_repos -
-a cPlatform project pointer: "only_repos": "ctuninglabs@cmeta-aops" in cmeta_params_for_html); the hide_repos of a
+a project pointer of cTuning.ai: "only_repos": "ctuninglabs@cmeta-aops" in cmeta_params_for_html); the hide_repos of a
 call applies as everywhere.
 """
 
@@ -195,9 +195,9 @@ class Category(InitCategory):
         ctx,  # Execution context dictionary with category, command, and control data.
         urls,  # The host's URLs: url (this page), url_files (files/ of this category), url_server.
         query = {},  # GET and POST parameters.
-        misc = {},  # Session bits (theme, ctuning_server on cPlatform; cref_url on a host with artifact pages).
+        misc = {},  # Session bits (theme, ctuning_server on cTuning.ai; cref_url on a host with artifact pages).
         only_repos = '',  # The repositories whose programs are shown (aliases, UIDs or patterns): set by a host in the
-                          # call - a project pointer of the cPlatform -, never by the address; '' = every one.
+                          # call - a project pointer of the cTuning.ai site -, never by the address; '' = every one.
     ):
         """
         The page (command web), or ?native_action=matrix as JSON.

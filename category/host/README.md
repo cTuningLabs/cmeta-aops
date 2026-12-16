@@ -228,7 +228,7 @@ access:
   hostname: lab-laptop       # the OS hostname: when it is the local one, commands run here without ssh
   address: lab-laptop.local  # DNS / Tailscale name or IP (ssh)
   user: user
-  key: fgg.crypt::ssh-universal4-without-pass/20250130-without-pass/id_ed25519_fgg_universal4
+  key: my.keys::ssh-lab/2025/id_ed25519_lab
                                # <category>::<artifact>/<file>, or a path: C:\keys\id_ed25519, ~/.ssh/id_ed25519, %USERPROFILE%\...
                                # a reference whose artifact is not on this machine: the copy a secret holds ("cx secret
                                # which"), else ~/.ssh/<file name> with a warning (see "Another orchestrator")
@@ -624,8 +624,8 @@ like any other, with `artifacts:` in its sync entry (or `--artifacts="a;b"` on a
 aliases compare without case, `*` and `?` as wildcards:
 
 ```
-fgg.project::cMeta/!AI     the !AI folder of that artifact, with its _cmeta and _desc (not the rest of it)
-fgg.project::cmeta-aops    the whole artifact (it must exist on this machine)
+my.project::cMeta/!AI      the !AI folder of that artifact, with its _cmeta and _desc (not the rest of it)
+my.project::cmeta-aops     the whole artifact (it must exist on this machine)
 work::2026*                every artifact of the category whose alias starts with 2026 - a folder glob through
                            the category's shard folders (work/2026/2026*), so an artifact made later on EITHER
                            side is in it
@@ -882,7 +882,7 @@ The artifacts are not tied to one machine: whichever machine runs `cx host` sees
 with the host artifacts, `cx`, `rclone` (set up by the first sync) and the keys.
 
 **The keys of another orchestrator** (since 2026-10-22). A host names its key by a reference into a private
-repository (`key: fgg.crypt::ssh-x/2026/id_ed25519`) that stays on the first machine. The second one gets the
+repository (`key: my.keys::ssh-x/2026/id_ed25519`) that stays on the first machine. The second one gets the
 `secret` artifacts that hold copies of those keys - their `files.from` names the referenced folder and
 `files.names` the file - pushed once with `--secrets` (above). `cx host` then finds a key whose artifact is not
 there through `cx secret which <the reference>`; a key without such a secret falls back, as before, to

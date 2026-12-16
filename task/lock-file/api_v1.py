@@ -367,8 +367,8 @@ class CTask(InitCTask):
                     print('')
                 elif not key:
                     # no --key: the default key - who I am on this machine (2026-12-12, the owner expected it): such a
-                    # file always opens here. Said as a warning (the owner, D1 of 10:58). Before who I am comes the
-                    # key to lock for, when this machine says one (2026-12-14, D454: protection_lock_for of the default
+                    # file always opens here. Said as a warning. Before who I am comes the
+                    # key to lock for, when this machine says one (2026-12-14: protection_lock_for of the default
                     # config, cx protection.key lock_for <key>) - a person's or a team's key, apart from who I am.
                     # --identity on the command comes first: a word of the command goes before a setting.
                     lock = False

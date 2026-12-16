@@ -27,7 +27,7 @@ jobs:
     strategy:
       matrix:
 #        os: [ubuntu-latest, windows-latest, macos-latest]
-# FGG: windows doesn't work with LLVM via winget (asks for admin rights 
+# Windows: LLVM via winget does not work (asks for admin rights 
 # - need to add custom install with portable clang+llvm-<version>-x86_64-pc-windows-msvc.tar.xz)
         os: [ubuntu-latest, macos-latest]
         python-version: ["3.9", "3.14"]
@@ -69,7 +69,7 @@ jobs:
 
       - name: Install cMeta framework
         env:
-          GH_USER: gfursin
+          GH_USER: x-access-token
           GH_TOKEN: ${{ secrets.PRIVATE_GH_TOKEN_CMETA }}
         run: |
           git clone https://${GH_USER}:${GH_TOKEN}@github.com/cTuningLabs/cmeta.git

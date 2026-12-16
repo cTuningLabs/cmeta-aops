@@ -30,7 +30,7 @@ class CTool(InitCTool):
 
         name = self.cdesc['name']
 
-        # FGG: extension depends on target / compiler and not just on host
+        # Note: the extension depends on target / compiler and not just on host
         # For example Android on Windows will have .so and not .dll ...
 
         _with = params.setdefault('with', {})

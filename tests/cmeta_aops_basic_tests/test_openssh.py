@@ -117,7 +117,7 @@ def test_read_keys_references_and_private_keys(task, tmp_path):
         asked.append(ref)
         if ref == "secret::me":
             return str(pub), None
-        if ref == "fgg.crypt::ssh-x/2026/id_ed25519":
+        if ref == "my.keys::ssh-x/2026/id_ed25519":
             return str(private), None
         return None, f'"{ref}" cannot be resolved'
 
@@ -128,7 +128,7 @@ def test_read_keys_references_and_private_keys(task, tmp_path):
     asked.clear()
     assert read_keys("secret::me; " + OTHER, resolve = resolve) == ([KEY, OTHER], None)
     assert asked == ["secret::me"]
-    lines, error = read_keys("fgg.crypt::ssh-x/2026/id_ed25519", resolve = resolve)
+    lines, error = read_keys("my.keys::ssh-x/2026/id_ed25519", resolve = resolve)
     assert lines is None and "is a private key" in error and error.endswith("(.pub)")
     lines, error = read_keys(str(private))
     assert lines is None and "is a private key" in error
@@ -296,12 +296,12 @@ def test_run_host_and_references(run, task, tmp_path, monkeypatch):
     cm = run.cm
 
     # the host category cannot resolve the key, or finds no public key beside it
-    cm.answers[("host", "key")] = {"return": 1, "error": 'key artifact "fgg.crypt::x" is not on this machine'}
+    cm.answers[("host", "key")] = {"return": 1, "error": 'key artifact "my.keys::x" is not on this machine'}
     assert "not on this machine" in run(port = 2299, host = "me")["error"]
-    cm.answers[("host", "key")] = {"return": 0, "ref": "fgg.crypt::x/k", "path": str(tmp_path / "k"), "public": None}
+    cm.answers[("host", "key")] = {"return": 0, "ref": "my.keys::x/k", "path": str(tmp_path / "k"), "public": None}
     assert "no public key beside" in run(port = 2299, host = "me")["error"]
-    assert "name the .pub file" in run(port = 2299, keys = "fgg.crypt::x/k")["error"]
-    assert cm.calls[-1]["arg1"] == "fgg.crypt::x/k" and cm.calls[-1]["category"].startswith("host,")
+    assert "name the .pub file" in run(port = 2299, keys = "my.keys::x/k")["error"]
+    assert cm.calls[-1]["arg1"] == "my.keys::x/k" and cm.calls[-1]["category"].startswith("host,")
 
     # a secret without the file, or without ssh.public_key
     cm.answers[("secret", "find")] = {"return": 0, "artifacts": []}
@@ -313,7 +313,7 @@ def test_run_host_and_references(run, task, tmp_path, monkeypatch):
     assert "does not exist" in run(port = 2299, keys = "secret::me")["error"]
 
     # the start: the host's key and a secret's, written to the authorized file, then sshd would be launched
-    cm.answers[("host", "key")] = {"return": 0, "ref": "fgg.crypt::x/k", "path": str(tmp_path / "k"), "public": str(pub)}
+    cm.answers[("host", "key")] = {"return": 0, "ref": "my.keys::x/k", "path": str(tmp_path / "k"), "public": str(pub)}
     cm.desc = {"kind": "ssh", "ssh": {"public_key": "files/other.pub"}}
     monkeypatch.setitem(task, "subprocess", FakeSubprocessAll())
     with pytest.raises(Stop):

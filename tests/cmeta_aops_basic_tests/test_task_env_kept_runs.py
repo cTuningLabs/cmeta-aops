@@ -55,7 +55,7 @@ SECRETS = (CANARY, INNOCENT, GATEWAY, WORD, STEP, TOOL_TOKEN, VAULT, MACHINE, OT
 # the false friends of secrets that a tool may set for the commands after it (a shell keeps them as they are)
 FRIENDS = {'SSH_AUTH_SOCK': 'zq-agent-socket', 'GPG_TTY': 'zq-tty', 'XAUTHORITY': 'zq-xauthority', 'KEYBOARD_LAYOUT': 'zq-keyboard'}
 
-TOOL_DESC = '''authors: Grigori Fursin
+TOOL_DESC = '''authors: cMeta tests
 cache: True
 cache_params:
   - name
@@ -101,7 +101,7 @@ class CTask(InitCTask):
         return {'return': 0, 'runs': n, '_aggregate': {'env': added}}
 '''
 
-SHOW_DESC = '''authors: Grigori Fursin
+SHOW_DESC = '''authors: cMeta tests
 cache: False
 uses:
   - task: runner,1e48cc0c5f6041a5

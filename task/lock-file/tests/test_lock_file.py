@@ -1215,7 +1215,7 @@ def test_the_listing_says_a_team_sealed_for_itself():
                     '(its public half is here): a holder given its key later opens it too)'], rows
 
 
-############################################################ the default key to lock for (2026-12-14, D454)
+############################################################ the default key to lock for (2026-12-14)
 
 LOCK_FOR = 'the key protection_lock_for of the default config'
 IDENTITY = 'the key protection_identity of the default config'

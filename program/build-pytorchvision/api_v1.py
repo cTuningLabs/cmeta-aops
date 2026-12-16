@@ -360,7 +360,7 @@ class CProgram(InitCProgram):
         # HOST SHOULD ALWAYS BE CL on Windows, gcc/clang on Linux and clang on MacOS
         if uname == 'windows':
             if 'xpu' in compute:
-                # FGG: I had problems installing KINETO on Windows
+                # KINETO failed to install on Windows
                 if 'USE_KINETO' not in env: 
                     env['USE_KINETO'] = 'OFF' # various issues
                 if 'TORCH_XPU_ARCH_LIST' not in env: 

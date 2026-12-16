@@ -753,7 +753,7 @@ class Category(InitCategory):
                 names, _, e = self._catalog(desc, 'anthropic', header, key, client)
                 chosen = names[0] if names else ''
             if not own_login:
-                notes.append('Claude Code on a key: the claude.ai connectors (HubSpot, Microsoft 365, ...) are unavailable in '
+                notes.append('Claude Code on a key: the claude.ai connectors (a CRM, Microsoft 365, ...) are unavailable in '
                              'this session (switched off in its settings); -ln for a session that needs them')
         elif harness == 'codex':
             p = 'model_providers.' + alias

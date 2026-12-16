@@ -30,7 +30,7 @@ RESULT = 'cmeta-task-cached-result.json'
 RUNNING = 'cmeta-task-running.json'
 CONST = {'compute': ['cpu']}      # the constant match parameter the synthetic task adds (customize_cache_artifact)
 
-TASK_DESC = '''authors: Grigori Fursin
+TASK_DESC = '''authors: cMeta tests
 cache: True
 cache_params:
   - name
