@@ -248,12 +248,21 @@ if __name__ != '__main__':
                 raise ValueError(result.get('error', 'Missing deployment description'))
             return result.get('data') or {}
 
+        def creator(self):
+            # The person who prepares the state, as cMeta names the person at work for the artifacts it creates:
+            # CMETA_AUTHORS (or the variable the engine's configuration names for it); '' when nobody is named
+            cfg = getattr(self.cm, 'cfg', None) or {}
+            return os.environ.get(cfg.get('env_var_cmeta_authors') or 'CMETA_AUTHORS', '').strip()
+
         def seed_repo(self, destination, alias):
             if not (destination / '_cmr.yaml').exists():
                 destination.mkdir(parents=True, exist_ok=True)
+                # its authors: the person who creates it when known (a quoted YAML scalar), else no authors line
+                authors = self.creator()
                 (destination / '_cmr.yaml').write_text(
                     'artifact: ' + alias + ',' + uuid.uuid4().hex[:16] + '\n'
-                    'category: ' + self.cmeta['uses_categories']['repo'] + '\nauthors: Grigori Fursin\n', encoding='utf-8')
+                    'category: ' + self.cmeta['uses_categories']['repo'] + '\n'
+                    + ('authors: ' + json.dumps(authors, ensure_ascii=False) + '\n' if authors else ''), encoding='utf-8')
 
         def prepare(self, root, artifact, profile, state_cref, backups, repositories='isolated'):
             with PathLock(root / 'prepare.lock'):
