@@ -106,6 +106,8 @@ def ios_state_of(devices, udid):
 DEFAULT_SSH_PORT = 22
 DEFAULT_CONNECT_TIMEOUT = 15     # seconds, ssh -o ConnectTimeout
 DEFAULT_STATUS_TIMEOUT = 3       # seconds, the TCP probe of "status"
+DEFAULT_PUBLIC_TIMEOUT = 10      # seconds a public URL of a server may take to answer, checked from this machine
+PUBLIC_SLOW_SECONDS = 3          # ... and an answer slower than this still "works", but is said slow
 DEFAULT_STATUS_CMD_TIMEOUT = 20  # seconds, a "status" check that runs a command (adb devices, docker inspect, wsl -l)
 DEFAULT_PROBE_TIMEOUT = 120      # seconds, the whole probe script
 RESTART_DOWN_WAIT = 120          # seconds a restarted ssh host without a boot stamp may stay "up" before it counts as back
@@ -1530,9 +1532,11 @@ class Category(InitCategory):
 
         want_status = status or active
         if want_status:
+            public = threading.Thread(target=self._public_status_all, args=(hosts,), daemon=True)   # as in status
+            public.start()
             self._status_all(ctx, hosts)
             self._project_status_all(ctx, hosts)
-            self._public_status_all(hosts)
+            public.join()
             if active:
                 hosts = [h for h in hosts if h['status'] in ('up', 'here')]
 
@@ -1561,6 +1565,7 @@ class Category(InitCategory):
         type=None,          # only this type
         timeout=DEFAULT_STATUS_TIMEOUT,          # seconds per TCP probe (an ssh host)
         cmd_timeout=DEFAULT_STATUS_CMD_TIMEOUT,  # seconds per check that runs a command (adb devices, docker inspect, wsl -l), ssh included
+        public_timeout=DEFAULT_PUBLIC_TIMEOUT,   # seconds a public URL of a server may take to answer from here (a busy site answers in seconds)
         details=False,      # add the time every check took, and what each parent of a moving device answered
         d=False,            # same as --details
         project=None,      # check only this project's server below each selected host
@@ -1572,11 +1577,15 @@ class Category(InitCategory):
         "timeout" when a check did not answer within --cmd_timeout. A device that moves between machines
         is "up" with "via <parent>" in ADDRESS, or "down" when no parent sees it. One line per host;
         -d adds a TIME column and, under a moving device, what each parent answered and how long it took.
+        The public URLs of a project's server are checked from this machine, at the same time as the hosts: each
+        "works" or says why not ("timeout" when it did not answer within --public_timeout seconds), and one that
+        took more than 3 seconds says so beside it ("slow: 4.2 s").
 
             cx host status
             cx host status lab-laptop-ubuntu
             cx host status -d                      # the time every check took, and what each parent of a moving device said
             cx host status --cmd_timeout=120       # a thorough check of hosts that are slow to answer
+            cx host status --public_timeout=30     # wait longer for the public URLs of a site under load
 
         All hosts are checked at once, and so are the candidate parents of a moving device; the table
         appears when the slowest check answers or times out. A cold fleet (peers asleep, adb servers not
@@ -1592,9 +1601,14 @@ class Category(InitCategory):
         if made:
             hosts = [h for h in hosts if h['desc'].get('made_from')]
 
+        # the public URLs are checked from this machine and need nothing of the checks of the hosts: at the same time,
+        # so their longer limit adds no time to the whole check
+        public = threading.Thread(target=self._public_status_all, args=(hosts,), kwargs={'timeout': int(public_timeout)},
+                                  daemon=True)
+        public.start()
         self._status_all(ctx, hosts, timeout=int(timeout), cmd_timeout=int(cmd_timeout))
         self._project_status_all(ctx, hosts, timeout=int(timeout), cmd_timeout=int(cmd_timeout))
-        self._public_status_all(hosts, timeout=int(timeout))
+        public.join()
 
         # this machine's versions: a sync or an upgrade through cx host probes its host again afterwards, but none ever
         # runs on the machine that runs them - its saved probe went stale (the user, 2026-11-19: "only this laptop still
@@ -7091,10 +7105,13 @@ class Category(InitCategory):
             private = host == 'localhost' or host.endswith(('.local', '.localhost', '.internal'))
         return [] if private else [url]
 
-    def _public_status_all(self, hosts, timeout=DEFAULT_STATUS_TIMEOUT):
+    def _public_status_all(self, hosts, timeout=DEFAULT_PUBLIC_TIMEOUT, slow=PUBLIC_SLOW_SECONDS):
         """The public URLs of every project's server checked from this machine, all at once: "works" (HTTP 2xx or
         3xx, a redirect not followed - a sign-in page answers 303), "http <code>", "timeout", "unreachable". Kept in
-        h['public_status'] = {project: [{'url', 'status', 'http_status', 'checked_at'}]}.
+        h['public_status'] = {project: [{'url', 'status', 'http_status', 'checked_at', 'seconds'}]}: the seconds the
+        check took; 'slow': True beside "works" when that was more than `slow` seconds (a site that answers, but
+        late - a busy server, a front server waiting for a stuck backend); 'limit': the seconds waited, beside
+        "timeout". The status words are those of before, for every reader of them.
 
         A server whose public address answers otherwise when all is well says so (server: public_expected_status,
         one status or a list, as expected_status is for the check on the host): a site behind a sign-in proxy
@@ -7124,6 +7141,7 @@ class Category(InitCategory):
         def check(job):
             h, name, url, expected = job
             result = {'url': url, 'checked_at': datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds')}
+            started = time.monotonic()
             try:
                 request = urllib.request.Request(url, headers={'User-Agent': 'cmeta-host-status'})
                 try:
@@ -7137,6 +7155,11 @@ class Category(InitCategory):
                 reason = getattr(error, 'reason', error)
                 timed_out = isinstance(reason, (TimeoutError, socket.timeout)) or 'timed out' in str(error).lower()
                 result['status'] = 'timeout' if timed_out else 'unreachable'
+                if timed_out:
+                    result['limit'] = timeout
+            result['seconds'] = round(time.monotonic() - started, 1)
+            if result['status'] == 'works' and result['seconds'] > slow:
+                result['slow'] = True
             return job, result
 
         if jobs:
@@ -7172,7 +7195,12 @@ class Category(InitCategory):
                             'python': '', 'probed': ''}
                     if 'ADDRESS' in columns:
                         prow['address'] = pub['url']
-                        prow['extra'] = f'(HTTP {pub["http_status"]})' if pub.get('http_status') else ''
+                        said = [f'HTTP {pub["http_status"]}'] if pub.get('http_status') else []
+                        if pub.get('slow'):
+                            said.append(f'slow: {pub.get("seconds")} s')
+                        if pub.get('limit'):
+                            said.append(f'no answer within {pub["limit"]} s')
+                        prow['extra'] = f'({", ".join(said)})' if said else ''
                     else:
                         prow['extra'] = pub['url']
                     rows.append(prow)

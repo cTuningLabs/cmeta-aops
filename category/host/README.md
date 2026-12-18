@@ -48,7 +48,7 @@ cx host ls [--tags=ubuntu] [--machine=my-pc] [--type=ssh] [--status|--active] [-
                                       columns: HOST TYPE MACHINE (STATUS) OS SUDO DOCKER PODMAN CMETA AOPS PROBED
                                       (DOCKER/PODMAN: the client version the probe saw, "-" = not installed,
                                       "(daemon down)" = a Docker client without a running daemon)
-cx host status [host] [-d] [--timeout=3] [--cmd_timeout=20]
+cx host status [host] [-d] [--timeout=3] [--cmd_timeout=20] [--public_timeout=10]
                                       one line per host: HOST TYPE OS STATUS ADDRESS; -d (--details) adds TIME and, under a
                                       moving device, what each parent answered and how long it took
                                       here | up | stopped (a WSL distro between uses: wsl.exe starts it for the next command, so probe, sync, upgrade and restart take it) | down | missing | via <parent> down | timeout (...)
@@ -419,6 +419,12 @@ by `status`, one line each under the project: `works` (HTTP 2xx or 3xx; a redire
 page answers 303), `http <code>`, `timeout`, `unreachable`. A `server.url` that is not a loopback, private or
 link-local address is checked from here the same way (the static sites). The host page of the cserver shows them
 as links.
+
+Those checks run at the same time as the checks of the hosts and wait `--public_timeout` (10 s) for an answer -
+longer than a host's TCP probe, since a busy site, or a front server waiting for a stuck backend, answers in
+seconds; `timeout` then says the seconds waited (`no answer within 10 s`). Each result keeps the `seconds` its
+check took, and one that `works` but took more than 3 s is `slow` (`slow: 4.2 s` beside its line): the site
+answers, late. The status words stay the ones above for every reader of them.
 
 A site whose public address answers otherwise when all is well says which answers are the right ones:
 `server.public_expected_status`, one status or a list, as `expected_status` is for the check on the host. A site
