@@ -201,6 +201,8 @@ CONFIG_TRIM_KEY = 'trim_context'        # true: --trim_context on every run of t
 CONFIG_OTHER_RUNS_KEY = 'other_runs'    # report (default) | ask | refuse: a run of this project recorded as running on another machine
 OTHER_RUNS_MODES = ('report', 'ask', 'refuse')
 RUN_REF_ENV = 'CMETA_AI_RUN'                    # the run a request belongs to, for a gateway that asks for it (ai.gateway RUN_VAR)
+SEND_SECONDS = 20                               # --send: how long typing a message into another run's console may take
+SEND_MAX = 20000                                # --send: the longest message, in characters
 RUNNING_MARKER_ENV = 'CMETA_RUN_AI_MARKER'      # the session's own marker (<stamp>.running), for the commands it runs: a
                                                 # sync of its own never leaves out its own folders (cx host sync)
 SUMMARY_CLAUDE_MODEL = 'haiku'          # --summarize with claude and no --model: Claude Code's alias of its current Haiku
@@ -473,6 +475,93 @@ class CTask(InitCTask):
         super().__init__(*args, module_file_path=__file__, **kwargs)
 
     # ------------------------------------------------------------------ the project
+    def _send_message(self, text, to, conversation, as_typed, con, ai_dir=AI_DIR):
+        """
+        --send (2026-12-21, the user: "maybe we can use it to send messages from one session to another, i.e. I ask
+        something like: please send message "xyz" to session "UID" to avoid writing names that may change" - "Can we
+        actually accept cRef there? ... It should be a part of cxai"): the text typed into the console of the live run
+        of another project, as if typed there, then Enter.
+
+        --to names the project as the engine resolves a cRef (utils find_by_cid): its UID alone, category::artifact
+        with an alias, alias,UID or the UID on either side, {{{...}}} - exactly one artifact, else an error. Its run is
+        found by run-ai's own marker (!AI/log/<stamp>.running) of this machine whose process is the one that wrote it,
+        this run's own left out; with two live runs of that project --conversation=<id or prefix> chooses - never a
+        guess. A run started with a prompt reads no input: refused. In front of the text, who sends it: the run this
+        command runs in (CMETA_AI_RUN: its project's cRef, conversation, harness), else a terminal of this machine;
+        --as_typed: the text alone. Typed by console_input.py, started with no console of its own (Windows); a
+        terminal of Linux or macOS cannot be typed into from outside.
+        """
+        import subprocess
+        import urllib.parse
+        to = str(to or '').strip()
+        text = str(text or '').replace('\r\n', '\n')
+        if not to:
+            return self.cm.error('--send needs --to=<the UID or cRef of the project whose run gets it>')
+        if not text.strip():
+            return self.cm.error('--send: no text (--send="..." or a prompt)')
+        if len(text) > SEND_MAX:
+            return self.cm.error('--send: the message is too long (%d characters at most)' % SEND_MAX)
+        r = self.cm.access({'category': 'utils', 'command': 'find_by_cid', 'arg1': to, 'con': False})
+        if r.get('return', 1) > 0:
+            # a UID alone that names nothing: the engine's answer names the last category it looked in - said plainly
+            bare_uid = r.get('return') == 16 and re.fullmatch(r'[0-9a-fA-F]{16}', to)
+            return self.cm.error('--to %s: %s' % (to, 'no artifact of this machine has this UID' if bare_uid else r.get('error', 'not found')))
+        arts = r.get('artifacts') or []
+        if len(arts) != 1:
+            return self.cm.error('--to %s resolves to %d artifacts%s' % (to, len(arts), (': ' + ', '.join(a.get('path', '') for a in arts)) if arts else ''))
+        p = arts[0].get('cmeta_ref_parts') or {}
+        cref = '%s,%s::%s,%s' % (p.get('category_alias', ''), p.get('category_uid', ''), p.get('artifact_alias', ''), p.get('artifact_uid', ''))
+        path = os.path.normpath(arts[0]['path'])
+        log_dir = os.path.join(path, ai_dir, LOG_DIR)
+        elsewhere, here, _ = (CONV.other_runs(log_dir, mine=os.environ.get(RUNNING_MARKER_ENV, ''), recorded=recorded_process_alive)
+                              if os.path.isdir(log_dir) else ([], [], []))
+        live = [d for d in here if not conversation or str(d.get('conversation') or '').startswith(conversation)]
+        if not live:
+            far = ['%s on %s (since %s)' % (d.get('harness') or 'a run', d.get('host') or '?', str(d.get('started') or '?')[:16]) for d in elsewhere]
+            return self.cm.error('no live run of run-ai in %s on this machine%s%s' % (
+                cref, (' with a conversation %s...' % conversation) if conversation else '',
+                ('; recorded on other machines: %s' % ', '.join(far)) if far else ''))
+        if len(live) > 1:
+            return self.cm.error('%d runs of %s are live on this machine - choose one with --conversation=<id>: %s' % (
+                len(live), cref, '; '.join('conversation %s (%s, pid %s, since %s)' % (
+                    d.get('conversation') or '?', d.get('harness') or '?', d.get('pid'), str(d.get('started') or '?')[11:16]) for d in live)))
+        run = live[0]
+        conv = CONV._read_json(os.path.join(log_dir, str(run.get('conversation') or '') + CONV.CONVERSATION_SUFFIX)) if run.get('conversation') else None
+        conv = conv if isinstance(conv, dict) else {}
+        entry = next((x for x in (conv.get('runs') or []) if isinstance(x, dict) and x.get('stamp') == run.get('stamp')), {})
+        if entry.get('mode') and entry['mode'] != 'interactive':
+            return self.cm.error('the run %s of %s was started with a prompt: it reads no input' % (run.get('stamp'), cref))
+
+        if not as_typed:
+            mine = dict(x.split('=', 1) for x in os.environ.get(RUN_REF_ENV, '').split(';') if '=' in x)
+            mine = {k: urllib.parse.unquote(v) for k, v in mine.items()}
+            who = ('the AI session of %s (conversation %s, %s, on %s)' % (mine['project'], mine.get('conversation') or '?',
+                                                                         mine.get('harness') or '?', mine.get('host') or CONV.host_name())
+                   if mine.get('project') else 'a terminal of %s, not an AI session' % CONV.host_name())
+            text = '[a message from %s, sent with cxt run-ai --send] %s' % (who, text)
+        if os.name != 'nt':
+            return self.cm.error('the run %s of %s is in a terminal of %s: a program cannot type into it from outside (Windows only)' % (
+                run.get('stamp'), cref, sys.platform))
+        helper = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'console_input.py')
+        try:
+            pr = subprocess.run([sys.executable, helper, str(run.get('pid')), '1'], input=text.encode('utf-8'),
+                                capture_output=True, timeout=SEND_SECONDS, creationflags=0x00000008)     # DETACHED_PROCESS: no console
+        except subprocess.TimeoutExpired:
+            return self.cm.error('not sent to %s: no answer within %d s' % (cref, SEND_SECONDS))
+        lines = [x for x in pr.stdout.decode('utf-8', 'replace').splitlines() if x.strip().startswith('{')]
+        answer = json.loads(lines[-1]) if lines else {'error': pr.stderr.decode('utf-8', 'replace').strip()[-300:] or 'no answer'}
+        if answer.get('error'):
+            # the run may have ended on the text itself (or its console closed meanwhile): typed, its Enter not
+            return self.cm.error('%s %s: %s' % ('sent without its Enter to' if answer['error'].startswith('the text was typed')
+                                                else 'not sent to', cref, answer['error']))
+        if con:
+            print('cMeta info: sent to %s - conversation %s, %s, pid %s on this machine: %d characters%s' % (
+                cref, run.get('conversation') or '?', run.get('harness') or '?', run.get('pid'), len(text),
+                ', as typed' if as_typed else ''))
+        return {'return': 0, 'sent': len(text), 'typed': answer.get('typed', 0), 'to': cref, 'path': path,
+                'run': run.get('stamp', ''), 'conversation': run.get('conversation', ''), 'harness': run.get('harness', ''),
+                'pid': run.get('pid')}
+
     def _resolve_project(self, project, con, space, ai_dir=AI_DIR):
         """-> (path, cref or '', how) or an error dict."""
         if project == '.':
@@ -2319,6 +2408,9 @@ class CTask(InitCTask):
             other_runs: str = '',           # a run of this project recorded as running on another machine (the sync brought its marker): report (the default: one line, no question) | ask | refuse; the config key "other_runs" is this machine's default
             login: bool = False,            # sign the harness in on this machine, in this terminal (its tool set up first when missing; the words of "login:" in the tool's _desc.yaml), then its status; --on=<host> does it there
             login_status: bool = False,     # say whether the harness is signed in on this machine (the words of "login_status:" in its tool's _desc.yaml), then stop
+            send: str = '',                 # a message typed into the console of the live run of another project (--to), as if typed there, Enter after it, who sends it in front; then stop (Windows)
+            to: str = '',                   # with --send: that project - its UID or cRef (category::artifact, alias or alias,UID or the UID on either side; {{{...}}} too); --conversation chooses between two live runs
+            as_typed: bool = False,         # with --send: the text alone, nothing in front (a slash command of the harness, an answer to its question)
             unparsed: list = None,          # extra flags for the harness (everything after "--")
     ):
         """Run a coding agent on a cMeta artifact; its memory, skills, logs and conversations live in the artifact's !AI folder."""
@@ -2326,6 +2418,11 @@ class CTask(InitCTask):
         verbose = ctx['control'].get('verbose', False)
         space = '  ' * (ctx['tasks']['nested_call'] + 1) if verbose else ''
         today = datetime.date.today().isoformat()
+
+        # --send: a message for the live run of another project, typed into its console; nothing else runs
+        if send not in (None, '', False) or str(to or '').strip():
+            text = prompt if _bare_flag(send) or send in (None, '', False) else send
+            return self._send_message(str(text or ''), to, str(conversation or resume or '').strip(), as_typed, con, ai_dir)
 
         # a bare --harness (or --agent): the harnesses of this machine listed and one chosen - by a person at a terminal;
         # a run nobody watches takes what a run without the flag takes (below)

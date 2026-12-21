@@ -37,6 +37,7 @@ cxt run-ai -w "..."                                  # no questions, write anywh
 cxt run-ai --pending                                 # the changes staged for the artifacts this project uses
 cxt run-ai --apply_pending                           # show each of them and apply it on your word
 cxt run-ai --info                                    # every flag of this task, one line each
+cxt run-ai --send="..." --to=<UID or cRef>           # a message typed into the live run of another project (Windows)
 cxt import-ai --project="project::my-app" --plan=import-plan.yaml   # bring memories and skills into a project's !AI
 ```
 
@@ -1017,6 +1018,39 @@ admin); until then ChatGPT answers "Enable device code sign-in for Codex ... in 
 that setting, sign in with Codex's browser login through a forwarded port: `cx host ssh <host> --forward=1455`, then
 there `cx tool run codex -- login`, and open the URL it prints in this machine's browser.
 
+## A message to another session: `--send`, `--to`
+
+```bash
+cxt run-ai --send="Please re-read the notes of D5" --to=0123456789abcdef          # the UID of the other project
+cxt run-ai --send="..." --to="project::my-app"                                    # or any cRef: alias, alias,UID, the UID
+cxt run-ai --send="..." --to="{{{project::my-app,0123456789abcdef}}}"             # ... {{{...}}} too
+cxt run-ai --send="..." --to=<UID> --conversation=20261221-0900                   # two live runs of it: which one
+cxt run-ai --send="/compact" --to=<UID> --as_typed                                # the text alone (a slash command, an answer)
+```
+
+The text is typed into the console of the live run of that project on this machine, as if typed there, and Enter a
+moment later (a harness that reads a fast burst of keys as a paste takes the text whole first; a newline in the text
+adds a line in Claude Code's prompt). Made for the user's sessions to hand each other a message on the user's word -
+"send xyz to session <UID>" - by the UID of the project, which stays when its name changes (2026-12-21).
+
+- **Which project.** `--to` is resolved as the engine resolves a cRef (`cx utils find_by_cid`): the UID alone,
+  `category::artifact` with an alias, `alias,UID` or the UID on either side, `{{{...}}}`. Exactly one artifact, else
+  an error that names them.
+- **Which run.** run-ai's own marker of a run (`!AI/log/<stamp>.running`) of this machine whose process is still the
+  one that wrote it - the run this command runs in left out (`CMETA_RUN_AI_MARKER`). None: an error, naming the runs
+  other machines recorded. Two: an error that names them; `--conversation=<id or prefix>` chooses. A run started with
+  a prompt reads no input: refused. Never the first or the newest of several.
+- **Who sends it.** In front of the text: `[a message from the AI session of <cRef> (conversation <id>, <harness>, on
+  <host>), sent with cxt run-ai --send]` - the run this command runs in, from its `CMETA_AI_RUN` - or `a terminal of
+  <host>, not an AI session`. `--as_typed`: the text alone.
+- **How.** `console_input.py`, started with no console of its own, attaches to the run's console for a moment
+  (AttachConsole), writes key events into its input (WriteConsoleInputW) and leaves; characters for a program that
+  asked for VT input (Claude Code), each character's key on this keyboard for one that reads key records. Standard
+  library only. The same way as the page cserver.ai.sessions types into such a console.
+- **Not covered.** A run of Linux or macOS (a terminal cannot be typed into from outside; a run in GNU Screen could
+  be, not built), a run of another machine. From Git Bash a text that starts with `/` is turned into a path by the
+  shell: `MSYS_NO_PATHCONV=1 cxt run-ai --send="/compact" ...`.
+
 ## Several machines: the `!AI` folder in a sync
 
 `!AI` travels with the project (a bisync between two machines, a copy to another): run-ai resolves the project and
@@ -1162,6 +1196,7 @@ In the repository's hermetic suite (`tests/cmeta_aops_basic_tests/`; no network,
 | `test_run_agy_gemini.py` | the event streams of Antigravity CLI and Gemini CLI turned into text and token counts; what a failed Gemini run is told |
 | `test_run_openclaw.py` | OpenClaw's `--json` result turned into the reply and the token counts (from Claude Code's own session for the `claude-cli` provider) |
 | `test_import_ai.py` | import-ai: what is copied, skipped and replaced, the index, the manifest, the record |
+| `test_run_ai_send.py` | `--send`: the keys as a console takes them; the run found by the UID or any cRef, two live runs refused and chosen by `--conversation`, a run with a prompt refused; on Windows a message typed into a throwaway console for real |
 
 A dry run (`--dry_run -j`) shows a real setup without starting a harness: the context with the kind of each
 source, the estimate and the limit, the flags, the notes.
