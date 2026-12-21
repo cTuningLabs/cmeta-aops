@@ -1327,6 +1327,17 @@ def test_a_bare_harness_with_nobody_to_ask_takes_what_a_run_without_it_takes(fre
     assert r["return"] == 1 and "not together with a bare --harness" in r["error"]
 
 
+def test_the_orientation_names_the_one_session_file_of_the_artifact(fresh):
+    # 2026-12-20 (the owner): one session file per artifact, _info_cxai_session.md in the artifact's own folder, a
+    # heading per day - every harness is told its place, so that no harness makes a file per day again
+    assert fresh.run(prompt = "one")["return"] == 0
+    prompt = read(fresh.scratch / "prompt.txt")
+    folder = str(fresh.project).replace("\\", "/")
+    assert "- The session file of this artifact is %s/_info_cxai_session.md: ONE Markdown file" % folder in prompt
+    assert "`# AI session - YYYY-MM-DD` opens each new day" in prompt and "never into a file per day" in prompt
+    assert not (fresh.project / "_info_cxai_session.md").exists()     # named, not made: the harness writes it when asked
+
+
 def test_the_orientation_names_the_machines_test_place(fresh, tmp_path):
     # 2026-12-12: a machine that declares its test place (the task test-session) has it said to every harness, with
     # the commands that make an entry whose record names the run; a machine that declares none - no line

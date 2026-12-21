@@ -203,6 +203,12 @@ says that a question about a previous conversation is answered from those transc
 session history, and states the rule for the artifacts the project uses (read-only; a change is proposed, below).
 Without it, an agent asked "what was our last conversation?" goes looking in its own session store.
 
+It also names **the session file of the artifact**, `_info_cxai_session.md` in the artifact's own folder (since
+2026-12-20): one Markdown file for all the conversations and days with that artifact - a heading `# AI session -
+YYYY-MM-DD` opens each new day and the file is only added to - where a record of the sessions goes when the user's
+rules ask for one (their messages, notes, summaries). run-ai names it and never writes it; a file per day is not made
+any more.
+
 No resume scripts are needed: `run-ai` is the way back. Codex is told in the prompt that run-ai keeps the record, so
 instructions that ask it for session files of its own do not apply.
 

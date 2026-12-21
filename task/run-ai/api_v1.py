@@ -172,6 +172,7 @@ LOG_DIR = 'log'
 STAMP_LOCK = '.lock'        # <stamp>.lock in !AI/log: the stamp of a run that is starting (see _new_stamp)
 SKILL_SOURCES_FILE = '.sources.json'    # !AI/skills/.sources.json: where import-ai copied each skill from (see _skill_drift)
 INDEX_FILE = 'MEMORY.md'
+SESSION_FILE = '_info_cxai_session.md'  # in the artifact's own folder: ONE record of the sessions with it, all days (the owner, 2026-12-20)
 PLUGIN_DIR = '.claude-plugin'
 PLUGIN_FILE = 'plugin.json'
 
@@ -1434,6 +1435,12 @@ class CTask(InitCTask):
         lines.append('- What the user asks you to produce - a document, a message, a report, code or data meant as part of this '
                      'artifact - goes into the artifact\'s own folder (%s) or a sub-folder there, beside its other files, not into '
                      '%s, unless the user names another place.' % (os.path.dirname(ai_root).replace('\\', '/'), AI_DIR))
+        # one session file per artifact (2026-12-20, the owner): a file per day scattered the notes and decisions of a long
+        # session; one file is searched at once and can be opened through cserver for the artifact
+        lines.append('- The session file of this artifact is %s/%s: ONE Markdown file for all its conversations and days - a '
+                     'heading `# AI session - YYYY-MM-DD` opens each new day, and the file is only added to. When the user\'s rules '
+                     'ask for a record of the session (their messages, notes, summaries), it goes there - never into a file per '
+                     'day, nor into %s.' % (os.path.dirname(ai_root).replace('\\', '/'), SESSION_FILE, AI_DIR))
         if test_place and test_place.get('place'):
             # the machine's test place (2026-12-12, the owner: every harness keeps its tests the same way, a folder per
             # test with a record that names this run, so they are found and aggregated across machines)
