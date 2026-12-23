@@ -1349,6 +1349,18 @@ def screen_name(value, default='cx-host'):
     return name
 
 
+def account_name(value):
+    """The account of --as=<account>: '' when the flag is not given; a name a POSIX system takes for a user, and
+    nothing that a shell reads (it travels inside command lines)."""
+    if value is None or value is False:
+        return ''
+    name = '' if value is True else str(value).strip()
+    if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.-]{0,63}', name):
+        raise ValueError('--as takes the name of an account of the host (letters, digits, "_", "." or "-", starting with a '
+                         'letter or "_"): cx host ssh <host> --as=<account>')
+    return name
+
+
 # What a host runs to check the servers its projects declare (server: url): its ordinary Python, the standard
 # library alone, every server at once. A redirect is not followed and no proxy is used. A server that answers
 # over https with a certificate of its own names that certificate (server: ca: <file on the host>): the check
@@ -1766,6 +1778,7 @@ class Category(InitCategory):
         unparsed=None,      # the command as the words after "--" (cx host run <host> -- <command>)
         screen=None,        # keep the command in GNU Screen; bare: cx-host, or --screen=<name>
         screen_title=None,  # title of a new screen window (task delegation supplies its project)
+        **more,             # as: run it as another account of the host (--as=<account>); the login user becomes it
     ):
         """
         Run a command on a host (or on a selection of hosts), through its driver: locally when the host
@@ -1776,6 +1789,13 @@ class Category(InitCategory):
             cx host run --tags=ubuntu "uname -a"
             cx host run lab-thinkpad-ubuntu --script=check.sh
             cx host run lab-thinkpad-ubuntu "cx task run test-python" --interactive   # a terminal there: the command can ask
+            cx host run lab-server-ubuntu "id -un" --as=site-runner   # as another account there (the login user's sudo)
+
+        --as=<account>: the command (or the --script) runs as another account of the host, from that account's home.
+        An ssh host: the login user becomes it with sudo, as an administrator does by hand - without a terminal sudo
+        asks nothing (sudo -n): where it would ask for a password the command fails and says so; with --interactive
+        it may ask. A WSL distro and a container take the account themselves (wsl.exe --user, exec -u). Not with
+        --screen, --project or --raw.
 
         The command is passed through the local shell, then ssh, then the remote shell: keep it simple,
         and put anything with quotes of its own in a script (--script). After "--" the words are joined
@@ -1789,6 +1809,12 @@ class Category(InitCategory):
             screen = screen_name(screen)
         except ValueError as e:
             return self.cm.error(str(e))
+        try:
+            account = account_name(more.get('as'))
+        except ValueError as e:
+            return self.cm.error(str(e))
+        if account and (screen or project or raw):
+            return self.cm.error('--as is not taken together with --screen, --project or --raw')
         if screen:
             if capture or script or timeout or raw or bool(tags or machine or type or all):
                 return self.cm.error('--screen needs one interactive host, without --capture, --script, --timeout or --raw')
@@ -1836,12 +1862,20 @@ class Category(InitCategory):
         failed = 0
         for h in hosts:
             host_cmd = cmd
+            sudo_to = None
+            if account:
+                r = self._as_account(h, account, None if stdin_file else host_cmd, interactive=bool(interactive),
+                                     script=bool(stdin_file))
+                if self.cm.catch_error(r): return r
+                h, sudo_to = r['host'], r['sudo_to']
+                if not stdin_file:
+                    host_cmd = r['cmd']
             if screen:
                 r = self._screen_command(h, host_cmd, screen, screen_title, ctx['control'].get('quiet', False))
                 if self.cm.catch_error(r): return r
                 host_cmd = r['cmd']
             if stdin_file:
-                r = self._cmd_stdin(ctx, h, stdin_file)
+                r = self._cmd_stdin(ctx, h, stdin_file, account=sudo_to)
             else:
                 r = self._cmd_run(ctx, h, host_cmd, raw=raw, interactive=bool(interactive))
             if self.cm.catch_error(r): return r
@@ -1881,6 +1915,7 @@ class Category(InitCategory):
         forward=None,       # ssh -L: local ports to forward to the host, e.g. --forward=1455 or --forward=8080:80,5000
         dry_run=False,      # print the command instead of opening the shell
         screen=None,        # persistent GNU Screen shell: bare = cx-host, or --screen=<name>
+        **more,             # as: a shell of another account of the host (--as=<account>); the login user becomes it
     ):
         """
         Open an interactive shell on a host: ssh, wsl.exe -d, docker exec -it, adb shell.
@@ -1890,12 +1925,25 @@ class Category(InitCategory):
             cx host ssh lab-thinkpad-ubuntu --forward=1455   # a login page the host serves on localhost:1455 opens in this browser
             cx host ssh lab-thinkpad-ubuntu --screen         # create/reconnect cx-host; SSH may disconnect
             cx host ssh lab-thinkpad-ubuntu --screen=work    # a separate shell; exit ends its last window
+            cx host ssh lab-server-ubuntu --as=site-runner   # a login shell of ANOTHER account there
+
+        --as=<account>: the shell of another account of the host - one that nobody signs in to from outside (it has
+        no key and no password), as the account that runs a site. An ssh host: the host's login user becomes it with
+        "sudo -iu <account>", as an administrator does by hand (sudo asks for a password here when the host wants
+        one). A WSL distro and a container take the account themselves (wsl.exe --user, exec -u). Not with --screen.
         """
 
         con = ctx['control'].get('con', False)
 
         if not arg1:
             return self.cm.error('which host? cx host ssh <host>')
+
+        try:
+            account = account_name(more.get('as'))
+        except ValueError as e:
+            return self.cm.error(str(e))
+        if more.get('unparsed'):
+            return self.cm.error('cx host ssh takes no words after "--": cx host run <host> -- <command> runs a command')
 
         r = self._get_host(ctx, arg1)
         if self.cm.catch_error(r): return r
@@ -1905,6 +1953,8 @@ class Category(InitCategory):
             screen = screen_name(screen)
         except ValueError as e:
             return self.cm.error(str(e))
+        if account and screen:
+            return self.cm.error('--as and --screen are not taken together: cx host ssh <host> --as=<account>')
         cmd = None
         if screen:
             if not dry_run and not self._screen_terminal():
@@ -1912,6 +1962,11 @@ class Category(InitCategory):
             r = self._screen_command(h, None, screen, quiet=ctx['control'].get('quiet', False), x11=bool(x11))
             if self.cm.catch_error(r): return r
             cmd = r['cmd']
+
+        if account:
+            r = self._as_account(h, account, None, interactive=True)
+            if self.cm.catch_error(r): return r
+            h, cmd = r['host'], r['cmd']
 
         if x11 and os.name == 'nt' and not os.environ.get('DISPLAY'):
             # the Windows OpenSSH client forwards X11 only with DISPLAY set: the X server of the laptop (VcXsrv, X410)
@@ -1921,7 +1976,7 @@ class Category(InitCategory):
         r = self._cmd_run(ctx, h, cmd, interactive=True, x11=bool(x11), forwards=self._csv(forward))
         if self.cm.catch_error(r): return r
 
-        if r.get('here') and not screen:
+        if r.get('here') and not screen and not account:
             if con: print(f'{h["alias"]} is this machine - opening a local shell')
             cmd = 'cmd.exe' if os.name == 'nt' else os.environ.get('SHELL', '/bin/sh')
         else:
@@ -8180,6 +8235,43 @@ class Category(InitCategory):
             return f'{s} -c "' + cmd.replace('"', '\\"') + '"'
         return f"{s} -c '" + cmd.replace("'", "'\\''") + "'"
 
+    @staticmethod
+    def _accounts(h):
+        """The names of the other accounts a host's record declares ("users:", a mapping by name), sorted; a key that
+        is no account name is left out."""
+        users = h['desc'].get('users')
+        return sorted(n for n in (str(k) for k in users) if re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.-]{0,63}', n)) \
+            if isinstance(users, dict) else []
+
+    def _as_account(self, h, account, cmd, interactive=False, script=False):
+        """
+        What --as=<account> means on host h: {'host': the host to use for this call, 'cmd': the command to hand on,
+        'sudo_to': the account when the login user becomes it with sudo, else None}.
+
+        An ssh host (and this machine, when it is a POSIX one): the login user becomes the account with sudo. cmd
+        None is its login shell ("sudo -iu <account>", what an administrator types); a command runs in the host's
+        shell as that account, from its home ("/" when it has none) - "sudo -n", which never asks, unless the
+        command has a terminal. A script (script=True) is handed to _cmd_stdin with the account.
+        A WSL distro and a container take an account themselves (wsl.exe --user, exec -u): the host's access.user is
+        replaced for this call - in a copy, the record a longer process keeps stays as it was.
+        """
+        t = h['type']
+        if t in ('wsl', 'docker'):
+            h = dict(h, desc=dict(h['desc'], access=dict(h['desc'].get('access') or {}, user=account)))
+            return {'return': 0, 'host': h, 'cmd': cmd, 'sudo_to': None}
+        shell = self._shell(h)
+        if t != 'ssh' or shell.strip() in ('powershell', 'pwsh', 'cmd', 'none', 'raw') or (self._here(h) and os.name == 'nt'):
+            return self.cm.error(f'--as needs a POSIX host reached by ssh, a WSL distro or a container: "{h["alias"]}" is '
+                                 f'{"this Windows machine" if t == "ssh" and self._here(h) else "a " + t + " host with the shell " + shell.strip()}')
+        if script:
+            if self._here(h):
+                return self.cm.error('--as with --script is for another machine: here, run the script with sudo yourself')
+            return {'return': 0, 'host': h, 'cmd': None, 'sudo_to': account}
+        if cmd is None:
+            return {'return': 0, 'host': h, 'cmd': f'sudo -iu {account}', 'sudo_to': account}
+        inner = self._wrap(shell, 'cd 2>/dev/null || cd /; ' + cmd)
+        return {'return': 0, 'host': h, 'cmd': f'sudo {"" if interactive else "-n "}-H -u {account} {inner}', 'sudo_to': account}
+
     def _cmd_run(self, ctx, h, cmd, interactive=False, raw=False, stdin=False, x11=False, forwards=None):
         """
         The local command line that runs `cmd` on host h (cmd None = an interactive shell).
@@ -8341,8 +8433,9 @@ class Category(InitCategory):
         atexit.register(lambda p=path: os.path.isfile(p) and os.remove(p))
         return {'return': 0, 'path': path}
 
-    def _cmd_stdin(self, ctx, h, script):
-        """Run a local script file on the host, through its shell's stdin ("bash -l -s < file")."""
+    def _cmd_stdin(self, ctx, h, script, account=None):
+        """Run a local script file on the host, through its shell's stdin ("bash -l -s < file"). account: the
+        script's reader runs as that account of an ssh host, which the login user becomes with sudo (--as)."""
         shell = self._shell(h)
         if h['type'] == 'adb':
             # Android has no bash and no login shell: toybox sh reads the script from adb's stdin
@@ -8401,6 +8494,11 @@ class Category(InitCategory):
                 script_shell = shlex.quote(shlex.split(shell)[0])
                 here_cmd = self._global_command_here(h, script_shell + ' ' + shlex.quote(script))
             return {'return': 0, 'cmd': here_cmd, 'here': True}
+
+        if account:
+            # (--as: _as_account let only a POSIX ssh host that is not this machine come here) sudo hands the script
+            # on its stdin to the reader, started from the account's home ("/" when it has none); it asks nothing
+            reader = f"sudo -n -H -u {account} sh -c 'cd 2>/dev/null || cd /; exec {reader}'"
 
         r = self._cmd_run(ctx, h, reader, raw=True, stdin=True)
         if r['return'] > 0: return r
@@ -11413,6 +11511,9 @@ class Category(InitCategory):
         row['projects'] = self._project_rows(h)
         # its ssh server is the portable one the task start-after-restart keeps (cx host autostart <host> on --ssh)
         row['ssh_kept'] = h['type'] == 'ssh' and str((h['desc'].get('access') or {}).get('server') or '') == KEEPER
+        # the other accounts its record declares (users: <name>: ...), by name: what --as=<account> may be given, and
+        # what a page offers beside the host's own login
+        row['accounts'] = self._accounts(h)
         if h.get('project'): row['project'] = h['project']
         # for programs that show the fleet (a web page): what the console prints in ADDRESS, and the artifact itself
         row['address'] = self._address_text(h)

@@ -64,6 +64,8 @@ cx host run --tags=ubuntu "<command>" the same on a selection (--machine, --type
 cx host run <host> --script=<file>    a local script on the host's shell stdin ("bash -l -s < file"; PowerShell: base64 lines on stdin, decoded as UTF-8 and run by an -EncodedCommand reader - never "-Command -")
 cx host run <host> "<command>" --interactive   a terminal for the command (ssh -t / docker exec -it): it can ask its questions; needs a terminal here (not with --capture or --script)
 cx host ssh <host> [--screen[=<name>]] [--x11] [--forward=1455,8080:80] [--dry_run]   interactive shell (also: shell, login)
+cx host ssh <host> --as=<account>     the shell of ANOTHER account of the host (below: "Another account of a host")
+cx host run <host> "<command>" --as=<account>   the command, or the --script, as that account
 cx host screens <host|selection> [--quit=<name>]   the GNU Screen sessions there: name, pid, state, start time, window titles (read only; --quit ends one first)
                                       a host without cMeta (a testbed's frontend): its own GNU Screen lists them; neither there: said
 cx host wait <host> --until="<shell condition>" [--every=30] [--timeout=3600]   wait on the host until the condition
@@ -100,6 +102,30 @@ cx host upgrade [host|selection] [--version=0.33.0] [--sync] [--restart [--yes] 
 cx host upgrade <host> [--engine-] --system [--firmware] [--check]   the OS packages (and firmware) too: "cx task run upgrade-os" on the host
 cx host upgrade <host> --engine- --system --full                       apt's dist-upgrade: also what a plain upgrade keeps back (a new kernel)
 ```
+
+## Another account of a host
+
+A host's record names ONE login (`access: user:`). A machine often has more accounts than that one - the account
+that runs a site, with no password, no sudo and no key of its own: nobody signs in to it from outside, and its
+administrator becomes it with `sudo`. `--as=<account>` does that step:
+
+```console
+cx host ssh my-server --as=site-runner                 # a login shell of that account, as "sudo -iu site-runner" gives
+cx host run my-server "id -un" --as=site-runner        # a command as that account, from its home
+cx host run my-server --script=check.sh --as=site-runner
+```
+
+- **An ssh host:** the login user of the record becomes the account with `sudo`, so that user must be allowed to. A
+  command and a script run in the host's shell as the account, from its home (`/` when it has none), and `sudo` asks
+  nothing (`sudo -n`): where it would want a password the command fails and says so. `cx host ssh` and `cx host run
+  ... --interactive` have a terminal: there `sudo` may ask.
+- **A WSL distro and a container** take an account themselves (`wsl.exe --user`, `exec -u`): no `sudo` is involved.
+- **Not for** a Windows host, a phone, or this machine when it runs Windows; not together with `--screen`,
+  `--project` or `--raw`. The name is checked before anything runs (letters, digits, `_`, `.`, `-`).
+- Nothing is written into the host's record, and without the flag every command line is what it was.
+- A record may name the other accounts of its machine - `users:`, a mapping by name (what each entry holds is read
+  by whatever sets the machine up). `cx host ls -j` lists their names for every host (`accounts`): a page offers them
+  beside the host's own login. `--as` takes any account of the host, declared or not.
 
 ## Persistent terminals with GNU Screen
 
