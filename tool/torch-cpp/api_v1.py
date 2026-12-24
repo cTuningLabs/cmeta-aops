@@ -129,10 +129,17 @@ class CTool(InitCTool):
         # built with MSVC on Windows)
         build = 'prebuilt' if params.get('with', {}).get('build') == 'prebuilt' else 'source'
 
+        # A prebuilt LibTorch: the run time library paths of tool/torch-cpp-prebuilt, which add the CUDA libraries
+        # where PyTorch's archive does not carry them (its cuda_libs_apart)
+        prebuilt = (ctx['tasks']['global'].get('torch-cpp-prebuilt', {}).get('features') or {}).get('paths') or {}
+
         for p in paths:
             p['features']['build'] = build
             path_features = p['features']['paths']
             path_features['found_dynamic_lib_paths'] = [path_features['lib']]
+            if build == 'prebuilt':
+                path_features['found_dynamic_lib_paths'] += [f for f in prebuilt.get('found_dynamic_lib_paths') or []
+                                                             if f not in path_features['found_dynamic_lib_paths']]
 
         return {'return': 0, 'paths': paths}
 

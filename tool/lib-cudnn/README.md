@@ -25,12 +25,14 @@ version that is not newer. The version is read from `cudnn_version.h`.
 
 ## Install: NVIDIA's public redistributable
 
-When no matching cuDNN is found, the tool downloads the archive of cuDNN **9.27.0.42** for this OS,
+When no matching cuDNN is found, the tool downloads the archive of cuDNN **9.29.0.40** for this OS,
 CPU and the CUDA major version of the toolkit from NVIDIA's public redistributable site
 (`https://developer.download.nvidia.com/compute/cudnn/redist/`, no account needed), checks its SHA-256
-against the digest published in NVIDIA's `redistrib_9.27.0.json`, and unpacks it into the tool's cache
-entry (`content/cudnn-<platform>-9.27.0.42_cuda<N>-archive/` with `include/`, `lib/`, `bin/` on
-Windows). Nothing is installed in the system.
+against the digest published in NVIDIA's `redistrib_9.29.0.json`, and unpacks it into the tool's cache
+entry (`content/cudnn-<platform>-9.29.0.40_cuda<N>-archive/` with `include/`, `lib/`, `bin/` on
+Windows). Nothing is installed in the system. Another release: `--version=9.27.0` (the version before
+2026-12-24), read from its own `redistrib_<version>.json`. `--status` and `cx tool check-updates` name the newest
+release NVIDIA lists.
 
 | OS, CPU | CUDA 12 | CUDA 13 |
 |---|---|---|

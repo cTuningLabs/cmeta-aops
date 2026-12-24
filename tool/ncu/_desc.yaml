@@ -24,3 +24,6 @@ extra_paths:
     - "/usr/cuda/**"
     - "/opt/nvidia/**"
 
+
+# Why there is no default_version (cx tool check-updates says it)
+unpinned: 'Nsight Compute comes with the CUDA toolkit (tool nvcc) or NVIDIA''s own installer: its version is that of the toolkit or installer found'

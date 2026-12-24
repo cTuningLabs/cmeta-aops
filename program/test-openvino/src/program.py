@@ -26,6 +26,7 @@ Environment (set by the program's _desc.yaml from its parameters):
 """
 
 import json
+import math
 import os
 import statistics
 import sys
@@ -128,6 +129,16 @@ def timed_run(infer, iterations, seconds, flops, label):
         if now - start >= seconds:
             break
     return times, per_second, time.perf_counter() - start
+
+
+# The unit roundoff of the precisions a device may compute in (INFERENCE_PRECISION_HINT)
+UNIT_ROUNDOFF = {'f32': 2.0 ** -24, 'f16': 2.0 ** -11, 'bf16': 2.0 ** -8}
+
+
+def tolerance_rel(precision, n):
+    """The relative error allowed for (batch x n) @ (n x n) computed in this precision: 1e-2, or 2 sqrt(n) u."""
+    u = UNIT_ROUNDOFF.get(str(precision or '').strip().lower())
+    return max(1e-2, 2.0 * math.sqrt(n) * u) if u else 1e-2
 
 
 def latency_stats(seconds):
@@ -237,7 +248,10 @@ def main():
             entry['max_rel_error'] = err / scale
             ran_there = not entry.get('execution_devices') or \
                 any(d == device or d.startswith(device + '.') for d in entry['execution_devices'])
-            entry['passed'] = bool(err <= 1e-2 * scale and ran_there)
+            # The error allowed, relative to the largest output: 1e-2, or twice what rounding to the precision the
+            # device computed in gives a dot product of n terms (sqrt(n) units of its last place) when that is more
+            entry['tolerance_rel'] = tolerance_rel(entry.get('inference_precision'), n)
+            entry['passed'] = bool(err <= entry['tolerance_rel'] * scale and ran_there)
             if not ran_there:
                 entry['error'] = f'ran on {entry["execution_devices"]}, not on {device}'
         except Exception as e:

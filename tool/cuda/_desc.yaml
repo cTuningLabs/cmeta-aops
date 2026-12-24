@@ -31,3 +31,6 @@ extra_paths:
     - "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\**"
     - "D:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\**"
 
+
+# Why there is no default_version (cx tool check-updates says it)
+unpinned: 'the CUDA version of the machine''s NVIDIA driver (nvidia-smi): it comes with the driver, whose newest version tool nvidia-driver tells (cx tool setup nvidia-driver --status)'

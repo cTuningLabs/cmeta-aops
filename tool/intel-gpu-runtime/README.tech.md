@@ -29,11 +29,12 @@ checks their sha256 and unpacks them into the cache entry (`content/<version>/`)
 
 | Line | For | Packages |
 |---|---|---|
-| `26.35.39758.10` | Gen12 and later: Tiger Lake, Rocket Lake, Alder/Raptor Lake, Meteor/Arrow/Lunar/Panther/Wildcat Lake, Arc (DG1, Alchemist, Battlemage); also in WSL2 | intel-opencl-icd 26.35.39758.10, libze-intel-gpu1, libigdgmm12 22.10.0, intel-igc-core-2 and intel-igc-opencl-2 2.41.5, libze1 1.34.0 |
+| `26.44.40734.8` | Gen12 and later: Tiger Lake, Rocket Lake, Alder/Raptor Lake, Meteor/Arrow/Lunar/Panther/Wildcat Lake, Arc (DG1, Alchemist, Battlemage); also in WSL2 | intel-opencl-icd 26.44.40734.8, libze-intel-gpu1, libigdgmm12 22.10.2, intel-igc-core-2 and intel-igc-opencl-2 2.43.9, libze1 1.34.0 |
+| `26.35.39758.10` | the same GPUs: the line before (the default until 2026-12-24), taken with `--version=26.35.39758.10` | intel-opencl-icd 26.35.39758.10, libze-intel-gpu1, libigdgmm12 22.10.0, intel-igc-core-2 and intel-igc-opencl-2 2.41.5, libze1 1.34.0 |
 | `24.35.30872.36` (legacy1) | Gen8, Gen9, Gen11: Broadwell, Skylake, Kaby Lake, Coffee/Comet Lake, Apollo/Gemini Lake, Ice Lake, Elkhart/Jasper Lake | intel-opencl-icd-legacy1, intel-level-zero-gpu-legacy1, libigdgmm12 22.5.0, intel-igc-core and intel-igc-opencl 1.0.17537.24, libze1 1.34.0 |
 
 Without `--version` the line follows the Intel GPU's PCI device id in `/sys/bus/pci/devices`
-(no `lspci` needed): legacy1 when every Intel GPU is Gen8-Gen11, else 26.35 (also in WSL2,
+(no `lspci` needed): legacy1 when every Intel GPU is Gen8-Gen11, else 26.44 (also in WSL2,
 where the GPU is `/dev/dxg`). The packages need glibc 2.38 or newer (Ubuntu 24.04 and later).
 Every package is checked against its sha256 (Intel's lists; for the legacy graphics compiler and
 the Level Zero loader, which have none, the sha256 of the first download), and the marker file of

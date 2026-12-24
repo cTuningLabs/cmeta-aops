@@ -39,7 +39,15 @@ X.y also runs on X.z for z >= y. For example, the CUDA 13 builds of 2.14.1 have 
 Pascal and Volta GPUs (compute capability 5.x to 7.0), so those take cu126 - and 2.15.0 and 2.16.0 have no
 build for them at all (`--version=2.14.1`) -, and cu128 is the only 2.7.1
 build with code for Blackwell GPUs (compute capability 10.0 and 12.0). The archives bring the CUDA
-run-time libraries they need; only the driver must be installed.
+run-time libraries they need; only the driver must be installed - except the Windows archives from 2.16 on.
+
+**The Windows CUDA archives from 2.16 on** hold LibTorch's own DLLs only (2.16.0+cu134: 1.09 GB, where
+2.15.0+cu134 was 4.27 GB with cuBLAS, cuFFT, cuSOLVER, cuSPARSE, nvrtc, CUPTI and cuDNN). The DLL names carry the
+CUDA minor version (CUPTI's `cupti64_2026.3.1.dll` is CUDA 13.4's alone), so the setup takes the CUDA toolkit of
+the build's own version (`cu134`: 13.4) through `tool/nvcc` with those libraries - from NVIDIA's archives into
+the cMeta cache when the machine has no such toolkit - and cuDNN through `tool/lib-cudnn`, each in a run of its
+own; it checks that every CUDA DLL LibTorch imports is there (read from the DLLs' import tables) and adds their
+folders to the run time library paths. `cuda_libs_apart` in `_desc.yaml` names the first release per system.
 
 Each build has a cache entry of its own (`with.variant` is part of its cache identity).
 
@@ -59,4 +67,6 @@ every request whose parameters it contains). The archive itself is cached here.
 3. Add the CUDA builds to `CUDA_BUILDS` with their architectures (`cuobjdump --list-elf` of
    `lib/libtorch_cuda.so` and `lib/torch_cuda.dll`; the `a` variants, such as `sm_90a`, run only on
    their own architecture and are left out).
-4. Optionally make it the `default_version` in `_desc.yaml`.
+4. Read the zip directory of each Windows CUDA archive: when it no longer carries the CUDA libraries, see
+   `cuda_libs_apart` in `_desc.yaml` (2.16 was the first such release).
+5. Optionally make it the `default_version` in `_desc.yaml`.

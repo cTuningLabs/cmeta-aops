@@ -43,3 +43,6 @@ install_help_text: |
   OpenCL comes with the GPU driver: install or update the driver of your GPU (NVIDIA, AMD,
   Intel; on Linux also the ICD loader, ocl-icd) and run "cx tool setup opencl" again.
   https://github.com/KhronosGroup/OpenCL-ICD-Loader
+
+# Why there is no default_version (cx tool check-updates says it)
+unpinned: 'the system''s OpenCL ICD loader and the GPU vendors'' drivers carry their own versions (their packages); tool lib-opencl pins the Khronos loader and headers that builds use'

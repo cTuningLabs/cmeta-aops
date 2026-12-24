@@ -308,7 +308,8 @@ def test_finish_checks_the_gpu(ns):
 
 
 def test_install_pinned_version_asked_in_detected_form(ns, tmp_path, monkeypatch):
-    """--version=9.27.0 (what cudnn_version.h reports) is the pinned release: no index download."""
+    """--version=<the pin in the form cudnn_version.h reports> is the pinned release: no index download."""
+    pinned = ns['detected_version'](ns['VERSION'])        # the pin, read from the tool: a bump keeps the test as it is
     archive, root = fake_archive(tmp_path, 'cudnn-linux-x86_64-9.27.0.42_cuda13-archive.tar.xz', 'linux-x86_64')
     sha = hashlib.sha256(archive.read_bytes()).hexdigest()
     monkeypatch.setitem(ns['ASSETS']['linux-x86_64'], 13, (ns['ASSETS']['linux-x86_64'][13][0], sha))
@@ -316,5 +317,5 @@ def test_install_pinned_version_asked_in_detected_form(ns, tmp_path, monkeypatch
     work.mkdir()
     monkeypatch.chdir(work)
     tool = make_tool(ns, tmp_path, archive)
-    r = tool.install(ctx_for('linux', 'amd64', '13.3.73'), {'control': {}, 'version': '9.27.0', 'version_simple': '9.27.0'}, None)
+    r = tool.install(ctx_for('linux', 'amd64', '13.3.73'), {'control': {}, 'version': pinned, 'version_simple': pinned}, None)
     assert r['return'] == 0 and len(tool.downloads) == 1 and tool.downloads[0].endswith('_cuda13-archive.tar.xz')

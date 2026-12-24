@@ -50,9 +50,44 @@ storage_key: intel-gpu-runtime
 #                       package names <name>-<version> (its update-alternatives make <name>, which an unpacking
 #                       without root does not run) gets a link of that name, to the newest one
 releases:
-  '26.35.39758.10':
+  '26.44.40734.8':
     for: 'Gen12 and later GPUs: Tiger Lake, Alder/Raptor Lake, Meteor/Arrow/Lunar/Panther Lake, Arc'
     default: true
+    packages:
+      - path: intel/compute-runtime/releases/download/26.44.40734.8/intel-opencl-icd_26.44.40734.8-0_amd64.deb
+        sha256: '9d54a23957cb695a9602d389e70d124b3734331a732e7e20074bb6894e221d22'
+      - path: intel/compute-runtime/releases/download/26.44.40734.8/libze-intel-gpu1_26.44.40734.8-0_amd64.deb
+        sha256: '9e0a335ffeee6d38974b275d074ef2a95c48ddddbd507af810418857278e8142'
+      - path: intel/compute-runtime/releases/download/26.44.40734.8/libigdgmm12_22.10.2_amd64.deb
+        sha256: '053fceadb84a1d2f9a30a0d1bc9b16424b3f1a90cc49900fcd80aadcf25c8a4d'
+      - path: intel/intel-graphics-compiler/releases/download/v2.43.9/intel-igc-core-2_2.43.9+23453_amd64.deb
+        sha256: '552916f771d8ec69a04e88f7c5a760f29c9cb2302dbf721ebde2144eae94817f'
+      - path: intel/intel-graphics-compiler/releases/download/v2.43.9/intel-igc-opencl-2_2.43.9+23453_amd64.deb
+        sha256: 'aec09bf2e1f30f6bfb79597a42b3f7d9935c5835c5cfbf863f28ceff48fc88d6'
+      - path: oneapi-src/level-zero/releases/download/v1.34.0/libze1_1.34.0+u24.04_amd64.deb
+        sha256: '45210e4549cd965ad7b9f160eefe53cbcdba01af341bea7ac7ba0aedeeb613ba'
+
+      # Intel's offline compiler: the ahead-of-time compilation of SYCL kernels for these GPUs (icx
+      # -fsycl-targets=spir64_gen - PyTorch's XPU build on Linux)
+      - path: intel/compute-runtime/releases/download/26.44.40734.8/intel-ocloc_26.44.40734.8-0_amd64.deb
+        sha256: 'fc73b67627c85682c2f9c47266f30fe20922801a65e62f863923af07fd67617e'
+        provides:
+          file: usr/bin/ocloc
+          env: PATH
+
+      # The headers of Level Zero and the loader as a linker names it (as in the line below)
+      - path: oneapi-src/level-zero/releases/download/v1.34.0/libze-dev_1.34.0+u24.04_amd64.deb
+        sha256: '2813bb3b06d0d8c0f3c771051defabdd74da2e454661cd654ebabcfb5ab21c01'
+        provides:
+          - file: usr/include/level_zero/ze_api.h
+            env: CPATH
+            dir: usr/include
+          - file: usr/lib/x86_64-linux-gnu/libze_loader.so
+            env: LIBRARY_PATH
+
+  # The line before (the default until 2026-12-24): taken with --version=26.35.39758.10
+  '26.35.39758.10':
+    for: 'Gen12 and later GPUs: Tiger Lake, Alder/Raptor Lake, Meteor/Arrow/Lunar/Panther Lake, Arc (the line before 26.44)'
     packages:
       - path: intel/compute-runtime/releases/download/26.35.39758.10/intel-opencl-icd_26.35.39758.10-0_amd64.deb
         sha256: '61712caaddeba3d38e4f79e2a0fb23fea25596ca2d72c3144c6eea2331ec4301'
@@ -111,3 +146,10 @@ install_help_text: |
   It needs Linux on x86_64 with an Intel GPU (Gen8 or later); on Windows install or update
   the Intel graphics driver. The packages are also in most distributions (sudo):
   intel-opencl-icd and libze-intel-gpu1 (Ubuntu/Debian), intel-compute-runtime (Fedora, Arch).
+
+# The released versions, for cx tool check-updates and explore-tool-versions: Intel's releases of the runtime (compute-runtime tags YY.WW.BUILD.HOTFIX; the old 2018wwNN tags left out)
+cmd_get_versions: '{{global.git.qpath}} ls-remote --tags https://github.com/intel/compute-runtime'
+cmd_get_versions_uses:
+  - task: setup,a2f9b61079ce4333
+    name: git,959d8c0fbc004bd0
+cmd_get_versions_regex: 'refs/tags/(\d{2}\.\d+\.\d+\.\d+)$'

@@ -43,6 +43,49 @@ All notable changes to cMeta AOps are documented here, newest first.
 - **PyTorch 2.16.0 from source by default:** `tool/pytorch` and the default checkout of `build-pytorch` (v2.16.0),
   after a lean CPU build of build-pytorch at that tag on Linux. Its CMake rule (3.27) is that of 2.15. The test of
   tool/pytorch checks that its pin is the release build-pytorch checks out, instead of naming a version.
+- **`cx tool check-updates --all` sees the accelerator stacks.**
+  - The pip-<package> tools (pip-torch, pip-jax, pip-mlx ...), which are never set up by themselves, are asked
+    as `setup pip <package>`: before, they answered with their own error.
+  - `intel-gpu-runtime`, `intel-npu-runtime` and `torch-cpp-prebuilt` list their released versions from their
+    upstream tags (`cmd_get_versions`).
+  - The tools that follow the machine say why they have no pin (`unpinned`): cuda (the driver's), lib-cuda and
+    ncu (the toolkit's), hipcc and rocm (ROCm's), opencl and vulkan (the system's), apple.xcode and
+    apple.xcode.clang (Xcode's).
+- **Intel GPU runtime 26.44.40734.8** is the default line for Gen12 and later GPUs: compute-runtime 26.44.40734.8,
+  graphics compiler 2.43.9, gmmlib 22.10.2, the Level Zero loader 1.34.0.
+  - Each package is pinned by its SHA-256 (Intel's checksum list, and GitHub's digests for the compiler).
+  - 26.35.39758.10 stays (`--version=26.35.39758.10`).
+  - The test of the lines checks the default and the legacy line, and lets a line before the default stay.
+- **cuDNN 9.29.0.40** is what an install takes: NVIDIA's archives pinned by the SHA-256 of its
+  `redistrib_9.29.0.json`. 9.27.0 remains available with `--version=9.27.0`. `--status` and check-updates name the
+  newest release NVIDIA lists (a `latest_version` hook).
+- **PyTorch 2.16 on Intel GPUs:** `build-pytorch` names Deep Learning Essentials 2026.2 and a Windows graphics driver
+  of at least 32.0.101.9175 for PyTorch 2.16 (Intel's page "PyTorch Prerequisites for Intel GPUs", 2.16).
+  `tool/oneapi`'s default line follows the PyTorch that build-pytorch builds by default: 2026.2 (2026.1 before).
+- **test-openvino:** the error a device may make follows the precision it computed in: 1e-2 of the largest output,
+  or twice what rounding a dot product of n terms to that precision gives (2 sqrt(n) units of its last place) when
+  that is more. An ARM CPU that computes in f16 by default failed the fixed 1e-2 before.
+- **LibTorch 2.16 with CUDA on Windows starts again** (`torch-cpp-prebuilt`, and `torch-cpp --with.build=prebuilt`).
+  - From 2.16, PyTorch's Windows archives of a CUDA build hold LibTorch's own DLLs only: no cuBLAS, cuFFT,
+    cuSOLVER, cuSPARSE, nvrtc, CUPTI or cuDNN. 2.15 held them. A program stopped at its start with STATUS_DLL_NOT_FOUND.
+  - The setup now takes the CUDA toolkit of the build's own CUDA version (cu134 gives 13.4) from tool nvcc, with
+    those libraries, in a run of its own, so the compiler a program builds with stays as chosen. It takes cuDNN
+    from tool lib-cudnn.
+  - It adds the folders of the DLLs that LibTorch imports to the run time library paths. It reads those names from
+    the DLLs' import tables, and it names a missing one before the program runs.
+  - The DLL names carry the CUDA minor version: CUPTI's DLL of 13.4 is not the one of 13.3. Another toolkit
+    therefore does not do.
+  - `cuda_libs_apart` in its `_desc.yaml` says from which release on, per system. The Linux archives still carry
+    the libraries.
+- **`setup-run`: the dynamic library folders of a program's tools are added to the run's PATH, not replaced.**
+  Before, when the run had any dynamic library of its own (setup-dynamic-libs), the folders of
+  `global_keys_with_dynamic_libs` (torch-cpp's) were dropped on Windows.
+- **tool python: an activated venv is taken again when cMeta itself runs in a venv of the same Python.**
+  - cMeta as a uv tool and a `uv venv` activated in the shell are both venvs of uv's Python. On Linux and macOS
+    their pythons are links to one file.
+  - The two were compared by that file, so the activated venv counted as cMeta's own environment. A plain
+    request then installed a program's packages (torch, numpy ...) into the uv tool's environment.
+  - A venv is now compared by its folder.
 
 ## 0.92.0
 - **run-website: a new repository of a state names the person who prepares it.** The first preparation of a

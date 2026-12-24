@@ -284,6 +284,65 @@ def extract(path, dest):
                 os.chmod(target, mode & 0o777)
 
 
+def cuda_of_variant(variant):
+    """The CUDA version of a build's name: cu134 -> 13.4, cu126 -> 12.6, cu92 -> 9.2 ('' for another build)."""
+    digits = variant[2:] if variant.startswith('cu') else ''
+    return f'{digits[:-1]}.{digits[-1]}' if digits.isdigit() and len(digits) >= 2 else ''
+
+
+def pe_imports(path):
+    """
+    The DLL names a Windows DLL or program imports (its import table and its delay-load table), read from the
+    file's headers alone: the standard library, no other tool. [] for a file that is no PE file.
+    """
+    import struct
+    names = []
+    with open(path, 'rb') as f:
+        def read(offset, size):
+            f.seek(offset)
+            return f.read(size)
+        head = read(0, 64)
+        if head[:2] != b'MZ':
+            return []
+        pe = struct.unpack_from('<I', head, 0x3C)[0]
+        coff = read(pe, 24)
+        if coff[:4] != b'PE\0\0':
+            return []
+        sections, optional_size = struct.unpack_from('<H', coff, 6)[0], struct.unpack_from('<H', coff, 20)[0]
+        optional = read(pe + 24, optional_size)
+        magic = struct.unpack_from('<H', optional, 0)[0]
+        directories = 112 if magic == 0x20b else 96
+        table = read(pe + 24 + optional_size, 40 * sections)
+        spans = [struct.unpack_from('<IIII', table, 40 * i + 8) for i in range(sections)]
+
+        def offset_of(rva):
+            for vsize, vaddr, rsize, raddr in spans:
+                if vaddr <= rva < vaddr + max(vsize, rsize):
+                    return raddr + rva - vaddr
+            return None
+
+        def text_at(rva):
+            o = offset_of(rva)
+            if o is None:
+                return ''
+            raw = read(o, 260)
+            return raw.split(b'\0', 1)[0].decode('ascii', 'replace')
+
+        # (index 1: the imports, 20 bytes per entry, its name at 12; index 13: the delay-loaded ones, 32 bytes, name at 4)
+        for index, size, at in ((1, 20, 12), (13, 32, 4)):
+            rva = struct.unpack_from('<I', optional, directories + 8 * index)[0]
+            o = offset_of(rva) if rva else None
+            while o is not None:
+                entry = read(o, size)
+                if len(entry) < size or not any(entry):
+                    break
+                name = text_at(struct.unpack_from('<I', entry, at)[0])
+                if name and name not in names:
+                    names.append(name)
+                o += size
+    return names
+
+
 class CTool(InitCTool):
     """
     """
@@ -411,3 +470,116 @@ class CTool(InitCTool):
             if build:
                 features['variant'] = build
         return {'return': 0, 'paths': paths}
+
+    ############################################################
+    def finish_dynamic_result(self,
+                              ctx: dict,
+                              result: dict = {},
+                              params: dict = {},
+    ):
+        """
+        A CUDA build whose archive does not carry the CUDA libraries (cuda_libs_apart of _desc.yaml: Windows from
+        2.16 on): the libraries of the toolkit (tool lib-cuda) and cuDNN (tool lib-cudnn) are set up, and the folders
+        of their DLLs follow LibTorch's lib in the run time library paths. Here, so that a reused result gets them too.
+        """
+        if result.get('return', 0) > 0 or params.get('version_check', False):
+            return {'return': 0}
+
+        features = result.get('features') or {}
+        version = str(result.get('version') or params.get('version_simple') or '')
+        lib = (features.get('paths') or {}).get('lib') or ''
+        r = self.cuda_libs_apart(ctx, version, str(features.get('variant') or ''), lib)
+        if r['return'] > 0:
+            return r
+        if r['folders']:
+            dyn = features.setdefault('paths', {}).setdefault('found_dynamic_lib_paths', [])
+            dyn.extend(f for f in r['folders'] if f not in dyn)
+            features['cuda_libs_apart'] = r['folders']
+            # (the task setup keeps a change only when it is handed back as 'result')
+            return {'return': 0, 'result': result}
+        return {'return': 0}
+
+    ############################################################
+    def cuda_libs_apart(self, ctx, version, variant, lib = ''):
+        """
+        The folders of the CUDA libraries a build needs beside its archive: {'return': 0, 'folders': [...]}, with no
+        folder when its archive carries them (another system, an older release, a build for no CUDA).
+
+        The libraries are those of the CUDA version the build was made with (cu134: 13.4): its DLL names carry that
+        version (CUPTI's cupti64_2026.3.1.dll belongs to CUDA 13.4 alone). That toolkit is set up by tool nvcc with
+        the libraries of cuda_libs_names (from NVIDIA's archives into the cMeta cache when this machine has no such
+        toolkit), in a run of its own: tool nvcc keeps one storage key (nvcc) in a run, so asked in this run it would
+        give the compiler the program builds with, whatever version is asked; and that compiler stays as it was chosen.
+        cuDNN comes from tool lib-cudnn. Then every CUDA DLL that LibTorch's own DLLs import (lib, its lib folder) is
+        looked for in those folders, and a missing one is named here rather than at the program's start.
+        """
+        _global = ctx['tasks']['global']
+        uname = _global['host']['os']['uname']
+        since = (self.cdesc.get('cuda_libs_apart') or {}).get(uname)
+        numbers = lambda v: tuple(int(x) for x in str(v).split('.')[:2] if x.isdigit())
+        cuda = cuda_of_variant(variant)
+        if not since or not cuda or not version or numbers(version) < numbers(since):
+            return {'return': 0, 'folders': []}
+
+        con = ctx['control'].get('con', False)
+        quiet = ctx['control'].get('quiet', False)
+        verbose = ctx['control'].get('verbose', False)
+
+        if con:
+            print(f'cMeta info: PyTorch\'s LibTorch {version} ({variant}) for {uname} carries no CUDA libraries: '
+                  f'they come from the CUDA {cuda} toolkit (tool nvcc) and cuDNN (tool lib-cudnn)')
+
+        folders = []
+        homes = []
+
+        # The toolkit of the build's CUDA version: a run of its own (no ctx), its result read from the answer
+        r = self.cm.access({'category': 'task,c36be4b9314a45e0', 'command': 'run', 'arg1': 'setup,a2f9b61079ce4333',
+                            'name': 'nvcc,7f0e9193fef74919', 'version': cuda,
+                            'with': {'cuda_libs': list(self.cdesc.get('cuda_libs_names') or [])},
+                            'con': con, 'quiet': quiet, 'verbose': verbose})
+        if self.cm.catch_error(r, fail16 = True): return r
+        toolkit = ((r.get('features') or {}).get('paths') or {}).get('home') or ''
+        if not toolkit:
+            return self.cm.error(f'tool nvcc {cuda} was set up, but its answer names no folder (features.paths.home)')
+        homes.append(toolkit)
+
+        # cuDNN (one for a CUDA major version: cudnn64_9.dll): a run of its own too, so that the program's own run
+        # gets no tool it did not ask for (its dynamic libraries would change the run's library path)
+        r = self.cm.access({'category': 'task,c36be4b9314a45e0', 'command': 'run', 'arg1': 'setup,a2f9b61079ce4333',
+                            'name': 'lib-cudnn,440a30eb25b64853', 'con': con, 'quiet': quiet, 'verbose': verbose})
+        if self.cm.catch_error(r, fail16 = True): return r
+        paths = (r.get('features') or {}).get('paths') or {}
+        if paths.get('home'):
+            homes.append(paths['home'])
+        for folder in (paths.get('dynamic_libs') or [paths.get('dynamic_lib')]):
+            if folder and folder not in folders:
+                folders.append(folder)
+
+        # Every CUDA DLL LibTorch imports (names beginning with cu or nv that its own lib folder does not hold): looked
+        # for in cuDNN's DLL folder, then anywhere in the toolkit (bin/x64, extras/CUPTI/lib64, ...) - one walk per home
+        own = {n.lower() for n in os.listdir(lib)} if lib and os.path.isdir(lib) else set()
+        wanted = []
+        for dll in sorted(os.listdir(lib)) if own else []:
+            if dll.lower().endswith('.dll'):
+                for name in pe_imports(os.path.join(lib, dll)):
+                    low = name.lower()
+                    if low not in own and low.startswith(('cu', 'nv')) and low not in wanted:
+                        wanted.append(low)
+
+        left = [n for n in wanted if not any(os.path.isfile(os.path.join(folder, n)) for folder in folders)]
+        for home in homes:
+            for root, _dirs, files in os.walk(home):
+                here = {f.lower() for f in files}
+                hits = [n for n in left if n in here]
+                if hits:
+                    if root not in folders:
+                        folders.append(root)
+                    left = [n for n in left if n not in hits]
+                if not left:
+                    break
+
+        if left:
+            return self.cm.error(f'LibTorch {version} ({variant}) imports {", ".join(left)}, which the CUDA {cuda} '
+                                 f'toolkit and cuDNN set up here do not have (looked in {"; ".join(homes)})')
+
+        return {'return': 0, 'folders': folders}

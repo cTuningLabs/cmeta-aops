@@ -103,7 +103,7 @@ oneAPI of the machine.
 The driver is declared the same way (`drivers: <target>: <system>`, a `min` per PyTorch
 version): when the driver the target read on the machine is older than the one its vendor names,
 the build says so and goes on - the driver matters when the result runs. Today: the Intel
-graphics driver on Windows for PyTorch 2.15.
+graphics driver on Windows for PyTorch 2.15 and 2.16.
 
 A SYCL extension is no package of its own: it is a part of the compiler and its runtime. PyTorch
 2.15 uses `ipc_memory`, which the compiler of oneAPI 2025.3 does not have - with that release

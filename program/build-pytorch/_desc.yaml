@@ -72,6 +72,11 @@ toolkits:
 
   xpu:
     oneapi:
+      - program_version: '>=2.16,<2.17'
+        version: '2026.2'
+        reason: 'Intel names Deep Learning Essentials 2026.2 for PyTorch 2.16 - the last release of that package (later
+          releases of oneAPI are one oneAPI Toolkit)'
+        source: 'https://www.intel.com/content/www/us/en/developer/articles/tool/pytorch-prerequisites-for-intel-gpu/2-16.html'
       - program_version: '>=2.15,<2.16'
         version: '2026.1'
         works_with: '>=2026.0'
@@ -96,6 +101,9 @@ toolkits:
 drivers:
   xpu:
     windows:
+      - program_version: '>=2.16,<2.17'
+        min: '32.0.101.9175'
+        source: 'https://www.intel.com/content/www/us/en/developer/articles/tool/pytorch-prerequisites-for-intel-gpu/2-16.html'
       - program_version: '>=2.15,<2.16'
         min: '32.0.101.9033'
         source: 'https://www.intel.com/content/www/us/en/developer/articles/tool/pytorch-prerequisites-for-intel-gpu/2-15.html'

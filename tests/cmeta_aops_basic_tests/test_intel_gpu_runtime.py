@@ -123,7 +123,10 @@ def test_the_lines_are_the_data_of_the_description(tool):
     # releases: of _desc.yaml, in their order: a new release of the runtime is an entry there, not code
     import yaml
     desc = yaml.safe_load((REPO_ROOT / "tool" / "intel-gpu-runtime" / "_desc.yaml").read_text(encoding = "utf-8"))
-    assert list(tool["LINES"]) == [str(v) for v in desc["releases"]] == [tool["MODERN"], tool["LEGACY"]]
+    assert list(tool["LINES"]) == [str(v) for v in desc["releases"]]
+    # the default line first; the legacy line chosen by device ids; a line before the default stays for --version
+    assert list(tool["LINES"])[0] == tool["MODERN"] and tool["LEGACY"] in tool["LINES"]
+    assert [v for v, line in tool["LINES"].items() if line.get("default")] == [tool["MODERN"]]
     assert tool["LINES"][tool["MODERN"]]["default"] is True and tool["LINES"][tool["LEGACY"]]["device_id_prefixes"]
     assert all(line["for"] for line in tool["LINES"].values())
 

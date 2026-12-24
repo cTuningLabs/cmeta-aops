@@ -70,3 +70,6 @@ install_help_text: |
   x86_64, no root); Ubuntu 26.04 and later: "sudo apt install rocm-smi" (or "rocm" for everything);
   other systems: https://rocm.docs.amd.com/en/latest - then "cx tool setup rocm". The user also needs the
   groups "render" and "video": "cx task run setup-amd-gpu" does that.
+
+# Why there is no default_version (cx tool check-updates says it)
+unpinned: 'AMD''s Python distribution of ROCm (TheRock, its stable channel) installs its newest release for the GPU found; otherwise the system''s packages (the distribution''s or AMD''s): no install command takes a version'

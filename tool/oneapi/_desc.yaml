@@ -29,9 +29,10 @@ copyright: 2025-2026 Grigori Fursin and cTuning Labs. See the COPYRIGHT and LICE
 storage_key: oneapi
 
 # The line of oneAPI an install takes when none is asked: the one Intel names for the PyTorch that build-pytorch
-# builds by default (2.15: https://www.intel.com/content/www/us/en/developer/articles/tool/pytorch-prerequisites-for-intel-gpu/2-15.html).
+# builds by default (2.16: https://www.intel.com/content/www/us/en/developer/articles/tool/pytorch-prerequisites-for-intel-gpu/2-16.html;
+# 2026.1 until 2026-12-24, for 2.15).
 # A build names its own need (build-pytorch: toolkits), so this default matters for a bare "cx tool setup oneapi".
-default_version: '2026.1'
+default_version: '2026.2'
 
 # Intel Deep Learning Essentials by Intel's release name. Intel names the file of each system with a build number of
 # its own and keeps it at an address that cannot be derived: hence the table (from Intel's pages "PyTorch

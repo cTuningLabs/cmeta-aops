@@ -622,7 +622,12 @@ class CTask(InitCTask):
         if 'setup-dynamic-libs' in ctx['tasks']['local']:
             dynamic_lib_paths = ctx['tasks']['local']['setup-dynamic-libs'].get('found_dynamic_lib_paths')
             if dynamic_lib_paths:
-                ctx['tasks']['local']['run_time_env']['+PATH'] = dynamic_lib_paths
+                # Added after the folders already there (a program's global_keys_with_dynamic_libs, above), which
+                # this list replaced before (2026-12-24: LibTorch's CUDA libraries were dropped on Windows)
+                env_path = ctx['tasks']['local']['run_time_env'].setdefault('+PATH', [])
+                for f in dynamic_lib_paths:
+                    if f not in env_path:
+                        env_path.append(f)
 
         if cmds:
             if con and verbose:

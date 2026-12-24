@@ -411,8 +411,14 @@ class Category(InitCategory):
         rows = []
         for name in names:
             saved = dict(ctx['control'])
+            # A pip-<package> tool is not set up by itself (its _error says so): tool/pip reads it for "setup pip
+            # <package>", so its newest version is asked that way (2026-12-24: --all asked pip-torch and got its error)
+            ask = {'name': name}
+            package = self.pip_package_of_tool(name)
+            if package:
+                ask = {'name': 'pip', 'with': {'package': package}}
             r = self.cm.access({'category': self.cmeta['uses_categories']['task'], 'command': 'run',
-                                'arg1': self.cmeta['uses_artifacts']['tool::setup'], 'name': name,
+                                'arg1': self.cmeta['uses_artifacts']['tool::setup'], **ask,
                                 'check_update': True, 'refresh_versions': bool(refresh_versions),
                                 'ctx': ctx, 'con': False, 'quiet': True})
             ctx['control'].clear()
@@ -483,6 +489,25 @@ class Category(InitCategory):
                 print (f'cMeta info: the report is in {result["output"]}')
 
         return result
+
+    ############################################################
+    def pip_package_of_tool(self, name):
+        """
+        The package of a pip-<package> tool - the artifact tool/pip reads for "setup pip <package>" (its name is
+        f'pip-{package}' there) and that is never set up by itself (its _desc has _error) - else None.
+        """
+        if not str(name).startswith('pip-'):
+            return None
+
+        r = self.cm.access({'category': TOOL_CATEGORY, 'command': 'find', 'arg1': name, 'con': False})
+        if r['return'] > 0 or len(r.get('artifacts', [])) != 1:
+            return None
+
+        rd = self.cm.utils.files.safe_read_yaml_or_json(os.path.join(r['artifacts'][0]['path'], '_desc'))
+        if rd['return'] > 0 or not (rd.get('data') or {}).get('_error'):
+            return None
+
+        return str(name)[len('pip-'):]
 
     ############################################################
     def run(self, params):

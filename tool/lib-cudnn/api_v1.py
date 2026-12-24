@@ -22,36 +22,37 @@ from tool_c393ba5c6fa14f66.api.ctool import InitCTool
 from tool_c393ba5c6fa14f66.api.common_release import _download, _sha256
 
 REDIST = 'https://developer.download.nvidia.com/compute/cudnn/redist/'
-VERSION = '9.27.0.42'
+VERSION = '9.29.0.40'
 
 # NVIDIA's platform names for cMeta's uname and uarch
 PLATFORMS = {('linux', 'amd64'): 'linux-x86_64', ('linux', 'arm64'): 'linux-sbsa',
              ('windows', 'amd64'): 'windows-x86_64', ('windows', 'arm64'): 'windows-arm64'}
 
-# cuDNN 9.27.0.42 (redistrib_9.27.0.json, 2026-09-29): the archive and its SHA-256 per platform and
-# CUDA major version. Other 9.x versions are read from their redistrib_<version>.json.
+# cuDNN 9.29.0.40 (redistrib_9.29.0.json, 2026-12-02): the archive and its SHA-256 per platform and
+# CUDA major version. Other 9.x versions are read from their redistrib_<version>.json (9.27.0.42 was the
+# version here until 2026-12-24: --version=9.27.0).
 ASSETS = {
     'linux-x86_64': {
-        12: ('cudnn/linux-x86_64/cudnn-linux-x86_64-9.27.0.42_cuda12-archive.tar.xz',
-             'dc45f8c5fd44955c6e950c690ea92c28ea848ffb1fefbaabf3a9d175d961263a'),
-        13: ('cudnn/linux-x86_64/cudnn-linux-x86_64-9.27.0.42_cuda13-archive.tar.xz',
-             'dd3245ba3aca8593934fc946d08649ad3a5ee8500e8da3870bc23bf7ddccd7f9'),
+        12: ('cudnn/linux-x86_64/cudnn-linux-x86_64-9.29.0.40_cuda12-archive.tar.xz',
+             'd941ed10c4e61ad05e6d13d6047bb5bba5d2be0d2385acc38bf238ae870f3226'),
+        13: ('cudnn/linux-x86_64/cudnn-linux-x86_64-9.29.0.40_cuda13-archive.tar.xz',
+             '2d3bd3b2a0eea4ac499f6c42004d14c38bb485bb771f7df1c445baf0352cb9c6'),
     },
     'linux-sbsa': {
-        12: ('cudnn/linux-sbsa/cudnn-linux-sbsa-9.27.0.42_cuda12-archive.tar.xz',
-             '397efa8eb25285ee289ef10274e643218edb7cbe6088cdb453afca1030e149c9'),
-        13: ('cudnn/linux-sbsa/cudnn-linux-sbsa-9.27.0.42_cuda13-archive.tar.xz',
-             '74912c0c6182d7af2cd35619241674781dd4ca716a5ba87b01157b78ee959001'),
+        12: ('cudnn/linux-sbsa/cudnn-linux-sbsa-9.29.0.40_cuda12-archive.tar.xz',
+             '2f1c76f71cc8b161e1d4cc39aa50a191cdf07d666b154d330efeeb91631aa744'),
+        13: ('cudnn/linux-sbsa/cudnn-linux-sbsa-9.29.0.40_cuda13-archive.tar.xz',
+             '1898267b3cd5e8349d2c6b078348c5eba8c99c1b954c14ac2abe2304bf038518'),
     },
     'windows-x86_64': {
-        12: ('cudnn/windows-x86_64/cudnn-windows-x86_64-9.27.0.42_cuda12-archive.zip',
-             '93949680d6499ad0f17fc1abb131825c9dd41b460844513f608e840e0c8ce72b'),
-        13: ('cudnn/windows-x86_64/cudnn-windows-x86_64-9.27.0.42_cuda13-archive.zip',
-             '15595c7b52896262a0e590f02b3b3851c6a2c9046a72047526deaf59a9cbf7d5'),
+        12: ('cudnn/windows-x86_64/cudnn-windows-x86_64-9.29.0.40_cuda12-archive.zip',
+             'f7329baaed1fcbd950ac3375574c0ce6c540d71abe7895073920a0517b6c7e2d'),
+        13: ('cudnn/windows-x86_64/cudnn-windows-x86_64-9.29.0.40_cuda13-archive.zip',
+             '45ef0ef560be027d3d3febacf6c1025a055766ff029f585bdd80481ec6078e3a'),
     },
     'windows-arm64': {
-        13: ('cudnn/windows-arm64/cudnn-windows-arm64-9.27.0.42_cuda13-archive.zip',
-             'c34d906b19df16d370d31b78b1ee480a07e6f827fdabfea63acb914528a9b85c'),
+        13: ('cudnn/windows-arm64/cudnn-windows-arm64-9.29.0.40_cuda13-archive.zip',
+             '3c69985c92964f292ea09d7850a521a2c4a655148a7372e55bd1fa63058324be'),
     },
 }
 
@@ -301,6 +302,23 @@ class CTool(InitCTool):
                  found_paths_with_versions[path] = {'output':version, 'features':features}
 
         return {'return':0, 'found_paths_with_versions':found_paths_with_versions}
+
+    ############################################################
+    def latest_version(self, ctx, params):
+        """
+        The newest cuDNN NVIDIA lists - the highest redistrib_<version>.json of its redistributable folder - for
+        --status and cx tool check-updates (task/setup asks for it). An install without --version takes VERSION.
+        """
+        import urllib.request
+        try:
+            with urllib.request.urlopen(REDIST, timeout = 30) as f:
+                page = f.read().decode('utf-8', 'replace')
+        except Exception as e:
+            return {'return': 16, 'error': f'cannot read the list of cuDNN releases at {REDIST}: {e}'}
+        found = sorted({version_numbers(v) for v in re.findall(r'redistrib_(\d+\.\d+\.\d+)\.json', page)})
+        if not found:
+            return {'return': 16, 'error': f'no redistrib_<version>.json in {REDIST}'}
+        return {'return': 0, 'version': '.'.join(str(x) for x in found[-1]), 'source': f'NVIDIA - {REDIST}'}
 
     ############################################################
     def install(self,
