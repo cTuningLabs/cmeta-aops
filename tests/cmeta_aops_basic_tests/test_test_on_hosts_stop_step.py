@@ -48,6 +48,9 @@ def start_round(tmp_path, commands):
     fake_cx(tmp_path / 'bin')
     (tmp_path / 'tree').mkdir()
     root = tmp_path / 'round'
+    # (no venv of the round: these tests are about the steps; the venv has its own tests in test_test_on_hosts_runner_home)
+    root.mkdir()
+    (root / 'cmeta-test.json').write_text(json.dumps({'round': {'venv': False}}))
     env = dict(os.environ, PATH = str(tmp_path / 'bin') + os.pathsep + os.environ.get('PATH', ''),
                FAKE_HOME = str(root / 'home'), FAKE_LOG = str(tmp_path / 'calls.log'))
     p = subprocess.Popen([sys.executable, str(RUNNER), str(root), str(tmp_path / 'tree')] + list(commands), env = env,
@@ -110,7 +113,7 @@ def test_a_stop_asked_before_a_step_started_is_not_for_it(tmp_path):
 def test_on_windows_the_rounds_home_keeps_its_file_cache_in_the_rounds_folder(tmp_path):
     p, root = start_round(tmp_path, ['task run one -q'])
     assert p.wait(120) == 0
-    steps = (root / 'work' / 'steps.txt').read_text().splitlines()
+    steps = [s for s in (root / 'work' / 'steps.txt').read_text().splitlines() if not s.startswith('venv: ')]
     calls = (tmp_path / 'calls.log').read_text().splitlines()
     wanted = '--meta.file_cache=%s' % (root / 'fc')
     if os.name == 'nt':

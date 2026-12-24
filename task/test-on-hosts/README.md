@@ -69,6 +69,16 @@ How it runs:
 - The runner gives each host a throwaway home (`<root>/home`) and plugs the tree into it. It runs each command in
   `<root>/work`, writes `step-<n>.log` and a line of `steps.txt` per command, then `DONE`.
 - The host's own home, cache and repositories are never touched.
+- **Every step runs with a venv of the round activated** (`<root>/venv`: VIRTUAL_ENV, and its bin folder first on
+  PATH; since 2026-12-24).
+  - A program that installs Python packages without a venv of its own installs them there, never into the Python
+    the host's cx runs on. Before, a round's test-pytorch-with-vision put torch and 25 other packages into a uv
+    tool's cMeta.
+  - It is made with the runner's Python (`python -m venv`), else with uv (`uv venv --seed`, as on an Ubuntu without
+    python3-venv).
+  - It is kept only if cx still answers with it active.
+  - The first line of `steps.txt` says which (`venv: ...`), or why there is none.
+  - `--venv=no` leaves it out: the round's record (`cmeta-test.json`, `round.venv`) tells each host.
 - **On Windows the throwaway home keeps its file cache in the round's folder** (`<root>\fc`, set with
   `cx config set task --meta.file_cache=...` right after the plug - the step `file-cache` of `steps.txt`): the clones
   and large downloads of the tasks that use the file cache (clone-git-to-cache, the Hugging Face tasks) stay out of

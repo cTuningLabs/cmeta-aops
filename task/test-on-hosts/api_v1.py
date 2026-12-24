@@ -187,6 +187,7 @@ class CTask(InitCTask):
             id: str = None,               # the name of the round (default at launch: the time; then required)
             files: str = None,            # collect: only these files of a host's work folder ("*.jsonl,steps.txt" or --files+=)
             to: str = None,               # collect: the folder the results go into (default: <round folder>/collected)
+            venv: bool = True,            # launch: each host's steps run in an activated venv of the round (no: in the shell's Python as it is)
     ):
         """
         launch: the tree packed once, pushed with runner.py to ~/cmeta-tests/<id>/ of each host (cx host push -q)
@@ -264,7 +265,7 @@ class CTask(InitCTask):
                 except OSError as e:
                     return self.cm.error(f'test-on-hosts --cmds_file: {e}')
                 cmds = [l for l in lines if l and not l.startswith('#')] + [c.strip() for c in str(cmds or '').split(';') if c.strip()]
-            return self.launch(con, rid, local, remote, host_list, cmds, tree)
+            return self.launch(con, rid, local, remote, host_list, cmds, tree, venv = venv)
 
         if action == 'peek':
             return self.peek(con, rid, local, remote, host_list)
@@ -339,7 +340,7 @@ class CTask(InitCTask):
         return {'return': 0, 'id': rid, 'asked': asked}
 
     ############################################################
-    def launch(self, con, rid, local, remote, host_list, cmds, tree):
+    def launch(self, con, rid, local, remote, host_list, cmds, tree, venv = True):
         commands = list(cmds) if isinstance(cmds, list) else [c.strip() for c in str(cmds or '').split(';') if c.strip()]
         if not commands:
             return self.cm.error('test-on-hosts: nothing to run (--cmds="task run explore-tool-versions yq;...", or --cmds_file=<a file, one command per line>)')
@@ -365,7 +366,7 @@ class CTask(InitCTask):
                'why': 'the commands of the round: ' + '; '.join(commands)[:400], 'status': 'running',
                'started': now.isoformat(timespec = 'seconds'), 'for': {'ai_run': ai_run()} if ai_run() else {},
                'validated': [], 'went_wrong': [], 'keep': False,
-               'round': {'id': rid, 'launched_from': platform.node(), 'commands': commands}}
+               'round': {'id': rid, 'launched_from': platform.node(), 'commands': commands, 'venv': bool(venv)}}
         with open(test_record, 'w', encoding = 'utf-8', newline = '\n') as f:
             json.dump(rec, f, indent = 2, ensure_ascii = False)
 

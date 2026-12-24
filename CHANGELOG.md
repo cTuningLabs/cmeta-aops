@@ -3,6 +3,15 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.92.0.1)
+- **test-on-hosts: every round runs its steps in an activated venv of its own** (`<root>/venv`).
+  - A program that installs Python packages without a venv of its own (test-pytorch-with-vision and others) installs
+    them there, never into the Python the host's cx runs on.
+  - It is made with the runner's Python, else with uv. It is kept only when cx answers with it active, and is said
+    in `steps.txt`.
+  - `--venv=no` leaves it out.
+- **intel-npu-runtime: Intel's Linux NPU driver 1.39.1 is the default.** 1.38.0 stays, taken with
+  `--version=1.38.0`; a version that is not pinned is an error that names the ones that are. The releases are a
+  table, each with the SHA-256 of its two Ubuntu archives (GitHub's digests).
 - **Newer default versions, after `explore-tool-versions` on Linux, macOS and Windows (where each tool is set up)** -
   each newer version worked wherever the one before did: aiperf 0.15.0, aks-flex-node 0.6.0, ansible 2.21.7, cmeta
   0.49.0, conda 26.11.0 (Miniforge), docker 29.10.2, docker-compose 5.8.1, elasticsearch 9.6.0, executorch-android

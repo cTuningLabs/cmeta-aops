@@ -31,9 +31,9 @@ library.
 
 When the system has no driver, the setup does the following:
 
-1. It downloads Intel's release archive (`intel/linux-npu-driver`, release 1.38.0) for the Ubuntu
+1. It downloads Intel's release archive (`intel/linux-npu-driver`, release 1.39.1; 1.38.0 with `--version=1.38.0`) for the Ubuntu
    release from GitHub and checks it against GitHub's sha256.
-2. It unpacks two of the archive's packages into the cache entry (`content/1.38.0/`). It uses
+2. It unpacks two of the archive's packages into the cache entry (`content/1.39.1/`). It uses
    `dpkg-deb -x` when available, otherwise Python (`category/tool/api/common_deb.py`, shared with
    `tool/intel-gpu-runtime`).
 
@@ -42,8 +42,8 @@ installs anything.
 
 | Distribution | Archive | Download |
 |---|---|---|
-| Ubuntu 24.04 to 25.10, other distributions with glibc 2.38 or newer | `linux-npu-driver-v1.38.0.…-ubuntu2404.tar.gz` | 56 MB |
-| Ubuntu 26.04 and later | `linux-npu-driver-v1.38.0.…-ubuntu2604.tar.gz` | 58 MB |
+| Ubuntu 24.04 to 25.10, other distributions with glibc 2.38 or newer | `linux-npu-driver-v1.39.1.…-ubuntu2404.tar.gz` | 65 MB |
+| Ubuntu 26.04 and later | `linux-npu-driver-v1.39.1.…-ubuntu2604.tar.gz` | 67 MB |
 
 On an older glibc (Ubuntu 22.04, Debian 12), the setup fails before it downloads anything.
 
@@ -64,7 +64,7 @@ The setup skips the archive's third package, `intel-fw-npu`: it installs the NPU
 ## What the result exports
 
 For a driver in the cache, the steps that follow get
-`LD_LIBRARY_PATH += content/1.38.0/usr/lib/x86_64-linux-gnu`. That folder holds the driver, its
+`LD_LIBRARY_PATH += content/1.39.1/usr/lib/x86_64-linux-gnu`. That folder holds the driver, its
 compiler, the Level Zero loader and oneTBB, so the loader finds the NPU driver by name.
 
 ## Device access and firmware
