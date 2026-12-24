@@ -18,7 +18,7 @@ authors: Grigori Fursin
 names:
   - kubelogin{{global.host.vars.file_ext_exe}}
 
-default_version: '0.2.22'
+default_version: '0.2.23'
 match_version:
   - regex: 'v(\d+\.\d+\.\d+)'
     group: 1

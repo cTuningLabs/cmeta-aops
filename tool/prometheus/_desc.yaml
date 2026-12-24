@@ -4,7 +4,7 @@ description: Detect or install Prometheus (with promtool) from the official chec
 names:
   - prometheus{{global.host.vars.file_ext_exe}}
 
-default_version: '3.16.0'
+default_version: '3.17.0'
 
 cmd_get_version: '{{tool_path}} --version'
 match_version:

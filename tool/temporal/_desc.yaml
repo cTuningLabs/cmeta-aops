@@ -14,7 +14,7 @@ authors: Grigori Fursin
 names:
   - temporal{{global.host.vars.file_ext_exe}}
 
-default_version: '1.10.1'
+default_version: '1.11.0'
 
 # "temporal version 1.10.1 (Server 1.29.x, UI 2.4x.x)"
 match_version:

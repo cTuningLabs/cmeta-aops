@@ -15,7 +15,7 @@ copyright: 2025-2026 Grigori Fursin and cTuning Labs. See the COPYRIGHT and LICE
 #   cx tool setup executorch-android                  # the pinned release
 #   cx tool setup executorch-android --version=1.4.0 --new
 
-default_version: '1.5.1'
+default_version: '1.7.0'
 
 cmd_get_versions: '{{global.curl.qpath}} -s https://repo1.maven.org/maven2/org/pytorch/executorch-android/maven-metadata.xml'
 cmd_get_versions_uses:

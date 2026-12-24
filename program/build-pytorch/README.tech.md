@@ -6,7 +6,7 @@ venv of its own, and runs a device check. Release wheels come from `tool/pytorch
 [task/target/README.tech.md](../../task/target/README.tech.md).
 
 ```bash
-cx program run build-pytorch --compute=cuda                   # v2.15.0 for the detected GPU (hours)
+cx program run build-pytorch --compute=cuda                   # v2.16.0 for the detected GPU (hours)
 cx program run build-pytorch --compute=metal                  # MPS on macOS
 cx program run build-pytorch --compute=cpu,cuda --target_tmp=auto
 cx program run build-pytorch --compute=cuda --checkout=v2.14.0 --max_jobs=4 --compile.d.USE_FLASH_ATTENTION=OFF
@@ -16,7 +16,7 @@ cx program run build-pytorch --compute=cuda --compile.variation=minimal --compil
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--checkout` | `v2.15.0` | tag, branch or commit; a tag also sets `PYTORCH_BUILD_VERSION` |
+| `--checkout` | `v2.16.0` | tag, branch or commit; a tag also sets `PYTORCH_BUILD_VERSION` |
 | `--max_jobs` | sized to the RAM free now (4 GiB per CUDA job, 3 GiB per C++ job, 2 GiB kept for the system) | `MAX_JOBS` |
 | `--compile.d.<VAR>=<value>` | `USE_DISTRIBUTED=OFF` | a build variable of `setup.py` (`ON`/`OFF` become `1`/`0`) |
 | `--compile.variation=<name>` | none | a named set of the build's parts: `lean`, `minimal` (below) |

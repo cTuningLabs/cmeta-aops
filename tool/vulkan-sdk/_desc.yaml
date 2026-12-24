@@ -26,7 +26,7 @@ copyright: 2025-2026 Grigori Fursin and cTuning Labs. See the COPYRIGHT and LICE
 
 storage_key: vulkan-sdk
 
-default_version: '1.4.363.0'
+default_version: '1.4.370.0'
 
 match_version:
   - regex: 'Vulkan SDK\s+(\S+)'

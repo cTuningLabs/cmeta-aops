@@ -65,7 +65,7 @@ toolkits:
     cmake:
       - program_version: '>=2.8'
         version: '>=3.27'
-        source: 'cmake_minimum_required(VERSION 3.27) in its CMakeLists.txt (v2.8.0 ... v2.15.0)'
+        source: 'cmake_minimum_required(VERSION 3.27) in its CMakeLists.txt (v2.8.0 ... v2.16.0)'
       - program_version: '>=2.4,<2.8'
         version: '>=3.18'
         source: 'cmake_minimum_required(VERSION 3.18) in its CMakeLists.txt (v2.4.0 ... v2.7.0)'
@@ -375,7 +375,7 @@ updates:
             url: 'https://github.com/pytorch/pytorch'
 
             # The newest release (master is the next development version); --checkout=<tag|branch>
-            checkout: '{{params.checkout|v2.15.0}}'
+            checkout: '{{params.checkout|v2.16.0}}'
 
             # its tag alone for a variation or named parts (a clone of its own beside the full one); whole otherwise
             depth: '{{local.pytorch_superproject_depth|$None}}'

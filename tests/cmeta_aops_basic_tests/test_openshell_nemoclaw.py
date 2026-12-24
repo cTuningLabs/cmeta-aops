@@ -4,7 +4,8 @@ See the COPYRIGHT and LICENSE files in the project root for details.
 
 Offline tests of tool/openshell, task/run-openshell-gateway and tool/nemoclaw (2026-10-17): the release assets of each
 OS and CPU, the gateway's configuration text (plaintext on loopback, the JWT keys of generate-certs, the driver only
-when asked), the reading of the CLI's gateway list, the Docker Desktop hint, NemoClaw's launcher and Node check.
+when asked), the reading of the CLI's gateway list, the Docker Desktop hint, NemoClaw's launcher and Node check;
+2026-12-24: NemoClaw 0.1.x from NVIDIA's built archives, 0.0.x built as before.
 """
 
 import importlib.util
@@ -61,7 +62,8 @@ def gateway(ctask_helpers):
 @pytest.fixture(scope='module')
 def nemoclaw():
     return load('tool/nemoclaw/api_v1.py', {'tool_c393ba5c6fa14f66': {}, 'tool_c393ba5c6fa14f66.api': {},
-                                            'tool_c393ba5c6fa14f66.api.ctool': {'InitCTool': Base}})
+                                            'tool_c393ba5c6fa14f66.api.ctool': {'InitCTool': Base},
+                                            'tool_c393ba5c6fa14f66.api.common_release': {'install_release': None}})
 
 
 def asset(spec, uname, uarch, version='0.1.4'):
@@ -116,3 +118,40 @@ def test_the_nemoclaw_launcher_and_node(nemoclaw):
     assert 'NEMOCLAW_OPENSHELL_BIN' not in nemoclaw.launcher_text('/n/node', '/s/nemoclaw.js')
     assert nemoclaw.node_ok('v24.21.0') and nemoclaw.node_ok('v22.19.0')
     assert not nemoclaw.node_ok('v22.18.1') and not nemoclaw.node_ok('')
+
+
+def test_nemoclaw_0_1_is_installed_from_nvidia_archives(nemoclaw, monkeypatch):
+    # 0.1.0 (December 2026) is a new program released built: an archive per system, checked by SHA256SUMS
+    assert nemoclaw.released_built('0.1.2') and nemoclaw.released_built('v0.1.0') and nemoclaw.released_built('1.0.0')
+    assert not nemoclaw.released_built('0.0.145') and not nemoclaw.released_built('') and not nemoclaw.released_built(None)
+
+    spec = nemoclaw.RELEASE
+    assert spec['url'].format(version='0.1.2', os='linux', arch='amd64', ext='tar.gz') == \
+        'https://github.com/NVIDIA/NemoClaw/releases/download/v0.1.2/nemoclaw-v0.1.2-linux_amd64.tar.gz'
+    assert spec['checksum']['list'].format(version='0.1.2').endswith('/v0.1.2/SHA256SUMS')
+    assert spec['tree'] and spec['member'].format(os='windows', arch='amd64', exe='.exe') == 'dist/windows_amd64/bin/nemoclaw.exe'
+    assert ['darwin', 'amd64'] in spec['unsupported'] and ['windows', 'arm64'] in spec['unsupported']
+
+    calls = []
+    monkeypatch.setattr(nemoclaw, 'install_release', lambda tool, ctx, params, cmd, s: calls.append((params, s)) or
+                        {'return': 0, 'install_cmd': None, 'found_path': '/e/content/dist/linux_amd64/bin/nemoclaw'})
+
+    class CM:
+        def error(self, text):
+            return {'return': 1, 'error': text}
+
+    tool = nemoclaw.CTool.__new__(nemoclaw.CTool)
+    tool.cm = CM()
+    tool.cdesc = {'default_version': '0.1.2'}
+
+    def ctx(uname):
+        return {'tasks': {'nested_call': 0, 'global': {'host': {'os': {'uname': uname, 'uarch': 'amd64'}}}}}
+
+    # the default 0.1.2, on Windows too (an archive for Windows): no git, no Node.js, no build
+    for uname in ('linux', 'windows'):
+        r = tool.install(ctx(uname), {'control': {}})
+        assert r['return'] == 0 and calls[-1][1] is spec and calls[-1][0]['version_simple'] == '0.1.2'
+
+    # 0.0.x on Windows: refused as before, before anything is set up, with the way out
+    r = tool.install(ctx('windows'), {'control': {}, 'version': '0.0.145', 'version_simple': '0.0.145'})
+    assert r['return'] == 1 and 'WSL2' in r['error'] and '0.1.0' in r['error'] and len(calls) == 2

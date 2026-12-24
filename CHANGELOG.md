@@ -2,6 +2,48 @@
 
 All notable changes to cMeta AOps are documented here, newest first.
 
+## DEV VERSION (0.92.0.1)
+- **Newer default versions, after `explore-tool-versions` on Linux, macOS and Windows (where each tool is set up)** -
+  each newer version worked wherever the one before did: aiperf 0.15.0, aks-flex-node 0.6.0, ansible 2.21.7, cmeta
+  0.49.0, conda 26.11.0 (Miniforge), docker 29.10.2, docker-compose 5.8.1, elasticsearch 9.6.0, executorch-android
+  1.7.0, flux 2.10.2, golangci-lint 2.16.0, grafana 13.4.1, grafana-alloy 1.23.0, helm 4.3.3, kubectl 1.38.0,
+  kubelogin 0.2.23, lima 2.3.2, obsidian 1.16.2 (the pin is its Linux AppImage's; Windows and macOS follow the
+  system's channel), openshell 0.1.14, opentofu 1.13.13, paperclip 2026.1221.0, pi 1.11.0, prometheus 3.17.0, ray
+  2.61.0, rclone 1.76.1, sccache 0.23.0, temporal 1.11.0, tensorboard 2.22.0, terraform 1.17.3, yq 4.55.1, and
+  llama-cpp 13368 - its stable release 1.2.0 - with build-llama-cpp's default checkout b13368 (the releases the tool
+  knows by name gain 1.1.1 = 12977 and 1.2.0 = 13368).
+- **New versions pinned by their SHA-256** - the publisher's own digest where it publishes one, checked against
+  downloads on two systems, else the digest of those downloads, which agree: cloudflared 2026.12.2 (its five files),
+  flatc 26.12.11 (the four archives), lib-sodium and lib-sodium-android 1.0.23 (the source; the MSVC build for
+  Windows), lib-level-zero 1.37.0 (Intel's SDK for Windows), lib-opencl 2026.12.21 (the Khronos headers and ICD
+  loader), rar 7.30. They are the defaults now, as is lib-openssl-android 4.1.1 (built and run on an Android phone).
+  The tests of flatc read the pinned version from `_desc.yaml` and check that it has digests, instead of naming a
+  version.
+- **rar: a release may name its own files (`release.files_by_version`).** RARLAB renamed the macOS package of 7.30
+  (`rarmacos-arm64-<version>.tar.gz`) and publishes it for ARM64 only. `files_by_version.<version>` in `_desc.yaml`
+  names a file of that version, or says with null that it has none for a system; `install_rarlab` of
+  `category/tool/api/common_release.py` reads it, and a missing package names the version. A Mac with an Intel CPU
+  keeps 7.23 (`--version=7.23`). Tests: `test_tool_rar_unrar.py`.
+- **nemoclaw 0.1: NVIDIA's release archives.** NemoClaw 0.1 is a new program, published as an archive per system
+  with a SHA256SUMS file: 0.1.x is installed from it (`install_release`, each archive checked against that list) on
+  Linux (amd64, arm64), macOS (arm64) and Windows (amd64); 0.0.x is still built from its tag with Node.js on Linux
+  and macOS (`--version=0.0.145`), and Windows is told to take 0.1. The default is 0.1.2. Tests:
+  `test_openshell_nemoclaw.py`.
+- **perl on Windows: Strawberry Perl 5.42.3.2**, the newer build of perl 5.42.3, pinned by its SHA-256 (`builds:`
+  of `tool/perl/_desc.yaml`).
+- **Tools that install into the system, tried in throwaway Ubuntu 26.04 containers** (one per tool and version):
+  az 2.94.1 (Microsoft's Linux repository no longer serves 2.93.0; on Windows both install), certbot 5.12.1,
+  nvidia-container-toolkit 1.20.3, ollama 0.40.25, vulkan-sdk 1.4.370.0 (also on Windows, into its cache entry).
+  macOS was not tried for them (Homebrew installs into the system).
+- **LibTorch 2.16.0 prebuilt** (`torch-cpp-prebuilt`, and the prebuilt default of `torch-cpp`; its source build keeps
+  the tag v2.15.0): the archives of Linux (cpu, cu132, cu134, cu135, rocm10.1, rocm10.2), Windows x64 (cpu, cu132,
+  cu134, cu135), Windows ARM64 (cpu) and macOS (arm64) pinned by their SHA-256, the GPU architectures of each CUDA
+  build read with `cuobjdump --list-elf` (those of 2.15.0). 2.15.0 stays pinned (`--version=2.15.0`); 2.16.0 has no
+  rocm7.14 / rocm10.0 build.
+- **PyTorch 2.16.0 from source by default:** `tool/pytorch` and the default checkout of `build-pytorch` (v2.16.0),
+  after a lean CPU build of build-pytorch at that tag on Linux. Its CMake rule (3.27) is that of 2.15. The test of
+  tool/pytorch checks that its pin is the release build-pytorch checks out, instead of naming a version.
+
 ## 0.92.0
 - **run-website: a new repository of a state names the person who prepares it.** The first preparation of a
   website state creates its source and input repositories; their `_cmr.yaml` carried one fixed author's name,

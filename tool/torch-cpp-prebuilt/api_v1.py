@@ -10,8 +10,8 @@ release (--version, default in _desc.yaml) for this system, CPU and build is dow
 cache, checked against its SHA-256 pinned below and unpacked; tool/torch-cpp --with.build=prebuilt
 uses it.
 
-The build ("variant") is cpu, a CUDA build (2.15.0: cu132, cu134; 2.14.1: cu126, cu130, cu132) or, on
-Linux, a ROCm build (2.15.0: rocm7.14, rocm10.0). For --with.compute=cuda it is the newest CUDA build that has code for every GPU of this
+The build ("variant") is cpu, a CUDA build (2.16.0: cu132, cu134, cu135; 2.15.0: cu132, cu134; 2.14.1: cu126,
+cu130, cu132) or, on Linux, a ROCm build (2.16.0: rocm10.1, rocm10.2; 2.15.0: rocm7.14, rocm10.0). For --with.compute=cuda it is the newest CUDA build that has code for every GPU of this
 machine (their compute capability, from tool/cuda) and whose CUDA version the driver supports;
 --with.variant=<build> picks one. macOS has one build, for the CPU and for Apple GPUs (MPS).
 """
@@ -32,6 +32,37 @@ BASE = 'https://download.pytorch.org/libtorch'
 # the archives as downloaded. A release added here needs its CUDA_BUILDS below (cuobjdump of each
 # CUDA archive) and its default_version in _desc.yaml.
 ARCHIVES = {
+    # CUDA 13.2, 13.4 and 13.5; ROCm 10.1 and 10.2 on Linux (no rocm7.14 / rocm10.0 any more). The GPU code of
+    # the CUDA builds is that of 2.15.0. Pinned 2026-12-24
+    '2.16.0': {
+        ('linux', 'amd64', 'cpu'): ('libtorch-shared-with-deps-2.16.0+cpu.zip',
+                                    '3e8be57d320902cf3d6811df6771c02e16884318933e9e977809e743b0d90c33'),
+        ('linux', 'amd64', 'cu132'): ('libtorch-shared-with-deps-2.16.0+cu132.zip',
+                                      'dc7e73284f71791fa61eacce779721121f968baa2f65daecf3ef6c90cf207c48'),
+        ('linux', 'amd64', 'cu134'): ('libtorch-shared-with-deps-2.16.0+cu134.zip',
+                                      '97540a8844c623ce551f1580536daa7b57c8eb686037be665a950ce1c4b90cdb'),
+        ('linux', 'amd64', 'cu135'): ('libtorch-shared-with-deps-2.16.0+cu135.zip',
+                                      '0ab22513fd4e0007f2ad27d941f2889daabccbec40630ecbb7f7d39b7a19506b'),
+        ('linux', 'amd64', 'rocm10.1'): ('libtorch-shared-with-deps-2.16.0+rocm10.1.zip',
+                                         '9ae0515dae9eafb2271c91fa1771c34682de020681b4a1a141ca7d25191d369a'),
+        ('linux', 'amd64', 'rocm10.2'): ('libtorch-shared-with-deps-2.16.0+rocm10.2.zip',
+                                         'eab91d8a90a331629b0f12930f9da4721b57c67bdfdd4cd6b409f664b784fd4d'),
+
+        ('windows', 'amd64', 'cpu'): ('libtorch-win-shared-with-deps-2.16.0+cpu.zip',
+                                      'f8fd2394a6cbe6696c82232959658278e21f4f46e4f5d6b2c0aad5e1642480f3'),
+        ('windows', 'amd64', 'cu132'): ('libtorch-win-shared-with-deps-2.16.0+cu132.zip',
+                                        '6dc656894da282011d59640582fa4e820cb3d47fa46c5b36d64fe63090abf0c6'),
+        ('windows', 'amd64', 'cu134'): ('libtorch-win-shared-with-deps-2.16.0+cu134.zip',
+                                        '851061bfc2314d66e0658736e0ff44e2b00b9c0c1f9140c0e954bb24b0a8263d'),
+        ('windows', 'amd64', 'cu135'): ('libtorch-win-shared-with-deps-2.16.0+cu135.zip',
+                                        'e20470ac97383308719df02cc08976cf33ca8b05082b791a6fac7d2f1a9a6151'),
+        ('windows', 'arm64', 'cpu'): ('libtorch-win-arm64-shared-with-deps-2.16.0+cpu.zip',
+                                      '03d3aa521c70d67198f0908196099d4b053d1c2a4c19d817e0476027dbe7f588'),
+
+        ('darwin', 'arm64', 'cpu'): ('libtorch-macos-arm64-2.16.0.zip',
+                                     '203c87bcf23a3f3cdb8e74f791986da96aaf8c91f770d879c07a852809292952'),
+    },
+
     # CUDA 13.2 and 13.4 only (no cu126 / cu130 any more: a Maxwell, Pascal or Volta GPU has no CUDA build of 2.15);
     # ROCm 7.14 and 10.0 on Linux. Pinned 2026-11-26
     '2.15.0': {
@@ -120,6 +151,15 @@ ARCHIVES = {
 # (compute capability x10) their CUDA library has code for (cuobjdump --list-elf of libtorch_cuda.so,
 # torch_cuda.dll). Code for X.y also runs on X.z, z >= y.
 CUDA_BUILDS = {
+    '2.16.0': {
+        ('linux', 'cu132'): (132, [75, 80, 86, 89, 90, 100, 103, 120]),
+        ('linux', 'cu134'): (134, [75, 80, 86, 89, 90, 100, 103, 120]),
+        ('linux', 'cu135'): (135, [75, 80, 86, 89, 90, 100, 103, 120]),
+        ('windows', 'cu132'): (132, [75, 80, 86, 89, 90, 100, 103, 120]),
+        ('windows', 'cu134'): (134, [75, 80, 86, 89, 90, 100, 103, 120]),
+        ('windows', 'cu135'): (135, [75, 80, 86, 89, 90, 100, 103, 120]),
+    },
+
     # sm_121 only as sm_121a (its own architecture, left out) since 2.15
     '2.15.0': {
         ('linux', 'cu132'): (132, [75, 80, 86, 89, 90, 100, 103, 120]),

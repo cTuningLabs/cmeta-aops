@@ -6,12 +6,14 @@ name: llama-cli
 
 # Build number of the release installed when no --version is given (and checked out for
 # source builds). "cx tool setup llama-cpp --versions" lists the builds.
-default_version: 12774
+default_version: 13368
 
 # The stable releases (v0.1.2 ... v1.0.0 of 2026-11-13, v1.1.0) are names of builds: a stable release has no binaries
 # of its own - its file nightly-tag.txt names the build that has them, at the same commit. "--version=1.1.0" (or
 # v1.1.0) means the build below; a stable release that is not listed here is looked up in that file of upstream
 releases:
+  '1.2.0': 13368
+  '1.1.1': 12977
   '1.1.0': 12774
   '1.0.0': 12359
   '0.9.0': 12110

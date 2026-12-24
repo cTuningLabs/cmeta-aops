@@ -1,6 +1,6 @@
 authors: Grigori Fursin
 storage_key: cmeta
-default_version: '0.45.3'
+default_version: '0.49.0'
 skip_common_install_uses: true
 force_tool_path: '{{global.python.path}}'
 path: '{{global.python.path}}'

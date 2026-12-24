@@ -15,7 +15,7 @@ Targets are chosen with `--compute` (or `--target`); see [task/target/README.tec
 ```bash
 cx tool setup llama-cpp                          # the release for the host: cpu (metal on macOS)
 cx tool setup llama-cpp --with.compute=cuda      # the CUDA build
-cx tool setup llama-cpp --version=11324          # a given build (default: 12774, the stable release 1.1.0)
+cx tool setup llama-cpp --version=11324          # a given build (default: 13368, the stable release 1.2.0)
 cx tool setup llama-cpp --version=1.0.0          # a stable release by its name: the build it names (12359)
 cx tool setup llama-cpp --versions               # the published builds
 cx tool setup llama-cpp --status | --upgrade     # newest build available / install it
@@ -84,7 +84,7 @@ chat template and a single turn.
 ## Building from source: program/build-llama-cpp
 
 ```bash
-cx program run build-llama-cpp --compute=cuda                     # b12774 (as the release), for the detected GPU
+cx program run build-llama-cpp --compute=cuda                     # b13368 (as the release), for the detected GPU
 cx program run build-llama-cpp --checkout=v1.0.0                  # a stable release: its git tag
 cx program run build-llama-cpp --compute=cuda,vulkan --target_tmp=auto
 cx program run build-llama-cpp --compute=cuda,vulkan --target_tmp=auto --devices=Vulkan0

@@ -16,7 +16,7 @@ names:
   - cl.h
 
 # The release tag of KhronosGroup/OpenCL-Headers and KhronosGroup/OpenCL-ICD-Loader (the same tags)
-default_version: '2026.05.29'
+default_version: '2026.12.21'
 
 cmd_get_versions: '{{global.git.qpath}} ls-remote --tags https://github.com/KhronosGroup/OpenCL-Headers'
 

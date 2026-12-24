@@ -28,6 +28,6 @@ class CTool(InitCTool):
 
         version = params.get('version_simple') or str(self.cdesc.get('default_version') or '')
         if not version:
-            return self.cm.error('rar needs a version (--version=7.23): _desc.yaml pins the default one')
+            return self.cm.error('rar needs a version (--version=7.30): _desc.yaml pins the default one')
 
         return install_rarlab(self, ctx, params, 'rar', self.cdesc.get('release') or {}, version)
