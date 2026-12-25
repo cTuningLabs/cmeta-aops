@@ -240,3 +240,298 @@ def test_program_template_inheritance_and_launch_variant(cm):
     assert desc['params']['compute'] == 'android-app'
     assert desc['compile']['skip'] is True
     assert desc['run']['uses'][0]['action'] == 'run'
+
+
+def test_a_program_that_inherits_nothing_gets_its_command_updates(cm):
+    # 2026-12-25: updates_cmd was read only after an inheritance - --cmd=launch of a program without "inherits" (a Godot
+    # export, a published APK) installed the APK again (a refused update when the key had changed) instead of starting it
+    r = cm.access({'category': 'program', 'command': 'create', 'arg1': 'test-app-without-inherits',
+                   'meta': {'constraints': {'supported_compute': ['android-app']}}, 'con': False})
+    assert r['return'] == 0, r.get('error')
+    root = Path(r['path'])
+    (root / '_desc.yaml').write_text(
+        'run:\n'
+        '  uses:\n'
+        '    - task: android-gradle-app,175185dd757f45e1\n'
+        '      action: deploy\n'
+        '      launch: true\n'
+        'updates_cmd_keys: [run, launch]\n'
+        'updates_cmd:\n'
+        '  run: {}\n'
+        '  launch:\n'
+        '    compile: {skip: true}\n'
+        '    run:\n'
+        '      uses:\n'
+        '        - match: {task: "android-gradle-app,175185dd757f45e1"}\n'
+        '          update: {action: run, launch: false}\n')
+    for cmd, action, launch in (('launch', 'run', False), ('run', 'deploy', True)):
+        r = cm.access({'category': 'task', 'command': 'run', 'arg1': 'select-program',
+                       'name': 'test-app-without-inherits', 'cmd': cmd, 'con': False, 'quiet': True})
+        assert r['return'] == 0, r.get('error')
+        desc = r['add_to_local']['selected-program']['loaded_files']['_desc']['data']
+        assert (desc['run']['uses'][0]['action'], desc['run']['uses'][0]['launch']) == (action, launch), cmd
+    assert desc.get('compile', {}).get('skip') is not True       # the plain run compiles as before
+
+
+###################################################################################################
+# A project whose root is the application, a product flavor, an NDK of cMeta's, a user home of its own (2026-12-25:
+# Khronos's hello_xr - a root project with the flavors Vulkan and OpenGLES and NDK 23.2.8568313 pinned)
+
+@pytest.mark.parametrize('module, flavor, variant, task', [
+    ('app', '', 'debug', ':app:assembleDebug'),
+    (':', 'Vulkan', 'debug', ':assembleVulkanDebug'),
+    (':', '', 'release', ':assembleRelease'),
+    ('app', 'openGLES', 'release', ':app:assembleOpenGLESRelease'),
+])
+def test_the_gradle_task_of_a_variant(app, module, flavor, variant, task):
+    assert app['gradle_task'](module, flavor, variant) == task
+
+
+def test_the_apk_folder_of_a_root_project_and_a_flavor(app, tmp_path):
+    outputs = tmp_path / 'outputs'
+    assert app['apk_output_dir'](outputs, 'app', '', 'debug') == outputs / 'app/outputs/apk/debug'
+    assert app['apk_output_dir'](outputs, ':', 'Vulkan', 'debug') == outputs / '_root/outputs/apk/Vulkan/debug'
+    found = outputs / '_root/outputs/apk/vulkan/debug'          # declared "vulkan", asked "Vulkan"
+    found.mkdir(parents=True)
+    (found / 'output-metadata.json').write_text('{}')
+    assert app['apk_output_dir'](outputs, ':', 'Vulkan', 'debug') == found
+    assert app['apk_output_dir'](outputs, ':', 'OpenGLES', 'debug') == outputs / '_root/outputs/apk/OpenGLES/debug'
+
+
+def test_the_init_script_names_the_ndk_only_when_asked(app, tmp_path):
+    plain = app['init_script'](tmp_path / 'out')
+    assert 'p.layout.buildDirectory.set' in plain and 'ndkPath' not in plain
+    script = app['init_script'](tmp_path / 'out', r'C:\cache\ndk\23.2.8568313')
+    assert 'p.plugins.withId(id) {\n            p.android.ndkPath = "C:/cache/ndk/23.2.8568313"\n        }' in script
+    assert '"com.android.application", "com.android.library"' in script and script.count('{') == script.count('}')
+    assert 'buildStagingDirectory' not in script
+
+
+def test_the_init_script_moves_the_native_build_files_only_when_asked(app, tmp_path):
+    script = app['init_script'](tmp_path / 'out', '', r'C:\fc\android-native\0123456789ab')
+    assert 'ndkPath' not in script and script.count('{') == script.count('}')
+    for kind in ('cmake', 'ndkBuild'):
+        assert ('p.android.externalNativeBuild.%s.buildStagingDirectory = '
+                'new File("C:/fc/android-native/0123456789ab", relative)' % kind) in script
+    both = app['init_script'](tmp_path / 'out', '/opt/ndk', '/fc/native')
+    assert both.count('p.plugins.withId(id) {') == 1 and 'p.android.ndkPath = "/opt/ndk"' in both
+
+
+def test_the_native_folder_in_the_file_cache(app, tmp_path, monkeypatch):
+    import sys
+    import types
+    with pytest.raises(ValueError, match='needs a file cache'):
+        app['native_folder']('', tmp_path / 'workspace')
+    asked = []
+
+    def file_cache_folder(places, sub_folder=''):
+        asked.append((places, sub_folder))
+        return {'return': 0, 'path': str(tmp_path / 'fc'), 'away': {}, 'note': ''}
+    stub = types.ModuleType('task_c36be4b9314a45e0.api.ctask')
+    stub.file_cache_folder = file_cache_folder
+    monkeypatch.setitem(sys.modules, 'task_c36be4b9314a45e0.api.ctask', stub)
+    first = app['native_folder']('x:\\fc;d:\\fc', tmp_path / 'workspace')
+    assert first.parent == tmp_path / 'fc' / 'android-native' and len(first.name) == 12
+    assert app['native_folder']('x:\\fc', tmp_path / 'workspace') == first
+    assert app['native_folder']('x:\\fc', tmp_path / 'another') != first
+    assert asked[0] == ('x:\\fc;d:\\fc', 'android-native')
+    stub.file_cache_folder = lambda places, sub_folder='': {'return': 1, 'error': 'no place of the file cache'}
+    with pytest.raises(ValueError, match='no place of the file cache'):
+        app['native_folder']('x:\\fc', tmp_path / 'workspace')
+
+
+def test_a_failed_native_build_on_windows_names_the_word(app, tmp_path):
+    assert app['long_path_hint'](tmp_path, True, '') == ''
+    (tmp_path / '.cxx').mkdir()
+    assert '--native_dir=file-cache' in app['long_path_hint'](tmp_path, True, '')
+    assert app['long_path_hint'](tmp_path, False, '') == ''
+    assert app['long_path_hint'](tmp_path, True, tmp_path / 'native') == ''
+
+
+@pytest.mark.parametrize('words, message', [
+    ({'module': '::app'}, 'module must be'),
+    ({'flavor': 'Vulkan Debug'}, 'flavor must be'),
+    ({'flavor': '1st'}, 'flavor must be'),
+    ({'ndk': 'r23c'}, 'ndk must be an NDK version'),
+])
+def test_the_new_words_are_checked(app, tmp_path, words, message):
+    r = instance(app).run({'control': {}}, action='prepare', project_dir=str(tmp_path), **words)
+    assert r['return'] == 1 and message in r['error']
+
+
+def test_a_root_project_and_a_flavor_can_be_prepared(app, tmp_path):
+    (tmp_path / 'build.gradle').write_text('plugins {}')
+    r = instance(app).run({'control': {}}, action='prepare', project_dir=str(tmp_path), module=':', flavor='Vulkan',
+                          ndk='23.2.8568313')
+    assert r['return'] == 0 and r['source_files'] == ['build.gradle']
+
+
+def build_ctx(tmp_path, sdk, ndk_home=None):
+    g = {'host': {'os': {'uname': 'linux'}}, 'openjdk': {'path_bin': str(tmp_path / 'jdk/bin')},
+         'google-android-sdk-command-line-tools': {'path_home': str(sdk), 'path': str(sdk / 'sdkmanager')}}
+    if ndk_home:
+        g['google-android-ndk'] = {'path_home': str(ndk_home)}
+    return {'control': {}, 'tasks': {'global': g}}
+
+
+def test_a_flavored_root_build_with_an_ndk_and_a_user_home(app, tmp_path):
+    source, workspace, sdk, ndk, home = (tmp_path / n for n in ('source', 'cache', 'sdk', 'ndk', 'home'))
+    for x in (source / 'gradle/wrapper', workspace, sdk, ndk):
+        x.mkdir(parents=True)
+    (source / 'gradlew').write_text('wrapper')
+    (source / 'gradle/wrapper/gradle-wrapper.jar').write_bytes(b'jar')
+    apk_dir = workspace / 'outputs/_root/outputs/apk/Vulkan/debug'
+    task = instance(app)
+    calls = []
+
+    def gradle(args_ctx, args, cwd=None, env=None, **kw):
+        calls.append((args, env))
+        apk_dir.mkdir(parents=True, exist_ok=True)
+        (apk_dir / 'hello_xr-Vulkan-debug.apk').write_bytes(b'apk')
+        (apk_dir / 'output-metadata.json').write_text(json.dumps({'applicationId': 'org.khronos.openxr.hello_xr.vulkan',
+            'elements': [{'outputFile': 'hello_xr-Vulkan-debug.apk', 'versionName': '1.1.65', 'versionCode': 1}]}))
+        return {'return': 0, 'returncode': 0}
+    task.command = gradle
+    r = task.build(build_ctx(tmp_path, sdk, ndk), source, workspace, ':', 'debug', '', '', 1200,
+                   'Vulkan', '23.2.8568313', str(home))
+    assert r['return'] == 0, r
+    args, env = calls[0]
+    assert args[-1] == ':assembleVulkanDebug' and args[:2] == ['sh', str(source / 'gradlew')]
+    assert env['GRADLE_USER_HOME'] == str((home / 'gradle').resolve()) and (home / 'gradle').is_dir()
+    assert env['ANDROID_USER_HOME'] == str((home / 'android').resolve()) and (home / 'android').is_dir()
+    assert 'p.android.ndkPath = "%s"' % str(ndk).replace('\\', '/') in (workspace / 'cmeta-build.gradle').read_text()
+    receipt = json.loads((workspace / 'build.json').read_text())
+    assert receipt['package'] == 'org.khronos.openxr.hello_xr.vulkan' and receipt['flavor'] == 'Vulkan'
+    assert receipt['ndk'] == '23.2.8568313' and r['apk'].endswith('hello_xr-Vulkan-debug.apk')
+    assert receipt['native_dir'] is None and 'buildStagingDirectory' not in (workspace / 'cmeta-build.gradle').read_text()
+
+    # the native build files in a folder given
+    native = tmp_path / 'native'
+    r = task.build(build_ctx(tmp_path, sdk, ndk), source, workspace, ':', 'debug', '', '', 1200,
+                   'Vulkan', '23.2.8568313', str(home), str(native))
+    assert r['return'] == 0, r
+    assert native.is_dir()
+    assert json.loads((workspace / 'build.json').read_text())['native_dir'] == str(native.resolve())
+    assert ('buildStagingDirectory = new File("%s", relative)' % str(native.resolve()).replace('\\', '/')
+            in (workspace / 'cmeta-build.gradle').read_text())
+
+
+def test_a_build_of_before_sets_no_user_home_or_ndk(app, tmp_path):
+    source, workspace, sdk = (tmp_path / n for n in ('source', 'cache', 'sdk'))
+    for x in (source / 'gradle/wrapper', workspace, sdk):
+        x.mkdir(parents=True)
+    (source / 'gradlew').write_text('wrapper')
+    (source / 'gradle/wrapper/gradle-wrapper.jar').write_bytes(b'jar')
+    task = instance(app)
+    calls = []
+    task.command = lambda c, args, cwd=None, env=None, **kw: calls.append((args, env)) or {'return': 0, 'returncode': 1}
+    r = task.build(build_ctx(tmp_path, sdk), source, workspace, 'app', 'debug', '', '', 1200)
+    assert r['return'] != 0 and calls[0][0][-1] == ':app:assembleDebug'
+    assert set(calls[0][1]) == {'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_SDK_ROOT'}
+    assert 'ndkPath' not in (workspace / 'cmeta-build.gradle').read_text()
+
+    # an NDK asked that was not set up is an error before Gradle runs
+    calls.clear()
+    with pytest.raises(ValueError, match='NDK 23.2.8568313 is not set up'):
+        task.build(build_ctx(tmp_path, sdk), source, workspace, ':', 'debug', '', '', 1200, 'Vulkan', '23.2.8568313')
+    assert calls == []
+
+
+def test_the_workspace_names_a_flavor_only_when_given(app):
+    task = instance(app)
+    made = []
+
+    def access(ctx, category, command, **params):
+        if command == 'find':
+            return {'return': 16}
+        made.append(params['meta']['params'])
+        return {'return': 0, 'path': '/tmp/x'}
+    task.access = access
+    task.workspace({}, 'id', 'app', 'debug', True)
+    task.workspace({}, 'id', ':', 'debug', True, 'Vulkan')
+    assert made == [{'project': 'id', 'module': 'app', 'variant': 'debug'},
+                    {'project': 'id', 'module': ':', 'variant': 'debug', 'flavor': 'Vulkan'}]
+
+
+def test_a_launch_the_device_holds_back_says_so(app, tmp_path):
+    task = instance(app)
+    answers = iter([{'return': 0, 'returncode': 0, 'stdout': 'List of devices attached\nhs device product:x\n'},
+                    {'return': 0, 'returncode': 1, 'stdout': 'Starting: Intent { cmp=org.x/.A }\n'}])
+    task.command = lambda *a, **kw: next(answers, {'return': 0, 'returncode': 1, 'stdout': ''})
+    ctx = {'control': {}, 'tasks': {'global': {'adb': {'path': 'adb'}}}}
+    r = task.run(ctx, action='run', package='org.x', activity='.A')
+    assert r['return'] == 1 and 'a dialog on it may hold launches back' in r['error']
+
+
+def test_a_start_the_device_did_not_confirm_is_one_when_the_app_runs(app, capsys):
+    """A headset accepts the start of a 2D app and places its window later: am start -W ends without a result, and the
+    app's process says it started (seen on a Meta Quest 2, 2026-12-25)."""
+    task = instance(app)
+    calls = []
+    answers = iter([{'return': 0, 'returncode': 0, 'stdout': 'List of devices attached\nhs device product:x\n'},
+                    {'return': 0, 'returncode': 1, 'stdout': 'Starting: Intent { cmp=org.x/.A }\n'},
+                    {'return': 0, 'returncode': 0, 'stdout': '12345\n'}])
+
+    def adb(c, args, **kw):
+        calls.append(args)
+        return next(answers)
+    task.command = adb
+    ctx = {'control': {}, 'tasks': {'global': {'adb': {'path': 'adb'}}}}
+    r = task.run(ctx, action='run', package='org.x', activity='.A')
+    assert r['return'] == 0 and r['started'] == 'unconfirmed', r
+    assert calls[-1][-3:] == ['shell', 'pidof', 'org.x']
+    assert 'org.x runs on the device (process 12345)' in capsys.readouterr().out
+
+
+
+def test_a_deploy_of_the_last_build_launches_the_package_of_its_receipt(app, tmp_path):
+    workspace = tmp_path / 'cache'
+    apk = workspace / 'outputs/_root/outputs/apk/OpenGLES/debug/hello_xr-OpenGLES-debug.apk'
+    apk.parent.mkdir(parents=True)
+    apk.write_bytes(b'apk')
+    receipt = {'apk': str(apk), 'sha256': app['sha256'](apk), 'package': 'org.example.hello.opengles'}
+    (workspace / 'build.json').write_text(json.dumps(receipt))
+    task = instance(app)
+    calls = []
+
+    def adb(c, args, **kw):
+        calls.append(args)
+        if 'devices' in args:
+            return {'return': 0, 'returncode': 0, 'stdout': 'List of devices attached\nhs device product:x\n'}
+        return {'return': 0, 'returncode': 0, 'stdout': 'Success\nStatus: ok\n'}
+    task.command = adb
+    ctx = {'control': {}, 'tasks': {'global': {'adb': {'path': 'adb'}}}}
+    r = task.run(ctx, action='deploy', launch=True, project_dir=str(tmp_path), workspace_dir=str(workspace),
+                 activity='android.app.NativeActivity')
+    assert r['return'] == 0, r
+    assert calls[-1][-1] == 'org.example.hello.opengles/android.app.NativeActivity'
+
+    # a package given wins over the receipt's; a receipt without one asks for it
+    calls.clear()
+    r = task.run(ctx, action='deploy', launch=True, project_dir=str(tmp_path), workspace_dir=str(workspace),
+                 package='org.example.other', activity='.A')
+    assert r['return'] == 0 and calls[-1][-1] == 'org.example.other/.A'
+    (workspace / 'build.json').write_text(json.dumps(dict(receipt, package=None)))
+    r = task.run(ctx, action='deploy', launch=True, project_dir=str(tmp_path), workspace_dir=str(workspace),
+                 activity='.A')
+    assert r['return'] == 1 and 'names no application ID' in r['error']
+
+    # run (no receipt) and a deploy of an APK given still need --package
+    for words in ({'action': 'run'}, {'action': 'deploy', 'launch': True, 'apk': str(apk)}):
+        r = task.run(ctx, activity='.A', **words)
+        assert r['return'] == 1 and '--package=<id>' in r['error']
+
+
+def test_a_failed_build_on_an_sdk_without_licences_names_the_word(app, tmp_path):
+    assert 'accept_eula=yes' in app['licence_hint'](tmp_path) and str(tmp_path) in app['licence_hint'](tmp_path)
+    (tmp_path / 'licenses').mkdir()
+    (tmp_path / 'licenses' / 'android-sdk-license').write_text('\n0123abcd')
+    assert app['licence_hint'](tmp_path) == ''
+
+
+def test_a_refused_update_says_how_to_go_on(app):
+    out = ('Performing Streamed Install\nadb.exe: failed to install x.apk: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: '
+           'Existing package org.example.made_up signatures do not match newer version; ignoring!]')
+    hint = app['install_hint'](out, 'SERIAL0')
+    assert 'cx tool run adb -- -s SERIAL0 uninstall org.example.made_up' in hint and '--cmd=launch' in hint
+    assert app['install_hint']('Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]', 'SERIAL0') == ''

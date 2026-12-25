@@ -7,6 +7,13 @@ copyright: 2025-2026 Grigori Fursin and cTuning Labs. See the COPYRIGHT and LICE
 #
 #   cx tool setup google.android-sdk.command-line-tools
 #   cx tool run google.android-sdk.command-line-tools -- "ndk;30.0.16248370"
+#   cx tool setup google.android-sdk.command-line-tools --with.accept_eula=yes
+#
+# --with.accept_eula=yes (in a program or task: --use.google-android-sdk-command-line-tools.with.accept_eula=yes) is
+# the user's acceptance of the Android SDK's licences (https://developer.android.com/studio/terms) in cMeta's own SDK
+# (the one unpacked into the cache entry): sdkmanager --licenses answered yes, once. Gradle then installs into that
+# SDK the platform, build-tools and CMake a project asks for, so no SDK path is ever given. An SDK the machine has
+# (Android Studio's) is the user's own and is never changed: its licences are accepted with its own sdkmanager.
 
 names:
   - sdkmanager{{global.host.vars.file_ext_bat2}}

@@ -3,6 +3,38 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.92.0.1)
+- **select-program: `updates` and `updates_cmd` of a program that inherits nothing.** Before, they were read only after
+  an inheritance, so `--cmd=launch` of such a program (an Android app of its own) ran its default command. Tests:
+  `test_android_gradle_app.py`.
+- **android-gradle-app: a refused install says how to go on.** An app on the device signed with another key
+  (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`) is kept with its data, and the error names it: start the installed one
+  (`--cmd=launch`), or uninstall it and deploy again (the `adb uninstall` command).
+- **android-gradle-app: native build files outside the source tree, the application of the receipt.**
+  - `--native_dir=file-cache` (or a folder) puts the CMake / ndk-build files of every Android project into
+    `<file cache>/android-native/<12 hex of the workspace>` through the init script. In the project's own `.cxx` the
+    object paths of sources outside the project grew too long for Ninja on Windows.
+  - A Windows build that fails with a `.cxx` folder in the project names `--native_dir`.
+  - A deploy without `--package` launches the application ID the build's receipt names.
+  - A failed build or sdkmanager run in an SDK without accepted licences names the word below.
+- **google.android-sdk.command-line-tools: the SDK's licences accepted on the user's word.**
+  - `--with.accept_eula=yes` (for a program run: `--use.google-android-sdk-command-line-tools.with.accept_eula=yes`)
+    runs `sdkmanager --licenses` once in cMeta's own SDK, whose missing licences stop Gradle from fetching the platform,
+    build-tools and CMake.
+  - An SDK of the machine is never changed: the word is refused there.
+  - Tests: `test_android_command_line_tools_download.py`.
+- **android-gradle-app: a root project, a product flavor, an NDK of cMeta's, a user home of its own** (for Khronos's
+  hello_xr).
+  - `--module=:` builds a project whose root is the application.
+  - `--flavor=<name>` builds a product flavor of the variant (`assembleVulkanDebug`). The flavor is part of the
+    workspace's identity only when given.
+  - `--ndk=<version>` sets up that NDK through tool google.android-ndk (Google's zip, no sdkmanager) and gives it to
+    every Android project as `android.ndkPath` through the init script.
+  - `--user_home=<folder>` keeps Gradle's caches (`GRADLE_USER_HOME`) and the Android tools' settings and debug key
+    (`ANDROID_USER_HOME`) there; without it they stay in the user's own folders, as before.
+  - A launch the device did not report asks the device whether the app's process runs: when it does (a headset
+    places a 2D app's window later), the start is taken, said as not confirmed; when it does not (a dialog of the device
+    holding launches back), the error says so; the app is installed.
+  - Tests: `test_android_gradle_app.py`.
 - **target--android-cpu: the core clusters of the device.** Each core's capacity and frequency range (sysfs) and
   its CPU part (`/proc/cpuinfo`) give `nperflevels`, `performance_levels` and `core_classes` (kind `perflevel`), the
   most capable cluster first, each with its `cpus`, `capacity`, `max_freq_khz`, `min_freq_khz` and `cpu_parts`.

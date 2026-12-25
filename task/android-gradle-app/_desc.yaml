@@ -19,6 +19,13 @@ uses:
     if: '"{{params.action|build}}" == "build"'
     name: google.android-sdk.command-line-tools,2ee8eb31da764eef
     version: '>=17'
+
+  # --ndk=<version>: an NDK through cMeta (one the machine has, else Google's zip; no sdkmanager) for a project
+  # that pins one its SDK lacks
+  - task: setup,a2f9b61079ce4333
+    if: '"{{params.action|build}}" == "build" and "{{params.ndk|}}" != ""'
+    name: google.android-ndk,ce4e80d6d26240c0
+    version: '{{params.ndk|}}'
   - task: setup,a2f9b61079ce4333
     if: '"{{params.action|build}}" in ["deploy", "run"]'
     name: adb,c80f2c9d7d5a4b93
