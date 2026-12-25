@@ -3,6 +3,14 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.92.0.1)
+- **A USB device is a host: `type: usb`** (a development board, a debug probe, an accelerator stick), declared by
+  `access: usb: {vendor, serial, product}` and reached through the machine it is plugged into - one `via:` or a list
+  of candidates for a board that moves, asked all at once as for a phone. `status` and `probe` read the parent's USB
+  listing (Windows `Get-PnpDevice -PresentOnly`, Linux `/sys/bus/usb/devices`, macOS `ioreg -p IOUSB`), once per
+  parent for a whole table: `up ... via <parent> (moves)`, `down`, or `no serial declared (connected: ...)`. The
+  listing of a parent follows its shell, its probed kernel, its declared `os:` - never a guess; an id must be written
+  quoted. `run`, `ssh` and `restart` refuse it: a program reaches the board through its compute target. Tests:
+  `test_host_usb_device.py`.
 - **pip-torch on a Jetson says when NVIDIA's wheel has no GPU code for the board.** NVIDIA's torch 1.11 wheel for
   JetPack 4.6.1 (the row of R32) is built for sm_62 and sm_72 only: on a Jetson Nano or TX1 (sm_53) a matrix product
   runs through cuBLAS and PyTorch's own kernels fail ("no kernel image is available"). The row says its `archs:` and the

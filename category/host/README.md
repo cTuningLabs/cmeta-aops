@@ -17,6 +17,11 @@ platform tools on first use). `status` shows the device `up ... via <parent> (mo
 split the probed state and put something that changes into an alias; when the route matters for a
 measurement, it is provenance of that run, not a second identity.
 
+**A USB device** (`type: usb`: a development board, a debug probe, an accelerator stick) is a host too, so that
+`cx host status` and `cx host ls` say which machine it is plugged into, the way they do for a phone. It runs no
+command of its own: `run`, `ssh` and `restart` say so, and a program reaches it through its compute target. See
+"USB devices" below.
+
 Declared by hand in `_desc.yaml`; observed by `cx host probe` in `state.yaml` (never edited by hand).
 
 ## Naming
@@ -190,7 +195,7 @@ does not automatically retire a machine that may still have other active hosts.
 `status` (and `ls --status`) checks every host at once: an ssh host is a TCP connect to its port and sshd's
 identification line (`--timeout`, 3 s): `up` when the line comes, `refused` when the port accepts and closes
 without it (a wedged sshd, a source penalised by OpenSSH 9.8+), `no banner` when it stays silent - the last two
-cannot run a command, whatever the port says; a WSL distro `wsl -l -v`; a container `docker inspect`; an adb device `adb devices` on
+cannot run a command, whatever the port says; a WSL distro `wsl -l -v`; a container `docker inspect`; an adb device `adb devices` (a USB device the USB listing) on
 its parent, through the parent's ssh when the parent is another machine - and a device that moves asks all
 its candidate parents at once. Every check that runs a command is killed at `--cmd_timeout` (20 s) and
 reported as `timeout (...)`: a hung adb server or ssh never holds the table. The table appears when the
@@ -204,7 +209,8 @@ the probed one. (The global `-v` is not the switch: `CMETA_VERBOSE=true` sits in
 
 A host named outright that is down is an error; in a selection it is skipped and reported.
 `restart` asks y/N unless `--yes` or `-q`, reboots (`sudo -n shutdown -r now`; Windows `shutdown /r /t 5`;
-WSL `wsl -t` + start; `docker restart`; `adb reboot`; or the host's `commands: restart`), waits until the
+WSL `wsl -t` + start; `docker restart`; `adb reboot`; or the host's `commands: restart` - a USB device has no
+restart of its own, so it says so), waits until the
 host answers again, then runs its `commands: after_restart` on it (the servers to bring up).
 
 A host with `projects` is then waited for (since 2026-10-29): every project's server URL is checked on the host
@@ -243,10 +249,10 @@ upgrade ok; a reboot is required` - then `--restart --yes`, or `cx host restart`
 
 ```yaml
 machine: machine,fc0812696c6a4145::lab-laptop,bca369ecc0aa4b0e
-type: ssh                      # ssh | wsl | docker | adb
+type: ssh                      # ssh | wsl | docker | adb | ios | usb
 os: ubuntu
-via: host,...::my-pc-win,...     # wsl / docker / adb only: the host that runs wsl.exe / docker / adb
-via:                                     # or a LIST of candidate parents for a device that moves (adb):
+via: host,...::my-pc-win,...     # wsl / docker / adb / ios / usb only: the host that runs wsl.exe / docker / adb, the Mac, the machine a USB device is plugged into
+via:                                     # or a LIST of candidate parents for a device that moves (adb, usb):
   - host,...::lab-thinkpad-ubuntu,...   #   tried after the one in state.yaml via_now, first that sees the serial wins
   - host,...::my-pc-win,...
 
@@ -278,6 +284,7 @@ access:
   distro: ubuntu-24.04-on-usb-x        # wsl
   container: cmeta-ubuntu24-amd64            # docker (+ image, keepalive, run_args for the first "up"; engine: podman for a podman container)
   serial: R52Y80BXRAK                  # adb
+  usb: {vendor: '0483', serial: '...'} # usb (see "USB devices")
 
 cmeta:
   home: /home/user/CMETA
@@ -860,6 +867,38 @@ locked parts with `--identity=<person key>` when it is not who I am there - the 
     cx task run untar <host>-<chain>+<when>.tar.zst --chain --directory=restore            # the chain up to that part
     cx task run untar <host>-<chain>.tar.zst --chain --until=20261120 --directory=restore   # up to a day
     for a in <host>-<chain>.tar.zst <host>-<chain>+*.tar.zst; do zstd -dc $a | ssh <host> "sudo tar -xpf - --listed-incremental=/dev/null --numeric-owner -C /"; done
+
+## USB devices
+
+A board on a machine's USB is declared by what that machine's USB listing shows of it - its vendor id and its
+serial number, the product id when only one product of the vendor is meant - and is reached through that machine
+(`via:`: one parent, or a list of candidates for a board that moves between machines):
+
+```yaml
+machine: machine,...::lab-board-1,...
+type: usb
+os: none                       # bare metal: the OS column says so
+via:                           # the machines it may be plugged into, asked all at once
+  - host,...::lab-laptop-win,...
+  - host,...::lab-pc-ubuntu,...
+access:
+  usb:
+    vendor: '0483'             # 4 hex digits, QUOTED: YAML reads a bare 0x0483 or 1155 as a number (refused)
+    product: '374b'            # optional
+    serial: 'ABCD00001111222233334444'   # as the parent lists it; compared without regard to case
+```
+
+`status` lists the USB devices present on each candidate parent - Windows `Get-PnpDevice -PresentOnly`
+(`USB\VID_xxxx&PID_yyyy\<serial>`), Linux the `idVendor`, `idProduct`, `serial` and `product` files of
+`/sys/bus/usb/devices/*`, macOS `ioreg -p IOUSB -l` - once per parent for the whole table. The board is `up` where
+its serial is listed (`usb 0483:<serial> via <parent> (moves)`), else `down`, and the parent that saw it is kept in
+`state.yaml` (`via_now`, `via_seen_at`) as for a phone. Which listing a parent gives comes from its shell
+(PowerShell or cmd: Windows), then the kernel its last probe recorded, then its declared `os:`; a parent that none of
+these describes is reported, not guessed. A host without a serial says `no serial declared (connected: <vendor>:<product>
+<serial>, ...)` - any board of that vendor would do, so it is never `up`. `probe` records what the listing says
+of it (`usb:` vendor, product, serial, name, and `probed_via`). `run`, `ssh` and `restart` refuse it: flashing,
+resetting and running a program on a board belong to its compute target, which knows the board's tools
+(`cx program run <program> --compute=<target> --use.target--<target>.device=<machine>`).
 
 ## Drivers
 

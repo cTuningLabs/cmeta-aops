@@ -47,7 +47,7 @@ from cmeta.utils.names import parse_cmeta_name
 DESC_FILE = '_desc.yaml'
 STATE_FILE = 'state.yaml'
 
-TYPES = ('ssh', 'wsl', 'docker', 'adb', 'ios')
+TYPES = ('ssh', 'wsl', 'docker', 'adb', 'ios', 'usb')
 
 # An iOS device (type ios) is reached through a Mac (its "via": Xcode there) with devicectl: it runs no command of
 # its own, so cx host run says so; status and probe ask the Mac's "xcrun devicectl list devices"; programs reach it
@@ -102,6 +102,147 @@ def ios_state_of(devices, udid):
             state['storage'] = f'{int(round(storage / 1e9))} GB'
         return {k: v for k, v in state.items() if v != ''}
     return None
+
+
+# A USB device (type usb) - a development board, a debug probe, an accelerator stick - is reached through the machine
+# it is plugged into (its "via": one parent, or a list of candidate parents for a device that moves between machines)
+# and is known there by its USB vendor id and serial number (access: usb: vendor: '0483', serial: '...', product:
+# optional). It runs no command of its own, so cx host run says so; status and probe list the USB devices present on
+# the parent with the system's own command; programs reach it through their compute target.
+USB_LIST = {
+    # the device itself is USB\VID_xxxx&PID_yyyy\<serial>; the interfaces of a composite device (&MI_nn) and a device
+    # without a serial number carry ids that Windows made up
+    'windows': ("Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -like 'USB\\VID_*' } | "
+                "ForEach-Object { $_.InstanceId + '|' + $_.FriendlyName }"),
+
+    # one line <device folder>/<file>:<value> per file; a device without a serial number has no file "serial"
+    'linux': ('grep -sH . /sys/bus/usb/devices/*/idVendor /sys/bus/usb/devices/*/idProduct '
+              '/sys/bus/usb/devices/*/serial /sys/bus/usb/devices/*/product || true'),
+
+    # the IOUSB plane: one "+-o" line per device, its properties under it (the ids in decimal)
+    'darwin': 'ioreg -p IOUSB -l -w 0',
+}
+
+# the declared OS of a parent that was never probed (no kernel recorded) and is neither Windows nor macOS
+LINUX_OS_WORDS = ('linux', 'ubuntu', 'debian', 'fedora', 'centos', 'rhel', 'rocky', 'almalinux', 'opensuse', 'arch',
+                  'raspbian')
+
+
+def usb_devices_of(system, text):
+    """
+    The USB devices a parent lists (the output of USB_LIST[system]) as [{'vendor', 'product', 'serial', 'name'}]: the
+    ids as 4 lower-case hex digits, the serial number as the device reports it ('' when it has none), the name the
+    system shows ('' when none). Lines that are not a device (an interface, a hub's own entry without ids) are left out.
+    """
+    devices = []
+    text = str(text or '')
+
+    if system == 'windows':
+        for line in text.splitlines():
+            m = re.match(r'^USB\\VID_([0-9A-Fa-f]{4})&PID_([0-9A-Fa-f]{4})\\([^|\\]*)\|?(.*)$', line.strip())
+            if not m:
+                continue
+            serial = m.group(3).strip()
+            if '&' in serial:
+                serial = ''                 # no serial number: the id is Windows' own (5&2a3b4c&0&1)
+            devices.append({'vendor': m.group(1).lower(), 'product': m.group(2).lower(), 'serial': serial,
+                            'name': m.group(4).strip()})
+
+    elif system == 'linux':
+        found = {}
+        for line in text.splitlines():
+            m = re.match(r'^(/[^:]*)/(idVendor|idProduct|serial|product):(.*)$', line.strip())
+            if m:
+                found.setdefault(m.group(1), {})[m.group(2)] = m.group(3).strip()
+        for files in found.values():
+            vendor = files.get('idVendor', '').lower()
+            if not re.fullmatch(r'[0-9a-f]{4}', vendor):
+                continue
+            devices.append({'vendor': vendor, 'product': files.get('idProduct', '').lower(),
+                            'serial': files.get('serial', ''), 'name': files.get('product', '')})
+
+    elif system == 'darwin':
+        def text_of(rec, *keys):
+            for key in keys:
+                value = rec.get(key)
+                if value is not None:
+                    return value[1:-1] if len(value) >= 2 and value[0] == value[-1] == '"' else value
+            return ''
+
+        current = None
+        records = []
+        for line in text.splitlines():
+            m = re.match(r'^[\s|]*\+-o (.+?)(?:@[0-9A-Fa-f]+)?\s+<class ', line)
+            if m:
+                current = {'object': m.group(1).strip()}
+                records.append(current)
+                continue
+            m = re.match(r'^[\s|]*"(idVendor|idProduct|USB Serial Number|kUSBSerialNumberString|USB Product Name|'
+                         r'kUSBProductString)" = (.+)$', line)
+            if m and current is not None:
+                current.setdefault(m.group(1), m.group(2).strip())
+        for rec in records:
+            ids = []
+            for key in ('idVendor', 'idProduct'):
+                value = rec.get(key, '')
+                ids.append('%04x' % int(value) if value.isdigit() else '')
+            if not ids[0]:
+                continue
+            devices.append({'vendor': ids[0], 'product': ids[1],
+                            'serial': text_of(rec, 'USB Serial Number', 'kUSBSerialNumberString'),
+                            'name': text_of(rec, 'USB Product Name', 'kUSBProductString') or rec['object']})
+
+    return devices
+
+
+def usb_access_of(desc):
+    """
+    The declared identity of a usb host - access: usb: {vendor, serial, product} of its _desc.yaml - as
+    ({'vendor', 'product', 'serial'}, None) with the ids as 4 lower-case hex digits ('' = not declared), or
+    (None, why) when it cannot be read as it is meant: an id must be written quoted ('0483'), since YAML reads a bare
+    0x0483 or 1155 as a number and 0483 as text.
+    """
+    usb = ((desc or {}).get('access') or {}).get('usb')
+    if not isinstance(usb, dict):
+        return None, "no access: usb: declared (vendor: '<4 hex digits>', serial: '<its serial number>')"
+    out = {}
+    for key in ('vendor', 'product'):
+        value = usb.get(key)
+        if value is None or value == '':
+            out[key] = ''
+            continue
+        if not isinstance(value, str):
+            return None, f"access: usb: {key}: {value} must be written quoted ('0483'): a bare number is read as decimal"
+        s = value.strip().lower()
+        if s.startswith('0x'):
+            s = s[2:]
+        if not re.fullmatch(r'[0-9a-f]{1,4}', s):
+            return None, f'access: usb: {key}: "{value}" is not a USB id (4 hex digits)'
+        out[key] = s.zfill(4)
+    if not out['vendor']:
+        return None, "no USB vendor id declared (access: usb: vendor: '<4 hex digits>')"
+    serial = usb.get('serial')
+    if serial is not None and not isinstance(serial, str):
+        return None, f"access: usb: serial: {serial} must be written quoted: a bare number loses its leading zeros"
+    out['serial'] = str(serial or '').strip()
+    return out, None
+
+
+def usb_matches(devices, vendor, serial='', product=''):
+    """The devices of a list that are the declared one: its vendor id, its product id when declared, its serial number
+    when declared - ids and serial numbers compared without regard to case."""
+    vendor = str(vendor or '').lower()
+    product = str(product or '').lower()
+    serial = str(serial or '').strip().lower()
+    return [d for d in devices or []
+            if d.get('vendor') == vendor and (not product or d.get('product') == product)
+            and (not serial or str(d.get('serial') or '').strip().lower() == serial)]
+
+
+def usb_text(device):
+    """A listed USB device in a few words: 0483:374b <serial>, or (no serial)."""
+    return f'{device.get("vendor")}:{device.get("product")} ' + (device.get('serial') or '(no serial)')
+
 
 DEFAULT_SSH_PORT = 22
 DEFAULT_CONNECT_TIMEOUT = 15     # seconds, ssh -o ConnectTimeout
@@ -1494,6 +1635,7 @@ class Category(InitCategory):
         self._key_cache = {}
         self._host_cache = {}
         self._adb_batch = None        # {parent alias (None = here): (devices, reason)} while _status_all runs
+        self._usb_batch = None        # the same for the USB listing of a parent (usb hosts)
         self._jump_memo = None        # the status of each jump host, asked once while _status_all runs
         self._gate_dir = None         # the folder of the state artifact of the gates (GATE_STATE), found once
         self._adb_locks = {}
@@ -1510,8 +1652,8 @@ class Category(InitCategory):
         arg1=None,          # host alias, UID or wildcard (default: all)
         tags=None,          # only hosts with these tags (comma-separated, "-tag" excludes)
         machine=None,       # only the hosts of this machine (alias)
-        type=None,          # only this type: ssh, wsl, docker, adb
-        status=False,       # check liveness (a TCP probe per ssh host, wsl -l, docker inspect, adb devices)
+        type=None,          # only this type: ssh, wsl, docker, adb, ios, usb
+        status=False,       # check liveness (a TCP probe per ssh host, wsl -l, docker inspect, adb devices, a USB listing)
         active=False,       # like --status, and keep only the hosts that are up (or here)
         details=False,      # with --status: what each parent of a moving device answered, under the row
         d=False,            # same as --details
@@ -1577,7 +1719,7 @@ class Category(InitCategory):
         machine=None,       # only the hosts of this machine
         type=None,          # only this type
         timeout=DEFAULT_STATUS_TIMEOUT,          # seconds per TCP probe (an ssh host)
-        cmd_timeout=DEFAULT_STATUS_CMD_TIMEOUT,  # seconds per check that runs a command (adb devices, docker inspect, wsl -l), ssh included
+        cmd_timeout=DEFAULT_STATUS_CMD_TIMEOUT,  # seconds per check that runs a command (adb devices, a USB listing, docker inspect, wsl -l), ssh included
         public_timeout=DEFAULT_PUBLIC_TIMEOUT,   # seconds a public URL of a server may take to answer from here (a busy site answers in seconds)
         details=False,      # add the time every check took, and what each parent of a moving device answered
         d=False,            # same as --details
@@ -1712,7 +1854,11 @@ class Category(InitCategory):
                 st = self._read_yaml(os.path.join(h['path'], STATE_FILE))
                 h['state'] = st
             results[alias] = st
-            if con:
+            if con and h['type'] == 'usb':
+                u = st.get('usb') or {}
+                print(f'{alias:32} USB {usb_text(u)}  {u.get("name") or "-"}'
+                      + (f'  via {st["probed_via"]}' if st.get('probed_via') else '') + f'  ({time.monotonic() - t0:.1f}s)')
+            elif con:
                 repos = st.get('repos', {})
                 print(f'{alias:32} {st.get("os", "?"):28} cMeta {st.get("cmeta_version") or "-":9} '
                       f'aops {st.get("aops_version") or "-":8} python {st.get("cmeta_python") or "-":8} '
@@ -2364,6 +2510,9 @@ class Category(InitCategory):
                 local_cmd = r['cmd']
         elif t == 'ios':
             return self.cm.error(f'host "{alias}" is an iOS device: restart it from its own screen')
+        elif t == 'usb':
+            return self.cm.error(f'host "{alias}" is a USB device: it has no restart of its own - unplug it and plug it '
+                                 f'in again, or reset it through its compute target')
         else:
             return self.cm.error(f'unknown type "{t}"')
 
@@ -7461,7 +7610,8 @@ class Category(InitCategory):
         """
         For a host declared with several parents (via: [a, b, c] - a phone or a tablet plugged into
         whichever machine is at hand): the parent that reaches it now. Every candidate is asked at once
-        (a parent that is up runs "adb devices"; a cold fleet then costs the slowest parent, not the sum);
+        (a parent that is up runs "adb devices", or lists its USB devices for a usb host; a cold fleet then
+        costs the slowest parent, not the sum);
         among the parents that list the host's serial the one recorded in state.yaml (via_now) wins, then
         the declared order: h['via'] points at it and state.yaml remembers it (via_now, via_seen_at).
         Runs once per process; h['via_seen'] says whether any parent sees the device, h['via_tried'] what
@@ -7476,6 +7626,7 @@ class Category(InitCategory):
             cands.remove(now)
             cands.insert(0, now)
         serial = str((h['desc'].get('access') or {}).get('serial') or '')
+        usb, usb_why = usb_access_of(h['desc']) if h['type'] == 'usb' else (None, None)
 
         # The parent artifacts first, one after the other (the index is not asked from several threads)
         parents = []
@@ -7493,6 +7644,18 @@ class Category(InitCategory):
                 ps = self._status(ctx, parent, timeout, cmd_timeout)
                 if ps != 'up':
                     return alias, None, f'{alias} {ps}', time.monotonic() - t0
+            if h['type'] == 'usb':
+                # the parent's USB listing: the declared device is plugged into it, or not (without a serial number
+                # any device of the declared vendor and product counts, as any device does for adb)
+                if usb is None:
+                    return alias, None, f'{alias}: {usb_why}', time.monotonic() - t0
+                devices, reason = self._usb_devices(ctx, parent, cmd_timeout)
+                dt = time.monotonic() - t0
+                if devices is None:
+                    return alias, None, f'{alias}: {reason}', dt
+                if usb_matches(devices, **usb):
+                    return alias, devices, f'{alias}: connected', dt
+                return alias, None, f'{alias}: not connected', dt
             if h['type'] != 'adb':
                 return alias, {}, f'{alias}: up', time.monotonic() - t0        # another type with several parents: up is enough
             devices, reason = self._adb_devices(ctx, parent, cmd_timeout)
@@ -7516,7 +7679,7 @@ class Category(InitCategory):
             if devices is not None and seen_on is None:
                 seen_on = alias
                 if devices:
-                    h['adb_devices'] = devices
+                    h['usb_devices' if h['type'] == 'usb' else 'adb_devices'] = devices
         h['via_tried'] = tried
         h['via_seen'] = seen_on is not None
         if seen_on is not None:
@@ -7589,6 +7752,72 @@ class Category(InitCategory):
             if len(parts) >= 2:
                 out[parts[0]] = parts[1]
         return out, 'ok'
+
+    def _usb_system(self, parent):
+        """
+        Which listing of USB_LIST a parent (None = this machine) gives: this machine's own system; for another host
+        its shell (PowerShell or cmd: Windows), then the kernel its last probe recorded (uname -s), then its declared
+        os. None when none of these says it - nothing is listed on a guess.
+        """
+        if parent is None:
+            return {'Windows': 'windows', 'Linux': 'linux', 'Darwin': 'darwin'}.get(platform.system())
+        if self._shell(parent).strip() in ('powershell', 'pwsh', 'cmd'):
+            return 'windows'
+        kernel = str((parent.get('state') or {}).get('kernel') or '').split()
+        if kernel and kernel[0].lower() in ('linux', 'darwin'):
+            return kernel[0].lower()
+        declared = str((parent.get('desc') or {}).get('os') or '').strip().lower()
+        if declared == 'windows':
+            return 'windows'
+        if declared in ('macos', 'darwin'):
+            return 'darwin'
+        if declared in LINUX_OS_WORDS:
+            return 'linux'
+        return None
+
+    def _usb_devices(self, ctx, parent, timeout=DEFAULT_STATUS_CMD_TIMEOUT):
+        """
+        ([{vendor, product, serial, name}] the USB devices present on a parent (None = this machine), reason): the
+        list is None when the listing did not answer, and the reason says why. During a status of several hosts
+        (_status_all) a parent is listed once, as _adb_devices does: the boards plugged into one machine share it.
+        """
+        batch = getattr(self, '_usb_batch', None)
+        if batch is None:
+            return self._usb_devices_now(ctx, parent, timeout)
+        key = parent['alias'] if parent is not None else None
+        with self._adb_lock:
+            lock = self._adb_locks.setdefault(('usb', key), threading.Lock())
+        with lock:
+            if key not in batch:
+                batch[key] = self._usb_devices_now(ctx, parent, timeout)
+            return batch[key]
+
+    def _usb_devices_now(self, ctx, parent, timeout=DEFAULT_STATUS_CMD_TIMEOUT):
+        """One USB listing of the parent, now (see _usb_devices)."""
+        where = f' on {parent["alias"]}' if parent is not None else ''
+        system = self._usb_system(parent)
+        if system is None:
+            if parent is None:
+                return None, f'no USB listing for this system ({platform.system()})'
+            return None, (f'the system of {parent["alias"]} is not known - probe it (cx host probe {parent["alias"]}) '
+                          f'or declare its os')
+        code = USB_LIST[system]
+        if parent is None:
+            cmd = self._powershell_command('powershell', code) if system == 'windows' else code
+        else:
+            if system == 'windows' and self._shell(parent).strip() == 'cmd':
+                code = self._powershell_command('powershell', code)
+            r = self._cmd_run(ctx, parent, code)
+            if r['return'] > 0:
+                return None, f'USB listing not available{where}: {r["error"]}'
+            cmd = r['cmd']
+        rr = self._run_quick(cmd, timeout)
+        if rr.get('timeout'):
+            return None, f'timeout: no answer in {int(timeout)}s{where}'
+        if rr.get('returncode', 1) != 0:
+            err = [x.strip() for x in (rr.get('stderr', '') or '').splitlines() if x.strip()]
+            return None, f'USB listing failed{where}' + (f': {err[-1][:200]}' if err else '')
+        return usb_devices_of(system, rr.get('stdout', '')), 'ok'
 
     @staticmethod
     def _run_quick(cmd, timeout, decode=None, flags=0):
@@ -7687,12 +7916,14 @@ class Category(InitCategory):
         if not hosts:
             return
         self._adb_batch = {}          # one "adb devices" per parent for this status, shared by the moving devices
+        self._usb_batch = {}          # one USB listing per parent, shared by the boards plugged into it
         self._jump_memo = {'lock': threading.Lock(), 'slots': {}}
         try:
             with ThreadPoolExecutor(max_workers=min(16, len(hosts))) as ex:
                 list(ex.map(one, hosts))
         finally:
             self._adb_batch = None
+            self._usb_batch = None
             self._jump_memo = None
 
     @staticmethod
@@ -7737,8 +7968,14 @@ class Category(InitCategory):
                 status = self._status_through_ssh(ctx, h, cmd_timeout)
             return status
 
+        usb = None
+        if t == 'usb':
+            usb, why = usb_access_of(h['desc'])
+            if usb is None:
+                return 'error: ' + why
+
         parent = None
-        if len(h.get('via_list') or []) > 1 and t == 'adb':
+        if len(h.get('via_list') or []) > 1 and t in ('adb', 'usb'):
             # a device that moves: the parent that sees it now; what each parent answered is kept for
             # the result and for -v (h['parents']), the table says only up / down
             self._resolve_via(ctx, h, timeout, cmd_timeout)
@@ -7836,6 +8073,19 @@ class Category(InitCategory):
             if state is None:
                 return 'down (not paired with ' + (h['via'] if parent is not None else 'this Mac') + ')'
             return 'up' if state.startswith('connected') else f'down ({state})'
+
+        if t == 'usb':
+            # the machine it is plugged into lists its USB devices: the declared one is there, or not
+            devices = h.pop('usb_devices', None)            # what _resolve_via already saw on the parent
+            if devices is None:
+                devices, reason = self._usb_devices(ctx, parent, cmd_timeout)
+                if devices is None:
+                    return reason if reason.startswith('timeout') else 'error: ' + reason
+            if usb['serial']:
+                return 'up' if usb_matches(devices, **usb) else 'down'
+            # without a serial number any device of that vendor (and product) would do - say so instead of "up"
+            connected = usb_matches(devices, usb['vendor'], '', usb['product'])
+            return f'no serial declared (connected: {", ".join(usb_text(d) for d in connected)})' if connected else 'down'
 
         return f'unknown type "{t}"'
 
@@ -8279,6 +8529,11 @@ class Category(InitCategory):
         'here' is True when the host is this machine: the caller runs cmd as it is.
         """
         t = h['type']
+        if t == 'usb':
+            # refused before its parents are asked where it is: no answer of theirs would change it
+            return self.cm.error(f'host "{h["alias"]}" is a USB device: it runs no command of its own - a program reaches '
+                                 f'it through its compute target (cx program run <program> --compute=<target> '
+                                 f'--use.target--<target>.device={h.get("machine") or "<its machine>"})')
         wireless = (h['desc'].get('access') or {}).get('wireless')
         if t == 'adb' and isinstance(wireless, dict) and wireless.get('auto_connect') and not h.get('_adb_connected'):
             r = self.connect_(ctx, h['alias'] + ',' + h['uid'])
@@ -8999,9 +9254,59 @@ class Category(InitCategory):
         h['state'] = state
         return {'return': 0, 'state': state}
 
+    def _probe_usb(self, ctx, h, timeout):
+        """
+        The probe of a USB device: what the USB listing of the machine it is plugged into says of it - its ids, serial
+        number and name - and where it was found (nothing runs on the device). A device that moves is looked for on
+        every candidate parent at once, as a status does.
+        """
+        usb, why = usb_access_of(h['desc'])
+        if usb is None:
+            return self.cm.error(f'host "{h["alias"]}": {why}')
+        if not usb['serial']:
+            return self.cm.error(f'host "{h["alias"]}": no serial declared (access: usb: serial: - the serial number its '
+                                 f'parent lists; "cx host status {h["alias"]}" shows the connected ones)')
+        if len(h.get('via_list') or []) > 1:
+            self._resolve_via(ctx, h, cmd_timeout=timeout)
+            if not h.get('via_seen'):
+                return self.cm.error(f'USB device {usb["vendor"]}:{usb["serial"]} is not connected to any of '
+                                     f'{", ".join(h["via_list"])}')
+        parent = None
+        if h.get('via'):
+            r = self._get_host(ctx, h['via'])
+            if r['return'] > 0: return r
+            if not self._here(r['host']):
+                parent = r['host']
+        devices = h.pop('usb_devices', None)
+        if devices is None:
+            devices, reason = self._usb_devices(ctx, parent, timeout)
+            if devices is None:
+                return self.cm.error(f'probe failed: {reason}')
+        found = usb_matches(devices, **usb)
+        if not found:
+            return self.cm.error(f'USB device {usb["vendor"]}:{usb["serial"]} is not connected to '
+                                 + (h['via'] if h.get('via') else 'this machine'))
+
+        d = found[0]
+        state = {'probed_at': datetime.datetime.now().astimezone().isoformat(timespec='seconds'),
+                 'probed_from': platform.node(),
+                 'probed_via': h.get('via') or ''}
+        for k in ('via_now', 'via_seen_at'):               # where a moving device was last seen survives a probe
+            if (h.get('state') or {}).get(k):
+                state[k] = h['state'][k]
+        state['usb'] = {'vendor': d['vendor'], 'product': d['product'], 'serial': d['serial'], 'name': d['name']}
+        state['repos'] = {}
+        r = self.cm.utils.files.safe_write_file(os.path.join(h['path'], STATE_FILE), state, atomic=True,
+                                                sort_keys=False, logger=self.logger)
+        if r['return'] > 0: return r
+        h['state'] = state
+        return {'return': 0, 'state': state}
+
     def _probe_one(self, ctx, h, timeout, verbose):
         if h['type'] == 'ios':
             return self._probe_ios(ctx, h, timeout, verbose)
+        if h['type'] == 'usb':
+            return self._probe_usb(ctx, h, timeout)
         shell = self._shell(h).strip()
         if h['type'] == 'adb':
             name = 'probe-android.sh'
@@ -11447,9 +11752,13 @@ class Category(InitCategory):
             return f'wsl {acc.get("distro", "?")}' + (f' via {h["via"]}' if h.get('via') else '')
         if t == 'docker':
             return f'{self._engine(h)} {acc.get("container") or h["alias"]}' + (f' via {h["via"]}' if h.get('via') else '')
-        if t == 'adb':
+        if t in ('adb', 'usb'):
             via_list = h.get('via_list') or []
-            text = f'adb {acc.get("serial", "?")}'
+            if t == 'adb':
+                text = f'adb {acc.get("serial", "?")}'
+            else:
+                usb, _ = usb_access_of(h['desc'])
+                text = f'usb {usb["vendor"]}:{usb["serial"] or "?"}' if usb else 'usb ?'
             if len(via_list) <= 1:
                 return text + (f' via {h["via"]}' if h.get('via') else '')
             # a device that moves: where it is when a parent sees it; else only that it moves, and where it may be
