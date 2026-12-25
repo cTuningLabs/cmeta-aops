@@ -44,6 +44,64 @@ def rocm_wheels(page, package, tags = None):
     return {line: sorted(out[line], key = version_key, reverse = True) for line in sorted(out, key = version_key, reverse = True)}
 
 
+# The oldest GPU architecture (compute capability x 10) each CUDA major version builds for - NVIDIA's: CUDA 12 left
+# Kepler out, CUDA 13 Maxwell, Pascal and Volta (the same facts as tool/nvcc's redist.MIN_ARCH). PyTorch's wheels of a
+# CUDA line have no kernels for a GPU older than that: torch 2.14.1+cu130 on a GeForce 940MX (sm_50, a driver of CUDA
+# 13.0) stopped at its first kernel (2026-12-24), while its cu126 wheel was there for it.
+CUDA_MIN_ARCH = {11: 35, 12: 50, 13: 75}
+
+
+def cuda_line_major(line):
+    """The CUDA major version of a line of PyTorch's wheels: 13 for "13.0", "130" or "cu130"; None for anything else."""
+    s = str(line or '').strip().lower()
+    s = s[2:] if s.startswith('cu') else s
+    if re.fullmatch(r'\d+\.\d+', s):
+        return int(s.split('.')[0])
+    if re.fullmatch(r'\d{3,}', s):
+        return int(s[:-1])
+    return None
+
+
+def cuda_line_version(line):
+    """A line as a CUDA version: "12.6" for "126" or "cu126" ("12.6" stays)."""
+    s = str(line or '').strip().lower()
+    s = s[2:] if s.startswith('cu') else s
+    return s if '.' in s or len(s) < 2 else f'{s[:-1]}.{s[-1]}'
+
+
+def cuda_line_fits(line, gpu_arch, min_arch = CUDA_MIN_ARCH):
+    """Whether the CUDA of a line builds for this GPU (its compute capability x 10: 50); True when either is unknown."""
+    major = cuda_line_major(line)
+    try:
+        arch = int(gpu_arch) if gpu_arch else None
+    except (TypeError, ValueError):
+        arch = None
+    if arch is None or major is None or not min_arch:
+        return True
+    return min_arch.get(major, 0) <= arch
+
+
+def wheel_platform_fits(where, machine):
+    """Whether a wheel's platform tag (manylinux_2_28_x86_64, win_amd64) is one this machine (x86_64, amd64) takes."""
+    return re.fullmatch(r'((many)?linux[0-9_]*|win)_%s' % re.escape(machine), where) is not None
+
+
+def cuda_wheels(page, package, tags = None):
+    """
+    The CUDA wheels of a package a page of PyTorch's index lists (download.pytorch.org/whl/<package>/ lists the wheels
+    of every line) -> {line: [versions]} ("126": ["2.14.1", ...]), the lines and the versions newest first. tags:
+    (python, abi, machine) - only the wheels this Python on this machine can take; None: all.
+    """
+    name = re.escape(package.replace('-', '_'))
+    out = {}
+    for version, line, python, abi, where in re.findall(
+            r'%s-([0-9][0-9A-Za-z.]*)\+cu([0-9]+)-(cp[0-9]+)-([a-z0-9_]+)-([a-z0-9_]+)\.whl' % name, page):
+        if tags and (python != tags[0] or abi != tags[1] or not wheel_platform_fits(where, tags[2])):
+            continue
+        out.setdefault(line, set()).add(version)
+    return {line: sorted(out[line], key = version_key, reverse = True) for line in sorted(out, key = version_key, reverse = True)}
+
+
 INDEX_PAGES = {}                     # the pages of an index read in this process: one request a package
 
 
@@ -390,6 +448,92 @@ class CTool(InitCTool):
         return words[0], words[0] + ('t' if words[1] == '1' else ''), words[2].lower()
 
     ############################################################
+    def _pytorch_cuda_line(self,
+                           ctx: dict,
+                           params: dict,
+                           driver_cuda: str,     # the CUDA version of the driver (13.0), as the cuda target reads it
+                           gpu_arch: int,        # the oldest GPU of the machine: its compute capability x 10 (50)
+                           min_arch: dict,       # the oldest architecture each CUDA major builds for (CUDA_MIN_ARCH)
+                           base: str,            # PyTorch's index: https://download.pytorch.org/whl/<url_extra>
+                           asked: bool = False,  # the line for the version asked on a GPU every line builds for
+                           current: str = '',    # asked: the line the caller chose (130), kept unless the index shows
+                                                 # that it lacks the version and another line has it
+    ):
+        """
+        The line of PyTorch's CUDA wheels for a GPU older than what the newest lines the driver runs build for (a
+        Maxwell GPU and CUDA 13), read from PyTorch's index - its page of the package lists every wheel of every line:
+        the lines that have the package (the version asked) for this Python, that the driver runs and whose CUDA builds
+        for this GPU; of them the line of the newest version (a newer line on a tie). -> {'return': 0, 'line', 'note'};
+        'line' None when the index cannot be read (the caller keeps its own choice); an error that says what runs here
+        (another version, the CPU) when no line has such a wheel.
+
+        asked: the same for a version asked on a GPU that every line builds for (2026-12-25: a driver of CUDA 13.4 took
+        cu134 for torch 2.14.1, which has no wheel there): the newest line that has the version and that the driver
+        runs - only when the index lists the caller's line without that version; the caller's choice (line None)
+        otherwise: a package or a line the index has no wheel of, a version no line has (pip says it then).
+        """
+        package = str((params.get('with') or {}).get('package') or 'torch').lower().replace('_', '-')
+        url = f'{base}{package}/'
+        try:
+            page = index_page(url)
+        except (OSError, ValueError) as e:
+            return {'return': 0, 'line': None, 'note': f'PyTorch\'s index could not be read ({url}: {e})'}
+
+        tags = self._python_tags(ctx)
+        python = f'{tags[1]} on {tags[2]}' if tags else 'any Python'
+
+        def runs(line):
+            return not driver_cuda or version_key(cuda_line_version(line)) <= version_key(driver_cuda)
+
+        every = cuda_wheels(page, package, tags)
+        if asked and not every:
+            return {'return': 0, 'line': None, 'note': f'PyTorch\'s index has no CUDA wheel of {package} for {python} ({url})'}
+        usable = {line: v for line, v in every.items() if runs(line) and cuda_line_fits(line, gpu_arch, min_arch)}
+
+        wanted = params.get('version')
+        found = usable
+        if wanted:
+            def matches(version):
+                try:
+                    return self.cm.utils.common.matches_query({'version': version}, {'@version': str(wanted)},
+                                                              match_version_func = self.cm.repos.match_version_func)
+                except Exception:
+                    return str(wanted).lstrip('=') == version
+            found = {line: [v for v in versions if matches(v)] for line, versions in usable.items()}
+            found = {line: v for line, v in found.items() if v}
+
+        if asked:
+            keep = {'return': 0, 'line': None, 'note': ''}
+            if current not in every or not found or current in found:
+                return keep
+
+        why = ', '.join(f'CUDA {major} builds for sm_{arch} and newer' for major, arch in sorted(min_arch.items())
+                        if gpu_arch and arch > int(gpu_arch))
+        gpu = f' with kernels for this GPU (sm_{gpu_arch}; {why})' if why else ''
+        if not found:
+            asked_lines = [f'cu{line}' for line, versions in every.items()
+                           if not wanted or any(v == str(wanted).lstrip('=') for v in versions)]
+            text = (f'PyTorch\'s index has no {package}{" " + str(wanted) if wanted else ""}{gpu} '
+                    f'that its driver (CUDA {driver_cuda}) runs, for {python}')
+            if wanted and asked_lines:
+                text += f' - {package} {str(wanted).lstrip("=")} is built for {", ".join(asked_lines[:6])}'
+            if usable:
+                best = max(usable, key = lambda line: (version_key(usable[line][0]), version_key(line)))
+                text += (f'. The newest {package} for this GPU and driver: {usable[best][0]} (cu{best}) - '
+                         f'--use.pip-{package}.version={usable[best][0]}')
+            else:
+                text += f'. No line of PyTorch\'s index has a {package} for this GPU and driver'
+            return self.cm.error(text + f'; or torch on the CPU: --compute=cpu ({url})')
+
+        line = max(found, key = lambda line: (version_key(found[line][0]), version_key(line)))
+        what = (f'the newest line that has {package} {found[line][0]}' if asked and not gpu else
+                f'the line of the newest {package}{gpu}')
+        note = (f'cu{line} ({package} {found[line][0]} there): {what} that its driver (CUDA {driver_cuda}) runs, '
+                f'for {python} (lines with it: {", ".join("cu" + x for x in found)}; '
+                f'--use.pip-{package}.with.ver=<CUDA version> names another)')
+        return {'return': 0, 'line': line, 'note': note}
+
+    ############################################################
     def _pytorch_rocm_line(self,
                            ctx: dict,
                            params: dict,
@@ -458,7 +602,8 @@ class CTool(InitCTool):
             params: dict,
             skip_extras: bool = False,
             cuda_url_prefix: str = 'https://download.pytorch.org/whl/{url_extra}cu',
-            cuda_vers: list = ['13.2', '13.0', '12.9', '12.8', '12.6', '12.4', '12.1', '11.8'],
+            cuda_vers: list = ['13.4', '13.2', '13.0', '12.9', '12.8', '12.6', '12.4', '12.1', '11.8'],
+            cuda_min_arch: dict = CUDA_MIN_ARCH,  # the oldest GPU each CUDA major builds for (None: the GPU is not asked)
             rocm_url_prefix: str = 'https://download.pytorch.org/whl/{url_extra}rocm',
             rocm_vers: list = None,          # the ROCm lines allowed (None: every line PyTorch's index has)
             xpu_url_prefix: str = 'https://download.pytorch.org/whl/{url_extra}xpu',
@@ -518,19 +663,37 @@ class CTool(InitCTool):
             if '--index-url ' not in post_flags:
                 compute_features = target['features']['cuda']
 
+                # The oldest GPU of the machine (tool/cuda: its compute capability x 10), for the lines whose CUDA
+                # builds for it; --with.any_arch leaves it out (wheels for other machines)
+                gpu_arch = None if _with.get('any_arch') else compute_features.get('compute_cap_int_min')
+                try:
+                    gpu_arch = int(gpu_arch) if gpu_arch else None
+                except (TypeError, ValueError):
+                    gpu_arch = None
+
                 if not ver:
                     ver = compute_features.get('ver')
                 if ver:
                     found = True
+                    if not cuda_line_fits(ver, gpu_arch, cuda_min_arch) and ctx['control'].get('con', False):
+                        print ('')
+                        print (f'WARNING: the CUDA line {ver} that is named builds for newer GPUs than this one (sm_{gpu_arch}): '
+                               f'its wheels may have no kernels for it')
                 else:
                     cuda_version = compute_features['versions']['cuda version']
 
                     found = False
                     ver_lists = cuda_vers
 
+                    # The lines the driver runs whose CUDA builds for newer GPUs only (CUDA 13 on a Maxwell GPU)
+                    too_new = []
+
                     for ver in ver_lists:
                         r = self.cm.utils.common.compare_versions(cuda_version, ver)
                         if r['return'] == 0 and (r['comparison'] == '>' or r['comparison'] == '='):
+                            if not cuda_line_fits(ver, gpu_arch, cuda_min_arch):
+                                too_new.append(ver)
+                                continue
                             found = True
                             break
 
@@ -539,6 +702,43 @@ class CTool(InitCTool):
                     # newest line of the machine was taken whatever was installed: a quiet run replaced
                     # torch 2.14.1+cu130 by 2.14.1+cu132 and gave a cu130 torch a cu132 torchvision.
                     line, installed = self._line_of_installed_torch(ctx, params, 'cu')
+                    if line and not cuda_line_fits(line, gpu_arch, cuda_min_arch):
+                        # An installed torch of a line without kernels for this GPU has no say
+                        if ctx['control'].get('con', False):
+                            print ('')
+                            print (f'INFO: torch {installed} is in this Python, but CUDA {cuda_line_major(line)} builds for newer GPUs '
+                                   f'than this one (sm_{gpu_arch}): its line cu{line} is not kept')
+                        line = None
+                    if not line and too_new:
+                        # The GPU is older than what the newest lines the driver runs build for: the line is read from
+                        # PyTorch's index (the lines that have the package for it); the list's choice when it cannot be read
+                        prefix = cuda_url_prefix.replace('{url_extra}', url_extra)
+                        r = self._pytorch_cuda_line(ctx, params, str(cuda_version), gpu_arch, cuda_min_arch,
+                                                    prefix[:-len('cu')] if prefix.endswith('cu') else prefix.rsplit('/', 1)[0] + '/')
+                        if r['return'] > 0:
+                            return r
+                        if r.get('line'):
+                            ver = cuda_line_version(r['line'])
+                            found = True
+                        if ctx['control'].get('con', False):
+                            print ('')
+                            print (f'INFO: {r["note"]}' + ('' if r.get('line') else
+                                   f' - the line of the list for this GPU is taken: {ver if found else "none"}'))
+                    if not line and not too_new and found and params.get('version'):
+                        # A version asked: the newest line of the list that the driver runs may not have it (torch
+                        # 2.14.1 has no cu134 wheel): the line is read from PyTorch's index then - the newest line with
+                        # that version; the list's choice when the index cannot be read or has no such package
+                        prefix = cuda_url_prefix.replace('{url_extra}', url_extra)
+                        r = self._pytorch_cuda_line(ctx, params, str(cuda_version), gpu_arch, cuda_min_arch,
+                                                    prefix[:-len('cu')] if prefix.endswith('cu') else prefix.rsplit('/', 1)[0] + '/',
+                                                    asked = True, current = ver.replace('.', ''))
+                        if r['return'] > 0:
+                            return r
+                        if r.get('line') and r['line'] != ver.replace('.', ''):
+                            ver = cuda_line_version(r['line'])
+                            if ctx['control'].get('con', False):
+                                print ('')
+                                print (f'INFO: {r["note"]}')
                     if line:
                         if (not found or line != ver.replace('.','')) and ctx['control'].get('con', False):
                             package = _with.get('package')

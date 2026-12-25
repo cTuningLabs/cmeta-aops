@@ -19,7 +19,9 @@ import os
 import pathlib
 import re
 import shutil
+import sys
 import tarfile
+import types
 import zipfile
 
 import pytest
@@ -677,8 +679,15 @@ def test_an_unsupported_compiler_set_up_earlier_stops_the_run(nvcc_api, tmp_path
     assert r["return"] == 0
 
 
-def test_adding_a_library_asks_first_without_q(nvcc_api, server, tmp_path, monkeypatch):
+def test_adding_a_library_asks_first_without_q(nvcc_api, server, tmp_path, monkeypatch, ctask_helpers):
     monkeypatch.chdir(tmp_path)
+
+    # the question is asked by the task category's ask(), imported where it is asked: run alone, this file has not
+    # loaded the category, so the real function is given under the module's name for this test only
+    if "task_c36be4b9314a45e0.api.ctask" not in sys.modules:
+        stand_in = types.ModuleType("task_c36be4b9314a45e0.api.ctask")
+        stand_in.ask = ctask_helpers("ask")["ask"]
+        monkeypatch.setitem(sys.modules, "task_c36be4b9314a45e0.api.ctask", stand_in)
     cm = FakeCM(server)
     t = tool(nvcc_api, cm)
     r = t.install(context("windows", arch = 120, driver = "13.0"), {"with": {}})

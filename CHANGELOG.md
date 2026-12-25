@@ -22,6 +22,10 @@ All notable changes to cMeta AOps are documented here, newest first.
     build-tools and CMake.
   - An SDK of the machine is never changed: the word is refused there.
   - Tests: `test_android_command_line_tools_download.py`.
+- **PyTorch's CUDA 13.4 line (tool pip, pip-torch, pip-torchvision).** `13.4` heads the CUDA lists, so a driver of
+  CUDA 13.4 takes the cu134 wheels. A version asked for takes the newest line of PyTorch's index that has it (torch
+  2.14.1 is on cu132 at most); an index that cannot be read keeps the list's line. Tests: `test_pip_torch_wheel_line.py`.
+- **tests: test_nvcc.py passes alone** (a stand-in for the task category's helpers when no other test loaded them).
 - **android-gradle-app: a root project, a product flavor, an NDK of cMeta's, a user home of its own** (for Khronos's
   hello_xr).
   - `--module=:` builds a project whose root is the application.
@@ -35,6 +39,21 @@ All notable changes to cMeta AOps are documented here, newest first.
     places a 2D app's window later), the start is taken, said as not confirmed; when it does not (a dialog of the device
     holding launches back), the error says so; the app is installed.
   - Tests: `test_android_gradle_app.py`.
+- **PyTorch's CUDA line follows the GPU (tool pip: pip-torch, -torchvision, -torchaudio, -flash-attn).**
+  - A line whose CUDA builds for newer GPUs than the machine's oldest is passed over (CUDA 13 builds for sm_75 and
+    newer). When the driver runs such lines, the line is read from PyTorch's index: the line of the newest version for
+    this GPU, driver and Python. A version that no line has for the GPU is an error that names the newest one and the
+    CPU.
+  - Before, a GeForce 940MX (sm_50) with a driver of CUDA 13.0 got the cu130 wheels, without kernels for it. A GPU
+    that every line the driver runs builds for reads no index, as before. `--with.any_arch` leaves the GPU out.
+  - An installed torch of a line without kernels for the GPU no longer decides the line.
+  - Tests: `test_pip_torch_wheel_line.py`.
+- **lib-cudnn: a GPU too old for the cuDNN asked is refused before the download** (about 1 GB), not after it.
+  Tests: `test_lib_cudnn.py`.
+- **build-torch-cpp: the CUDA libraries PyTorch links, and the toolkit named to CMake.** LibTorch from source asks
+  lib-cuda for the same libraries as build-pytorch (CUPTI for Kineto among them; before: cuBLAS and cuDNN only, and
+  the configure stopped at "CUPTI was not found"), and names nvcc's toolkit as `CUDAToolkit_ROOT` and
+  `CUDA_TOOLKIT_ROOT_DIR`. Tests: `test_build_torch_cpp_cuda.py`.
 - **target--android-cpu: the core clusters of the device.** Each core's capacity and frequency range (sysfs) and
   its CPU part (`/proc/cpuinfo`) give `nperflevels`, `performance_levels` and `core_classes` (kind `perflevel`), the
   most capable cluster first, each with its `cpus`, `capacity`, `max_freq_khz`, `min_freq_khz` and `cpu_parts`.

@@ -307,6 +307,30 @@ def test_finish_checks_the_gpu(ns):
     assert tool.finish_dynamic_result(old, dict(result, features = {'paths': {'dynamic_lib': '/x'}}), {'version_check': True})['return'] == 0
 
 
+def test_install_refuses_an_old_gpu_before_the_download(ns, tmp_path):
+    # A GPU too old for the cuDNN asked: the install says so before it downloads (about 1 GB), as the detection does
+    ctx = ctx_for('linux', 'amd64', '12.9.86')
+    ctx['tasks']['global']['cuda'] = {'features': {'compute_cap_int_min': 50}}
+    tool = make_tool(ns, tmp_path)
+    r = tool.install(ctx, {'control': {}}, None)
+    assert r['return'] == 1 and 'this GPU is 5.0' in r['error'] and '--version=9.10.2' in r['error']
+    assert tool.downloads == []
+
+    # --with.any_gpu (a build for other machines) and a release that still runs on it go on to the download
+    tool = make_tool(ns, tmp_path)
+    r = tool.install(ctx, {'control': {}, 'with': {'any_gpu': True}}, None)
+    assert tool.downloads == [ns['REDIST'] + ns['ASSETS']['linux-x86_64'][12][0]] and 'no download' in r['error']
+    tool = make_tool(ns, tmp_path)
+    r = tool.install(ctx, {'control': {}, 'version': '9.10.2', 'version_simple': '9.10.2'}, None)
+    assert tool.downloads == [ns['REDIST'] + ns['index_name']('9.10.2')]
+
+    # a GPU it runs on, or no GPU known: no verdict, the download as before
+    for features in ({'compute_cap_int_min': 86}, {}):
+        ctx['tasks']['global']['cuda'] = {'features': features}
+        tool = make_tool(ns, tmp_path)
+        tool.install(ctx, {'control': {}}, None)
+        assert tool.downloads == [ns['REDIST'] + ns['ASSETS']['linux-x86_64'][12][0]]
+
 def test_install_pinned_version_asked_in_detected_form(ns, tmp_path, monkeypatch):
     """--version=<the pin in the form cudnn_version.h reports> is the pinned release: no index download."""
     pinned = ns['detected_version'](ns['VERSION'])        # the pin, read from the tool: a bump keeps the test as it is

@@ -119,7 +119,11 @@ updates:
             name: lib-openmp,7958b973fc0d42a9
 
           ######################################################################################
-          # CUDA libs
+          # CUDA libs: what PyTorch links and includes, as for program/build-pytorch (CUPTI for Kineto, the profiler:
+          # without it the configure stopped at "KINETO_BACKEND=cuda but CUPTI was not found" with a toolkit that
+          # cMeta installed from NVIDIA's archives, 2026-12-24). Such a toolkit holds the compiler until a program asks
+          # for its libraries (lib-cuda adds them to it; a component a system's archives do not have is left out); a
+          # toolkit of the system has them all
           - task: setup,a2f9b61079ce4333
             if: '"cuda" in {{global.target.compute|$[]}}'
             name: lib-cuda,ac9daedec465409e
@@ -128,6 +132,16 @@ updates:
                  - $cublas
                  - $cudart
                  - $cudnn
+                 - $cufft
+                 - $curand
+                 - $cusparse
+                 - $cusolver
+                 - $nvrtc
+                 - $nvjitlink
+                 - $cupti
+                 - $nvtx
+                 - $nvml
+                 - $cufile
 
           ######################################################################################
           # Clone PyTorch source

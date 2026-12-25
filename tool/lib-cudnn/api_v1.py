@@ -364,6 +364,13 @@ class CTool(InitCTool):
         if v != VERSION and detected_version(v) == detected_version(VERSION):
             v = VERSION
 
+        # The GPU of this machine (task/target--cuda) too old for this cuDNN: said before the download (about 1 GB),
+        # not after it (finish_dynamic_result says it too, for a cuDNN that was found)
+        if not (params.get('with') or {}).get('any_gpu'):
+            why = gpu_too_old((_global.get('cuda', {}).get('features') or {}).get('compute_cap_int_min'), v)
+            if why:
+                return self.cm.error(why)
+
         index = None
         if v != VERSION:
             r = _download(self, ctx, params, REDIST + index_name(v), 'download', index_name(v))

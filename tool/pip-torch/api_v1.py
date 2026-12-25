@@ -34,7 +34,7 @@ class CTool(InitCTool):
             ctx,
             params,
             skip_extras = True,
-            cuda_vers = ['13.2', '13.0', '12.9', '12.8', '12.6', '12.4', '12.1', '11.8'],
+            cuda_vers = ['13.4', '13.2', '13.0', '12.9', '12.8', '12.6', '12.4', '12.1', '11.8'],
         )
         if r.get('return', 1) > 0 or own_index:
             return r
