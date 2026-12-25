@@ -1234,11 +1234,32 @@ def versions_folder(self, ctx):
     return folder
 
 
+def versions_key(desc, tool_read, params):
+    """
+    The name of a tool's version lookup - its memo in the run and its file in tmp::tool-versions: the tool, and the
+    values of params.with that its version commands name (cmd_get_versions, cmd_get_latest_version). The versions of
+    a tool such as pip are those of the package it is asked for: one lookup per package, never the list of another
+    (seen 2026-12-25: pillow "<12" took 2.0.2 - the newest numpy for Python 3.9 - from the lookup numpy had cached
+    under the name of the tool). A tool whose commands name no such value keeps the name of before.
+    """
+    alias = tool_read['artifact_au']
+    named = re.findall(r'params\.with\.([A-Za-z0-9_]+)',
+                       str(desc.get('cmd_get_versions') or '') + ' ' + str(desc.get('cmd_get_latest_version') or ''))
+    _with = (params or {}).get('with') or {}
+    parts = []
+    for word in dict.fromkeys(named):
+        value = _with.get(word)
+        if value not in (None, ''):
+            parts.append(re.sub(r'[^A-Za-z0-9_.+-]', '_', str(value)))
+    return alias + ''.join('--' + p for p in parts)
+
+
 def lookup_versions(self, ctx, desc, tool_read, params, refresh = False, list_all = False):
     """
     The newest version of a tool and, when asked, every version it publishes: from the cached answer in
-    tmp::tool-versions/<tool>.json when it is younger than the time to live (versions_ttl_hours of the run:
-    --use.init.versions_ttl_hours, CMETA_VERSIONS_TTL_HOURS or config::task; 24 hours), else asked
+    tmp::tool-versions/<tool>[--<package>].json (versions_key) when it is younger than the time to live
+    (versions_ttl_hours of the run: --use.init.versions_ttl_hours, CMETA_VERSIONS_TTL_HOURS or config::task;
+    24 hours), else asked
     (find_latest: the channel and upstream; list_versions for the list) and cached; once per run (a memo in
     the global context). Never fails: an unreachable source is a note and "latest" is None.
     Returns the record: tool, known, latest, source, channel, channel_version, channel_source,
@@ -1246,17 +1267,18 @@ def lookup_versions(self, ctx, desc, tool_read, params, refresh = False, list_al
     """
     _global = ctx['tasks'].setdefault('global', {})
     alias = tool_read['artifact_au']
+    key = versions_key(desc, tool_read, params)
     memo = _global.setdefault('_tool_versions', {})
 
     def complete(record):
         return not list_all or record.get('versions') is not None
 
-    record = memo.get(alias)
+    record = memo.get(key)
     if record and not refresh and complete(record):
         return dict(record, known = known_version(desc), from_cache = True)
 
     folder = self.versions_folder(ctx)
-    path = os.path.join(folder, alias + '.json') if folder else None
+    path = os.path.join(folder, key + '.json') if folder else None
     ttl = ttl_hours(_global.get('init', {}).get('versions_ttl_hours'))
 
     if path and not refresh and os.path.isfile(path):
@@ -1267,7 +1289,7 @@ def lookup_versions(self, ctx, desc, tool_read, params, refresh = False, list_al
             record = None
         age = lookup_age_hours(record) if isinstance(record, dict) else None
         if age is not None and 0 <= age < ttl and complete(record):
-            memo[alias] = record
+            memo[key] = record
             return dict(record, known = known_version(desc), from_cache = True)
 
     # Asked: the channel and upstream, and the list when wanted; the sub-setups they need stay quiet. A version
@@ -1300,7 +1322,7 @@ def lookup_versions(self, ctx, desc, tool_read, params, refresh = False, list_al
               'upstream_version': rl.get('upstream_version'), 'upstream_source': rl.get('upstream_source'),
               'versions': versions, 'notes': list(rl.get('notes') or []) + ([note] if note else []),
               'asked_at': now_iso()}
-    memo[alias] = record
+    memo[key] = record
 
     if path:
         try:

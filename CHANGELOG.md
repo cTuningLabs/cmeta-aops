@@ -3,6 +3,11 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.92.0.1)
+- **Tool versions: each pip package has its own list of versions.** A range of a pip package (`pillow<12`) was
+  matched in the list of versions of the package asked before it (numpy's: `2.0.2`), because the lookup kept one
+  list per tool and every pip package is the tool `pip`. The list is now kept per tool and per `--with.<x>` word its
+  version commands use (`versions_key` of `task/setup/upgrade.py`), in memory and in `tmp::tool-versions`. Tests:
+  `test_tool_versions.py`.
 - **Targets: `built_like` and `auto: never`** (read by the compiler task and detect-targets; `task/target/README.tech.md`).
   - `built_like: <target>` in a target's `_desc.yaml`: its programs are built like that target's, so the compiler of
     that target is chosen (a DSP of an Android device: Android programs that call it). No compiler tool has to list the
