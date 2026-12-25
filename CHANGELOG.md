@@ -3,6 +3,12 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.92.0.1)
+- **target--android-cpu: the core clusters of the device.** Each core's capacity and frequency range (sysfs) and
+  its CPU part (`/proc/cpuinfo`) give `nperflevels`, `performance_levels` and `core_classes` (kind `perflevel`), the
+  most capable cluster first, each with its `cpus`, `capacity`, `max_freq_khz`, `min_freq_khz` and `cpu_parts`.
+  Before, every device had one level with every core; a device that tells nothing of its cores still has that. The
+  facts are read on the device by one script given to adb as one argument, so no shell of this machine reads it.
+  Tests: `test_android_cpu_clusters.py`.
 - **llama-cpp: llama.cpp's Snapdragon release for Android** (`--compute=android-cpu
   --use.llama-cpp.with.backend=snapdragon`).
   - Its binaries are in `bin/` and its libraries in `lib/`: the tool finds `llama-cli` at the top of a release or
