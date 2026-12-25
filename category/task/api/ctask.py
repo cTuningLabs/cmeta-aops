@@ -940,6 +940,30 @@ def targets_on_device(found, compute, device_os):
     return any(((found.get(c) or {}).get('support') or {}).get('device_os') == device_os for c in compute or [])
 
 
+def built_like(found, compute):
+    """
+    The targets a compiler is chosen for: each target of a request as its programs are built. A target whose programs
+    are built like another target's says so (`built_like: <target>` in its _desc.yaml: the programs of a DSP of an
+    Android device are Android programs that call the DSP) and counts as that target; a chain is followed, a name met
+    again ends it. The order is kept, each name once. compute: a list, or the text of a command line (names separated
+    by commas). found: what targets() gave.
+    """
+    names = [str(c).strip() for c in (compute if isinstance(compute, (list, tuple)) else str(compute or '').split(','))
+             if str(c).strip()]
+    out = []
+    for c in names:
+        seen = [c]
+        while True:
+            like = str((found.get(c) or {}).get('built_like') or '').strip()
+            if not like or like in seen:
+                break
+            seen.append(like)
+            c = like
+        if c not in out:
+            out.append(c)
+    return out
+
+
 # The AI harnesses are artifacts of the graph (2026-11-25, the user: selectors from the graph, never a table in code):
 # a task that runs one carries the tag ai-harness and declares it in the block "harness" of its _desc.yaml. The task
 # category's command "harnesses" (cx task harnesses) finds them in every plugged repository; run-ai, ai.gateway,

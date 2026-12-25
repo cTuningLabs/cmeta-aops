@@ -116,6 +116,26 @@ def test_an_instance_gets_the_overlay_of_the_target_that_asks_for_it(ctask):
     assert compute(private, 'acme-npu', 'docker') == 'acme-npu' and compute(private, 'acme-npu', 'podman') == 'cpu'
 
 
+def test_a_target_built_like_another_counts_as_that_target_for_its_compiler(ctask):
+    found = own_targets()
+    like = ctask['built_like']
+
+    # no target of this repository says it: every request stays as it is, in its order, each name once
+    assert not [t for t in found if found[t].get('built_like')]
+    assert like(found, ['android-cpu', 'cpu']) == ['android-cpu', 'cpu'] and like(found, 'cuda, vulkan') == ['cuda', 'vulkan']
+    assert like(found, ['cpu', 'cpu']) == ['cpu'] and like(found, '') == [] and like(found, None) == []
+
+    # a DSP of another repository whose programs are Android programs: the compiler of android-cpu is asked for
+    private = dict(found, **{'acme-dsp': {'built_like': 'android-cpu', 'support': {'kind': 'dsp', 'device_os': 'android'}},
+                             'acme-dsp2': {'built_like': 'acme-dsp'},
+                             'loop-a': {'built_like': 'loop-b'}, 'loop-b': {'built_like': 'loop-a'}})
+    assert like(private, ['acme-dsp']) == ['android-cpu']
+    assert like(private, 'acme-dsp,android-cpu') == ['android-cpu']
+    assert like(private, ['acme-dsp2']) == ['android-cpu']          # a chain is followed
+    assert like(private, ['loop-a']) == ['loop-b']                   # a name met again ends it
+    assert like({}, ['acme-dsp']) == ['acme-dsp']                    # a target this call does not see stays itself
+
+
 def test_the_nvidia_toolkit_is_asked_for_by_the_overlays_run_flags():
     docker = load('task/get-host--docker/api_v1.py', cut = '\nclass CTask',
                   drop = ['from task_c36be4b9314a45e0.api.ctask import InitCTask, changed_mounts, write_signatures'])
@@ -172,3 +192,5 @@ def test_shared_code_holds_no_list_of_target_names():
     for task in ('compile-and-run-program', 'setup-run'):
         assert "'android-cpu', 'android-gpu', 'android-npu'" not in text('task/%s/api_v1.py' % task), task
     assert 'TARGET_BACKENDS' not in text('tool/llama-cpp/api_v1.py')
+    # an emulator and a DSP said by the targets: no names in the compiler task and detect-targets
+    assert 'android-dsp' not in text('task/compiler/api_v1.py') and 'qemu' not in text('task/detect-targets/api_v1.py')

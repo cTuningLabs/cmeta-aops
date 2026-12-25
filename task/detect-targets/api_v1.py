@@ -245,7 +245,7 @@ def probe(spec, host, cache, folder = None):
     for check in spec.get('any') or []:
         if check.get('always'):
             out['present'] = True
-        if 'machine' in check and host['machine'].lower() in [m.lower() for m in check['machine']]:
+        if 'machine' in check and same_machine(host['machine'], check['machine']):
             out['present'] = True
             out['devices'].append(host.get('chip') or host['machine'])
         # all: every check of the list holds (a GPU and the file its driver installs); any: one of them
@@ -410,6 +410,18 @@ def fingerprint(host, probes):
     return hashlib.sha256(json.dumps(data, sort_keys = True).encode('utf-8')).hexdigest()
 
 
+# The names of a machine's architecture: the system's own (platform.machine(): x86_64 and aarch64 on Linux, AMD64 on
+# Windows, arm64 on macOS) and cMeta's (host.os.uarch: amd64, arm64) - a probe may name either
+UARCH = {'x86_64': 'amd64', 'amd64': 'amd64', 'x64': 'amd64', 'aarch64': 'arm64', 'arm64': 'arm64'}
+
+
+def same_machine(machine, names):
+    """True when the machine's architecture is one of the names, in the system's or in cMeta's words."""
+    m = str(machine or '').lower()
+    wanted = {str(n).lower() for n in names or []}
+    return m in wanted or UARCH.get(m, m) in {UARCH.get(n, n) for n in wanted}
+
+
 def host_facts():
     facts = {'system': platform.system().lower(), 'kernel': platform.release(), 'machine': platform.machine().lower()}
     if facts['system'] == 'darwin':
@@ -438,6 +450,26 @@ def choose(present, supported, how = None):
         if group:
             return None, group
     return ('cpu' if (not supported or 'cpu' in supported) else None), []
+
+
+def auto_of(desc):
+    """
+    How --compute=auto treats a target, from its _desc.yaml: 'never' for another device driven from here
+    (support.device_os) or a target that says `auto: never` (an emulator: it runs anywhere, and slowly), 'portable' for
+    an interface over the devices of other targets (`auto: portable`), None for an accelerator of the machine itself.
+    """
+    if (desc.get('support') or {}).get('device_os') or desc.get('auto') == 'never':
+        return 'never'
+    return 'portable' if desc.get('auto') == 'portable' else None
+
+
+def auto_note(desc, how):
+    """What the line of a present target says about --compute=auto."""
+    if how == 'portable':
+        return '  (a portable interface)'
+    if how == 'never':
+        return '  (another device)' if (desc.get('support') or {}).get('device_os') else '  (never taken by --compute=auto)'
+    return ''
 
 
 class CTask(InitCTask):
@@ -495,11 +527,11 @@ class CTask(InitCTask):
                 continue
             probes[name] = dict(probe(spec, host, cache, folders.get(name)), kind = kind)
 
-            # another device driven from here is never the choice of --compute=auto; a portable interface comes second
-            if (desc.get('support') or {}).get('device_os'):
-                probes[name]['auto'] = 'never'
-            elif desc.get('auto') == 'portable':
-                probes[name]['auto'] = 'portable'
+            # another device driven from here, or a target that says so (an emulator), is never the choice of
+            # --compute=auto; a portable interface comes second
+            how = auto_of(desc)
+            if how:
+                probes[name]['auto'] = how
 
         # The device files of each present target this user cannot open, and why (asked every run, never kept)
         for name, p in probes.items():
@@ -549,7 +581,7 @@ class CTask(InitCTask):
             for t, p in sorted(shown.items()):
                 mark = 'yes' if p['present'] else ' - '
                 extra = ', '.join(p['devices'])[:90] if p['devices'] else ''
-                note = {'portable': '  (a portable interface)', 'never': '  (another device)'}.get(p.get('auto'), '') if p['present'] else ''
+                note = auto_note(targets[t], p.get('auto')) if p['present'] else ''
                 if p.get('error'):
                     note += f'  (its probe failed - {p["error"]})'
                 if p.get('access'):

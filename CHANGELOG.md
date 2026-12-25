@@ -3,6 +3,13 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.92.0.1)
+- **Targets: `built_like` and `auto: never`** (read by the compiler task and detect-targets; `task/target/README.tech.md`).
+  - `built_like: <target>` in a target's `_desc.yaml`: its programs are built like that target's, so the compiler of
+    that target is chosen (a DSP of an Android device: Android programs that call it). No compiler tool has to list the
+    new target. The helper is `built_like(found, compute)` of the task category.
+  - `auto: never`: `--compute=auto` never takes the target by itself (an emulator: it runs anywhere, and slowly). It is
+    listed with its command line, as another device is.
+  - Tests: `test_targets_from_the_graph.py`, `test_detect_targets.py`, `test_compiler_host_selection.py`.
 - **select-program: `updates` and `updates_cmd` of a program that inherits nothing.** Before, they were read only after
   an inheritance, so `--cmd=launch` of such a program (an Android app of its own) ran its default command. Tests:
   `test_android_gradle_app.py`.
@@ -25,6 +32,9 @@ All notable changes to cMeta AOps are documented here, newest first.
 - **PyTorch's CUDA 13.4 line (tool pip, pip-torch, pip-torchvision).** `13.4` heads the CUDA lists, so a driver of
   CUDA 13.4 takes the cu134 wheels. A version asked for takes the newest line of PyTorch's index that has it (torch
   2.14.1 is on cu132 at most); an index that cannot be read keeps the list's line. Tests: `test_pip_torch_wheel_line.py`.
+- **detect-targets: a `machine` check takes cMeta's names and the system's own.** `amd64` / `arm64` and `x86_64` /
+  `aarch64` / `AMD64` name the same machines; before, `{machine: [arm64]}` missed Linux on ARM. Tests:
+  `test_detect_targets.py`.
 - **tests: test_nvcc.py passes alone** (a stand-in for the task category's helpers when no other test loaded them).
 - **android-gradle-app: a root project, a product flavor, an NDK of cMeta's, a user home of its own** (for Khronos's
   hello_xr).

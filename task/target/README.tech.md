@@ -141,8 +141,8 @@ cx program run <program> --compute=auto         # take what this machine has
   2. else a portable interface over its devices (`auto: portable` in the target: `opencl`, `vulkan`, `openvino`),
      the same way;
   3. else the CPU.
-  A target that is another device driven from the machine (`support.device_os`: an Android tablet) is never taken
-  by itself: it is listed with its command line.
+  A target that is another device driven from the machine (`support.device_os`: an Android tablet), or that says
+  `auto: never` (an emulator), is never taken by itself: it is listed with its command line.
 - A run without `--compute` is unchanged: the CPU, nothing probed.
 
 ## Adding a target, in any repository
@@ -191,7 +191,7 @@ The checks of a probe (one that holds is enough; `all:` / `any:` combine them):
 | Check | Holds when |
 |---|---|
 | `{always: true}` | always (the CPU) |
-| `{machine: [arm64]}` | the machine's architecture is one of these |
+| `{machine: [arm64]}` | the machine's architecture is one of these - cMeta's names (`amd64`, `arm64`) or the system's own (`x86_64`, `aarch64`) |
 | `{glob: <pattern>}` (+ `version: <regex>`, `names: true`) | a file is there; its version is read from it; the files are the devices |
 | `{pci: {vendor: [...], device: [...], drivers: [...]}}` | Linux: a PCI device with these ids (and this driver) |
 | `{drm_vendor: '0x10de', drivers: [...]}` | Linux: a GPU of this vendor with one of these kernel drivers |
@@ -212,6 +212,8 @@ The checks of a probe (one that holds is enough; `all:` / `any:` combine them):
   | Key | Says | Read by |
   |---|---|---|
   | `auto: portable` | an interface over the devices of other targets: `--compute=auto` takes it second | `detect-targets` |
+  | `auto: never` | never the choice of `--compute=auto` by itself (an emulator: it runs anywhere, slowly); asked for by name | `detect-targets` |
+  | `built_like: <target>` | its programs are built like that target's (a DSP of an Android device: Android programs that call it), so the compiler of that target is chosen - no compiler tool lists the new target | `compiler` (`built_like(found, compute)`) |
   | `support.device_os: android` | another device, driven from the machine: pushed to and run on it; never the choice of `--compute=auto` by itself | `detect-targets`, `setup-run`, `compile-and-run-program` |
   | `instance_overlay: [docker, podman, wsl]` | in such an instance (`--on=docker` ...) the device must be given to it: the instance is made with the template's compute overlay of this target's name, and a template without one stops the run. Any other target runs in a CPU instance | the task category (`--on`) |
   | `backends: {<tool's storage key>: <backend>}` | the backend of a tool that this target selects, for a tool that does not list the target in its own `target_backends:` | the tool (`self.target_backends(compute)`) |
