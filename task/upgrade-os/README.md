@@ -76,7 +76,23 @@ stops the first run, and the release itself comes with the run after the reboot.
 `next` says what to do when it is not.
 
 It takes 15-30 minutes on a server (the upgrade itself 10-20). Never with `--check`; other systems are
-refused with what is built. The result adds `release_before`, `release_offered`, `release_after`, and
+refused with what is built.
+
+**On Jetson Linux** (NVIDIA's L4T on a Jetson: `/etc/nv_tegra_release`) `--release` never runs
+`do-release-upgrade`: NVIDIA disables it there. It follows NVIDIA's own way to a newer release of the same
+major (the Jetson Linux Developer Guide, "Updating a Jetson Device"):
+
+1. the release before (`Jetson Linux R32.5.1`, from `/etc/nv_tegra_release`);
+2. the newest release of this major that NVIDIA's apt server publishes, asked one by one (r32.6, r32.7, ...
+   until one is not there; r32.7 is the last of R32). None newer = nothing upgraded, said, not a failure; the
+   server not answering = an error, never "none";
+3. `jetson-upgrade.sh <release>`, detached and followed like `do-release-upgrade`: the two deb lines of
+   `nvidia-l4t-apt-source.list` changed (the file before kept in `/var/backups`), `apt update`, NVIDIA's
+   packages with NVIDIA's configuration files, then `dist-upgrade` keeping this machine's;
+4. the release after; a changed release asks for a reboot (`--reboot` does it).
+
+A newer major (R32 to R35 or R36) is a new image written to the board, never apt. NVIDIA does not recommend its
+packages over the air before 32.3.1: such a release is refused. The result adds `release_before`, `release_offered`, `release_after`, and
 `reboot_first` when step 2 stopped the run, and `release_done`.
 
 ## The previous release's kernels: --old_kernels

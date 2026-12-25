@@ -7,8 +7,17 @@ _error: "Don't use 'setup pip-torch' directly - use 'setup pip torch' instead"
 # NVIDIA builds torch for each JetPack: a run with CUDA on a Jetson stops and says the row of its Jetson Linux (major
 # release), unless the user names a wheel index (--with.post_flags="--index-url ..."). Seen on Jetson AGX Xavier nodes
 # (Jetson Linux R35.4.1 = JetPack 5.1.2), 2026-12-06: the JetPack 5.1.2 wheel and that of 5.1.1
-# (2.0.0+nv23.05, .../jp/v511/pytorch/) have no torch.distributed. A release not listed is added from NVIDIA's pages
+# (2.0.0+nv23.05, .../jp/v511/pytorch/) have no torch.distributed. A release not listed is added from NVIDIA's pages.
+# R32 (JetPack 4.6.x: the original Jetson Nano, TX1, TX2, Xavier): NVIDIA's last wheel, read from its folder
+# 2026-12-25; no torch.distributed (no _c10d_init in its libtorch_python.so - PyPI's 1.11.0 aarch64 wheel has it)
 jetson:
+  '32':
+    jetpack: '4.6.1'
+    torch: 1.11.0a0+17540c5+nv22.01
+    python: '3.6'
+    needs: CUDA 10.2 and cuDNN 8.2 of JetPack (its apt repository)
+    distributed: false
+    wheels: https://developer.download.nvidia.com/compute/redist/jp/v461/pytorch/
   '35':
     jetpack: '5.1.2'
     torch: 2.1.0a0+41361538.nv23.06

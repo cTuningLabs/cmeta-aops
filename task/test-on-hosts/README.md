@@ -75,7 +75,8 @@ How it runs:
     the host's cx runs on. Before, a round's test-pytorch-with-vision put torch and 25 other packages into a uv
     tool's cMeta.
   - It is made with the runner's Python (`python -m venv`), else with uv (`uv venv --seed`, as on an Ubuntu without
-    python3-venv).
+    python3-venv). The runner runs on the Python the host's cx runs on (`cx --version`: "python path"), the system
+    `python3` only when cx names none - Ubuntu 18.04 on a Jetson has a `python3` 3.6.
   - It is kept only if cx still answers with it active.
   - The first line of `steps.txt` says which (`venv: ...`), or why there is none.
   - `--venv=no` leaves it out: the round's record (`cmeta-test.json`, `round.venv`) tells each host.

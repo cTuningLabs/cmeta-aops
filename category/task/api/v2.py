@@ -220,7 +220,9 @@ def request_differences(first, now, result = None):
     What a request of a storage key asks (now: its parameters) that the FIRST request of that key in the run did not
     (first): {parameter path: (asked now, asked first)} - only what the new request says itself; what it leaves open is
     no difference. A version asked now where the first request left it open is no difference when the first result
-    has that version (3.13 for a result 3.13.15), and is not judged when it is no plain number (latest, a range).
+    has that version (3.13 for a result 3.13.15), and is not judged when it is no plain number (latest, a range). A plain
+    version the first result has is no difference whatever the first request asked (2026-12-25: gcc 7.5.0 asked after
+    "<9" on a Jetson Nano, whose result was 7.5.0, was said as a conflict).
     """
     out = {}
 
@@ -237,9 +239,10 @@ def request_differences(first, now, result = None):
 
     walk('', now if isinstance(now, dict) else {}, first if isinstance(first, dict) else {})
     v = out.get('version')
-    if v and v[1] in (None, '', []):
+    if v:
         asked, have = str(v[0]), str((result or {}).get('version') or '') if isinstance(result, dict) else ''
-        if not PLAIN_VERSION.match(asked) or (have and (have == asked or have.startswith(asked + '.'))):
+        has_it = bool(PLAIN_VERSION.match(asked)) and bool(have) and (have == asked or have.startswith(asked + '.'))
+        if has_it or (v[1] in (None, '', []) and not PLAIN_VERSION.match(asked)):
             del out['version']
     return out
 

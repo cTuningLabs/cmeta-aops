@@ -29,6 +29,21 @@ COMPATIBLE = b'nvidia,galen\x00nvidia,jetson-xavier\x00nvidia,p2822-0000+p2888-0
 RELEASES = ['11.4.4', '11.8.0', '12.0.1', '12.1.1', '12.2.2', '12.3.2', '12.4.1', '12.6.3', '12.9.1', '13.0.2']
 
 
+# "nvcc --help" of CUDA 10.2 (Jetson Linux R32, JetPack 4): its --gpu-architecture part; that nvcc has no --list-gpu-arch
+NVCC_102_HELP = """--gpu-architecture <arch>                       (-arch)
+        Specify the name of the class of NVIDIA 'virtual' GPU architecture for which
+        the CUDA input files must be compiled.
+        Allowed values for this option:  'compute_30','compute_32','compute_35',
+        'compute_37','compute_50','compute_52','compute_53','compute_60','compute_61',
+        'compute_62','compute_70','compute_72','compute_75','sm_30','sm_32','sm_35',
+        'sm_37','sm_50','sm_52','sm_53','sm_60','sm_61','sm_62','sm_70','sm_72',
+        'sm_75'.
+
+--gpu-code <code>,...                           (-code)
+        Allowed values for this option:  'compute_30','sm_30','sm_80'.
+"""
+
+
 def exec_without(path, line, stand_in = ''):
     src = path.read_text(encoding = 'utf-8')
     assert line in src
@@ -97,6 +112,51 @@ def test_a_library_that_does_not_load_says_so(cuda, tmp_path):
     assert json.loads(out.stdout.strip().splitlines()[-1])['error'].startswith('cannot load')
 
 
+def test_an_nvcc_without_list_gpu_arch_says_its_architectures_in_its_help(redist):
+    listed = redist.listed_from_help(NVCC_102_HELP).splitlines()
+    assert listed[0] == 'arch=compute_30,code=sm_30' and listed[-1] == 'arch=compute_75,code=sm_75' and len(listed) == 13
+    assert 'arch=compute_53,code=sm_53' in listed                     # the Jetson Nano's Maxwell
+    assert all('80' not in x for x in listed)                         # the --gpu-code part is not read
+    assert redist.listed_from_help('') == '' and redist.listed_from_help('--gpu-architecture <arch>\n  no list\n') == ''
+
+
+def test_nvcc_10_2_of_a_jetson_nano_is_found(redist, tmp_path):
+    """check_features with an nvcc that refuses --list-gpu-arch: it is read from --help and kept (before 2026-12-25 it
+    was skipped, and setup went on to install another toolkit - which needed curl, then sudo, on the Jetson Nano)."""
+    path = ROOT / 'tool' / 'nvcc' / 'api_v1.py'
+    src = path.read_text(encoding = 'utf-8')
+    for line in ('from tool_c393ba5c6fa14f66.api.ctool import InitCTool\n', 'from . import host\n', 'from . import redist\n'):
+        assert line in src
+        src = src.replace(line, '')
+    ns = {'__name__': 'nvcc_api_under_test', '__file__': str(path), 'InitCTool': object, 'host': None, 'redist': redist}
+    exec(compile(src, str(path), 'exec'), ns)
+
+    asked = []
+
+    def access(i):
+        asked.append(i['cmd'])
+        if i['cmd'].endswith(' --list-gpu-arch --list-gpu-code'):
+            return {'return': 0, 'returncode': 1, 'stdout': '', 'stderr': "nvcc fatal   : Unknown option '--list-gpu-arch'"}
+        if i['cmd'].endswith(' --help'):
+            return {'return': 0, 'returncode': 0, 'stdout': NVCC_102_HELP, 'stderr': ''}
+        return {'return': 1, 'error': 'not expected'}
+
+    tool = object.__new__(ns['CTool'])
+    tool.cm = type('Cm', (), {'debug': False, 'access': staticmethod(access), 'q': staticmethod(lambda s: s),
+                              'catch_error': staticmethod(lambda r: r.get('return', 0) > 0)})()
+    tool._gpu = lambda ctx, _with: ('10.2', 53)
+    tool._tegra_row = lambda ctx, _with: {'jetpack': '4', 'default': '10.2', 'compat': []}
+    tool._glibc = lambda ctx, _with: (2, 27)
+    home = tmp_path / 'cuda-10.2'
+    (home / 'bin').mkdir(parents = True)
+    ctx = {'control': {}, 'tasks': {'global': {'host': {'os': {'uname': 'linux', 'uarch': 'arm64'}}}}}
+    r = tool.check_features(ctx, [{'path': str(home / 'bin' / 'nvcc'), 'detected_version': '10.2.89'}], {})
+    assert r['return'] == 0 and len(r['paths']) == 1, asked
+    features = r['paths'][0]['features']
+    assert features['supported_arch_min'] == 30 and features['supported_arch_max'] == 75 and 53 in features['supported_code']
+    assert features['version_major'] == 10 and asked[-1].endswith(' --help')
+
+
 def test_the_archives_of_a_jetson(redist):
     assert redist.platform_of('linux', 'arm64', tegra = True) == 'linux-aarch64'
     assert redist.platform_of('linux', 'arm64') == 'linux-sbsa'                       # a server arm64 machine
@@ -105,8 +165,10 @@ def test_the_archives_of_a_jetson(redist):
 
 
 def test_the_cuda_versions_a_jetson_linux_runs(redist, tegra_rows):
-    r35, r36 = tegra_rows['35'], tegra_rows['36']
-    assert (r35['default'], r36['default']) == ('11.4', '12.2')
+    r32, r35, r36 = tegra_rows['32'], tegra_rows['35'], tegra_rows['36']
+    assert (r32['default'], r35['default'], r36['default']) == ('10.2', '11.4', '12.2')
+    # JetPack 4 (R32: the Jetson Nano): CUDA 10.2 of its apt repository, no upgrade package, no archives of NVIDIA's
+    assert r32['compat'] == [] and redist.choose(RELEASES, None, None, '10.2', 53, None, (2, 27), compat = r32['compat'])[0] is None
     # JetPack 5 (Xavier, Orin): its own 11.4 has no archives; its newest is 12.2 through the upgrade package
     assert redist.choose(RELEASES, None, None, '11.4', 72, None, (2, 31), compat = r35['compat']) == ('12.2.2', None)
     assert redist.choose(RELEASES, '12.1', lambda w, v: v.startswith(w), '11.4', 72, None, (2, 31),
@@ -133,6 +195,21 @@ def test_the_cuda_target_finds_a_jetson_and_names_its_devices(targets, tmp_path)
     rocm = yaml.safe_load((ROOT / 'task' / 'target--rocm' / '_desc.yaml').read_text(encoding = 'utf-8'))
     assert rocm['devices']['linux'] == ['/dev/kfd', '/dev/dri/renderD*']
 
+
+
+def test_the_vulkan_target_finds_a_jetson(targets, tmp_path):
+    """A Jetson's GPU is no PCI device: the vulkan target finds Jetson Linux and NVIDIA's Vulkan driver in /etc/vulkan
+    (a Jetson Nano with R32.5.1 read "-" before, 2026-12-25)."""
+    desc = yaml.safe_load((ROOT / 'task' / 'target--vulkan' / '_desc.yaml').read_text(encoding = 'utf-8'))
+    clause = [c for c in desc['probe']['linux']['any'] if any('nv_tegra_release' in x.get('glob', '') for x in c.get('all', []))][0]
+    (tmp_path / 'nv_tegra_release').write_text(TEGRA_RELEASE)
+    (tmp_path / 'nvidia_icd.json').write_text('{}')
+    local = {'all': [{'glob': str(tmp_path / 'nv_tegra_release')}, {'glob': str(tmp_path / 'nvidia_icd*.json')}]}
+    assert [x['glob'] for x in clause['all']] == ['/etc/nv_tegra_release', '/etc/vulkan/icd.d/nvidia_icd*.json']
+    machine = {'system': 'linux', 'machine': 'aarch64'}
+    assert targets['probe']({'any': [local]}, machine, {})['present']
+    (tmp_path / 'nvidia_icd.json').unlink()                         # Jetson Linux without its Vulkan driver
+    assert not targets['probe']({'any': [local]}, machine, {})['present']
 
 @pytest.mark.skipif(os.name != 'posix', reason = 'device files, groups: POSIX')
 def test_device_files_that_refuse_the_user(targets, tmp_path):
@@ -183,6 +260,9 @@ def test_torch_with_cuda_on_a_jetson_says_where_its_wheels_are(tmp_path):
     assert tool.check_params2(ctx('cuda', {'tegra': tegra}), {'with': {'post_flags': '--index-url https://x/simple'}}, {}) == {'return': 0}
     assert tool.check_params2(ctx('cpu', {}), {'with': {}}, {}) == {'return': 0}
     assert tool.check_params2(ctx('cuda', {'versions': {'cuda version': '13.2'}}), {'with': {}}, {}) == {'return': 0}
+    # the Jetson Nano (R32, JetPack 4.6.x): NVIDIA's last wheel, Python 3.6, no torch.distributed
+    r = tool.check_params2(ctx('cuda', {'tegra': {'release': '32.5.1', 'major': 32, 'board': 't210ref', 'soc': 'tegra210'}}), {'with': {}}, {})
+    assert '/jp/v461/pytorch/' in r['error'] and 'Python 3.6' in r['error'] and 'without torch.distributed' in r['error']
     # a Jetson Linux the data does not name: said, never guessed
     r = tool.check_params2(ctx('cuda', {'tegra': dict(tegra, major = 99, release = '99.1')}), {'with': {}}, {})
     assert 'names no wheels for R99' in r['error']

@@ -391,10 +391,11 @@ class CTask(InitCTask):
                         f'# test-on-hosts round {rid}: the runner started detached from the launching session\n\n'
                         f'ROOT="$HOME/{remote}"\n'
                         'cd "$ROOT" || { echo "start failed: no $ROOT on this host"; exit 1; }\n\n'
-                        '# the Python: the system python3, else the one the host\'s cx runs on - a bare container has no\n'
-                        '# system Python and cx runs on uv\'s (2026-10-30)\n'
-                        'PY=$(command -v python3)\n'
-                        '[ -n "$PY" ] || PY=$(cx --version 2>/dev/null | sed -n "s/.*python path: *//p" | head -1)\n'
+                        '# the Python: the one the host\'s cx runs on - the round\'s venv is made from it, so that what a step\n'
+                        '# installs fits the Python of cMeta (2026-12-25: a Jetson Nano\'s system python3 is 3.6; a bare\n'
+                        '# container has none, 2026-10-30) - else the system python3 (an older cx names no python path)\n'
+                        'PY=$(cx --version 2>/dev/null | sed -n "s/.*python path: *//p" | head -1)\n'
+                        '{ [ -n "$PY" ] && [ -x "$PY" ]; } || PY=$(command -v python3)\n'
                         '[ -n "$PY" ] || { echo "start failed: no python3, and cx --version names no python"; exit 1; }\n\n')
                 if wsl:
                     f.write(f'setsid -f {words} > "$ROOT/run.out" 2>&1 < /dev/null\n'

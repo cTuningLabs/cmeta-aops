@@ -229,6 +229,8 @@ def release_task(up, monkeypatch, answers, ran):
     """A task whose commands are answered from a table (the first key found in the line), nothing run."""
     import types
     monkeypatch.setattr(up["os"], "geteuid", lambda: 1000, raising=False)
+    # an Ubuntu that is not Jetson Linux, wherever the tests run (on a Jetson the real /etc/nv_tegra_release is there)
+    monkeypatch.setitem(up, "JETSON_RELEASE_FILE", "/nonexistent/cmeta-test/nv_tegra_release")
 
     def run(line, **kw):
         ran.append(line)
@@ -722,3 +724,130 @@ def test_complete_runs_until_done_and_never_loops(monkeypatch):
     # --rounds: at most that many runs
     ok, note, calls = drive(release, rounds = 2)
     assert not ok and note.startswith("not complete after 2 run(s)") and calls == {"runs": 2, "restarts": 1}
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# --release on Jetson Linux: NVIDIA's apt server, never do-release-upgrade (as on a Jetson Nano with R32.5.1, 2026-12-25)
+
+NANO_RELEASE = "# R32 (release), REVISION: 5.1, GCID: 27362550, BOARD: t210ref, EABI: aarch64, DATE: Wed May 19 18:07:59 UTC 2021\n"
+NANO_SOURCE = ("deb https://repo.download.nvidia.com/jetson/common r32.5 main\n"
+               "deb https://repo.download.nvidia.com/jetson/t210 r32.5 main\n")
+
+
+def jetson_files(up, monkeypatch, tmp_path, release = NANO_RELEASE, source = NANO_SOURCE):
+    (tmp_path / "nv_tegra_release").write_text(release)
+    if source is not None:
+        (tmp_path / "nvidia-l4t-apt-source.list").write_text(source)
+    monkeypatch.setitem(up, "JETSON_RELEASE_FILE", str(tmp_path / "nv_tegra_release"))
+    monkeypatch.setitem(up, "JETSON_SOURCE", str(tmp_path / "nvidia-l4t-apt-source.list"))
+
+
+def test_jetson_linux_is_read_from_its_release_file(up, monkeypatch, tmp_path):
+    assert up["jetson_linux"](str(tmp_path / "none")) is None                       # not a Jetson
+    jetson_files(up, monkeypatch, tmp_path)
+    assert up["jetson_linux"]() == {"release": "32.5.1", "major": 32, "minor": 5, "key": (32, 5, 1), "branch": "r32.5"}
+    jetson_files(up, monkeypatch, tmp_path, source = "deb https://repo.download.nvidia.com/jetson/common r32.7 main\n")
+    assert up["jetson_linux"]()["branch"] == "r32.7"                                 # what apt follows, a run cut short
+    (tmp_path / "nvidia-l4t-apt-source.list").unlink()
+    assert up["jetson_linux"]()["branch"] == "r32.5"                                 # no apt source: from the release
+    jetson_files(up, monkeypatch, tmp_path, release = "something else\n")
+    assert up["jetson_linux"]() is None
+
+
+def test_the_newest_release_of_the_major_is_asked_of_nvidia_one_by_one(up):
+    asked = []
+
+    def exists(branch):
+        asked.append(branch)
+        return branch in ("r32.6", "r32.7")
+
+    nano = {"release": "32.5.1", "major": 32, "minor": 5, "branch": "r32.5"}
+    assert up["jetson_target"](nano, exists) == "r32.7" and asked == ["r32.6", "r32.7", "r32.8"]
+    assert up["jetson_target"](dict(nano, release = "32.7.6", minor = 7, branch = "r32.7"), exists) is None
+    # the apt source names r32.7 already, the release is still 32.5: that upgrade is finished
+    assert up["jetson_target"](dict(nano, branch = "r32.7"), exists) == "r32.7"
+
+    def down(branch):
+        raise OSError("no network")
+
+    with pytest.raises(OSError):
+        up["jetson_target"](nano, down)
+
+
+def test_the_plan_on_jetson_linux_never_uses_do_release_upgrade(up, monkeypatch):
+    monkeypatch.setitem(up, "JETSON_UPGRADE", "/home/u/CMETA/repos/aops/task/upgrade-os/jetson-upgrade.sh")   # as on the board
+    nano = {"release": "32.5.1", "major": 32, "minor": 5, "branch": "r32.5", "target": "r32.7"}
+    steps, why = up["plan_release_jetson"]({"id": "ubuntu", "package_manager": "apt-get"}, nano)
+    assert why is None
+    assert names(steps) == ["release before", "configure", "release upgrade", "release after", "reboot?"]
+    assert not any("do-release-upgrade" in s[1] or "release-upgrades" in s[1] for s in steps)    # nor its Prompt
+    run = cmd_of(steps, "release upgrade")
+    assert run.startswith("sh -c ") and "jetson-upgrade.sh r32.7" in run and "setsid nohup" in run
+    assert [s[2] for s in steps] == [False, True, True, False, False]
+    assert "nv_tegra_release" in cmd_of(steps, "release before")
+    assert up["plan_release_jetson"]({"id": "ubuntu", "package_manager": "dnf"}, nano)[0] == []
+    monkeypatch.setitem(up, "JETSON_UPGRADE", "/home/u/my folder/jetson-upgrade.sh")      # the detached sh -c '...' cannot take it
+    assert "cannot take" in up["plan_release_jetson"]({"id": "ubuntu", "package_manager": "apt-get"}, nano)[1]
+
+
+def test_release_on_jetson_linux_follows_nvidia(up, monkeypatch, tmp_path):
+    ran = []
+    state = {"upgraded": False}
+    task, ctx = release_task(up, monkeypatch, {}, ran)
+    jetson_files(up, monkeypatch, tmp_path)                 # after release_task, which says "not a Jetson"
+    monkeypatch.setitem(up, "JETSON_UPGRADE", "/home/u/CMETA/repos/aops/task/upgrade-os/jetson-upgrade.sh")
+    monkeypatch.setitem(up, "nvidia_branch_exists", lambda branch: branch in ("r32.6", "r32.7"))
+
+    def run(line, **kw):
+        ran.append(line)
+        if "setsid" in line:
+            state["upgraded"] = True
+        if "nv_tegra_release" in line:
+            return {"returncode": 0, "stdout": "Jetson Linux R32.7.6\n" if state["upgraded"] else "Jetson Linux R32.5.1\n", "stderr": ""}
+        if "reboot-required" in line:
+            return {"returncode": 1, "stdout": "", "stderr": ""}       # NVIDIA's packages do not say it: the release does
+        return {"returncode": 0, "stdout": "", "stderr": ""}
+
+    task.cm.utils.sys.run = run
+    r = task.run(ctx, release = True)
+    assert r["return"] == 0 and r["release_offered"] == "r32.7" and r["jetson_linux"]["branch"] == "r32.5"
+    assert r["release_before"] == "Jetson Linux R32.5.1" and r["release_after"] == "Jetson Linux R32.7.6"
+    assert r["release_done"] is True and r["reboot_required"] is True
+    assert not any("do-release-upgrade" in x for x in ran) and any(x.startswith("sudo -n sh -c ") and "jetson-upgrade.sh r32.7" in x for x in ran)
+
+    # the newest already: nothing runs, not a failure
+    jetson_files(up, monkeypatch, tmp_path, release = NANO_RELEASE.replace("REVISION: 5.1", "REVISION: 7.6"),
+                 source = NANO_SOURCE.replace("r32.5", "r32.7"))
+    ran.clear()
+    r = task.run(ctx, release = True)
+    assert r["return"] == 0 and r["release_offered"] is None and r["steps"] == [] and ran == []
+
+    # words that do not fit, a release too old, a server that cannot be asked: refused, nothing runs
+    r = task.run(ctx, release = True, old_kernels = True)
+    assert r["return"] == 1 and "Jetson Linux" in r["error"] and ran == []
+    jetson_files(up, monkeypatch, tmp_path, release = "# R28 (release), REVISION: 2.1, GCID: 1\n")
+    r = task.run(ctx, release = True)
+    assert r["return"] == 1 and "32.3.1" in r["error"] and ran == []
+    jetson_files(up, monkeypatch, tmp_path)
+
+    def down(branch):
+        raise OSError("no network")
+
+    monkeypatch.setitem(up, "nvidia_branch_exists", down)
+    r = task.run(ctx, release = True)
+    assert r["return"] == 1 and "cannot be asked" in r["error"] and ran == []
+
+
+def test_the_jetson_script_changes_only_the_release_of_nvidias_two_lines(up, tmp_path):
+    """The sed line of jetson-upgrade.sh on a copy of the apt source: both deb lines to r32.7, nothing else."""
+    import pathlib, re, shutil, subprocess
+    if not shutil.which("sh") or not shutil.which("sed"):
+        pytest.skip("a POSIX sh with sed")
+    script = (pathlib.Path(up["JETSON_UPGRADE"])).read_text(encoding = "utf-8")
+    line = next(x for x in script.splitlines() if x.startswith("sed -i -E "))
+    source = tmp_path / "source.list"
+    source.write_text(NANO_SOURCE + "# deb https://example.org/other r32.5 main\n")
+    p = subprocess.run(["sh", "-c", line.replace('"$F"', '"' + source.as_posix() + '"').replace("$B", "r32.7")],
+                       capture_output = True, text = True, timeout = 30)
+    assert p.returncode == 0, p.stderr
+    assert source.read_text() == NANO_SOURCE.replace("r32.5", "r32.7") + "# deb https://example.org/other r32.5 main\n"

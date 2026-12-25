@@ -3,6 +3,25 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.92.0.1)
+- **A Jetson with Jetson Linux R32 (JetPack 4.6.x: the original Jetson Nano, TX1, TX2, Xavier).**
+  - nvcc before CUDA 11.0 has no `--list-gpu-arch`, so the CUDA 10.2 of Jetson Linux R32 was skipped and setup went on
+    to install another toolkit. Such an nvcc is read from its `--help` now (the allowed values of
+    `--gpu-architecture`; `redist.listed_from_help`).
+  - `tegra:` of tool/nvcc has R32 (CUDA 10.2, no CUDA upgrade package - NVIDIA's App Note starts it with JetPack 5),
+    and `jetson:` of tool/pip-torch has NVIDIA's last wheel for it (torch 1.11, Python 3.6, without torch.distributed).
+  - `upgrade-os --release` on Jetson Linux follows NVIDIA's way instead of `do-release-upgrade` (which NVIDIA
+    disables there): the newest release of the same major that NVIDIA's apt server publishes (r32.7 for R32), written
+    into `nvidia-l4t-apt-source.list`, then apt with NVIDIA's configuration files for NVIDIA's packages
+    (`jetson-upgrade.sh`, detached and followed), and a reboot. A newer major is a new image, never apt.
+  - target--vulkan finds a Jetson: its GPU is no PCI device, so the probe of NVIDIA's driver (a drm vendor) missed it;
+    Jetson Linux and `/etc/vulkan/icd.d/nvidia_icd.json` say it now.
+  - Tests: `test_jetson_cuda.py`, `test_upgrade_os.py` (the release tests no longer read a real Jetson's file).
+- **A storage key reused in one run warns only of another version.** A plain version the first result has is no
+  conflict, whatever the first request of that key asked: gcc 7.5.0 asked after `<9` (the first result 7.5.0) was said
+  as "was already chosen ... though this request asks version=7.5.0" (`request_differences`, `test_task_isolation.py`).
+- **test-on-hosts: the runner and the round's venv on the Python the host's cx runs on**, the system `python3` only when
+  cx names none. On a Jetson with Ubuntu 18.04 the system `python3` is 3.6: the round's venv was 3.6, and a step that
+  imported cMeta failed. Tests: `test_test_on_hosts_rounds.py`.
 - **pip: a PyTorch package set up alone takes the words of its helpers; torchaudio takes torch's CUDA lines.**
   - `cx tool setup pip --with.package=torch --with.compute=cuda` was refused (`unknown input parameter "compute"`):
     the pip tool checked `--with.` against 11 words, and the helpers of PyTorch, JAX, MLX, ONNX Runtime and vLLM read

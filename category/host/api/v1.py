@@ -1175,7 +1175,8 @@ MEMORY_BASE = 'memory-base'
 SYNC_RECORD = 'cmeta-sync.json'
 
 # Columns of the fleet table (list); DOCKER and PODMAN = the client versions the probe saw ("-" = not
-# installed, "(daemon down)" when the Docker client is there but no daemon answers)
+# installed, "(daemon down)" when the Docker client is there but no daemon answers, "(no access)" when the daemon's
+# socket is there and the login may not use it)
 LIST_COLUMNS = ['HOST', 'TYPE', 'MACHINE', 'STATUS', 'OS', 'SUDO', 'DOCKER', 'PODMAN', 'CMETA', 'AOPS', 'PYTHON', 'PROBED',
                 'SYNCED']
 

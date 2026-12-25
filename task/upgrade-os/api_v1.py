@@ -105,6 +105,21 @@ R=$(cat $S.rc 2> /dev/null || echo 1); rm -f $S.pid; exit $R'''
 RELEASE_NOW = '. /etc/os-release && echo "$PRETTY_NAME"'
 RELEASE_MODES = ('lts', 'normal')
 
+# --release on Jetson Linux (NVIDIA's L4T on a Jetson: /etc/nv_tegra_release). NVIDIA disables do-release-upgrade there
+# ("The do-release-upgrade command is disabled because Jetson Linux does not officially support release 20.04", the
+# Jetson Linux Developer Guide R32.7, "Updating a Jetson Device", read 2026-12-25) - its "prompt" step would even turn it
+# on again. NVIDIA's way to a newer release of the same major is its apt server: the newest release of this major that
+# the server publishes (asked file by file: r32.6, r32.7, ... until one is not there - for R32, r32.7 since 2021),
+# written into the apt source, then apt update and dist-upgrade with NVIDIA's configuration files, then a reboot
+# (jetson-upgrade.sh, detached and followed like do-release-upgrade). A newer major (R32 -> R35) is a new image written
+# to the board, never apt. NVIDIA does not recommend its packages over the air before release 32.3.1.
+JETSON_RELEASE_FILE = '/etc/nv_tegra_release'
+JETSON_SOURCE = '/etc/apt/sources.list.d/nvidia-l4t-apt-source.list'
+JETSON_APT_RELEASE = 'https://repo.download.nvidia.com/jetson/common/dists/{branch}/Release'
+JETSON_UPGRADE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'jetson-upgrade.sh')
+JETSON_NOW = r"sed -n 's/^# R\([0-9]*\) (release), REVISION: \([0-9.]*\),.*/Jetson Linux R\1.\2/p' " + JETSON_RELEASE_FILE
+JETSON_OLDEST = (32, 3, 1)
+
 # --old_kernels (apt; asked for, never by default): the kernel packages apt can no longer download from any source it
 # has - after a release upgrade, those of the previous release - purged, never one of the running kernel (2026-12-10:
 # after 24.04 -> 26.04 the old kernel and its headers stayed, its compiler gcc-13 went with the upgrade, and DKMS
@@ -352,6 +367,90 @@ def plan(uname, os_extra, system = True, apps = True, firmware = False, windows_
     return steps
 
 
+def jetson_linux(path = None, source = None):
+    """
+    Jetson Linux on this machine, or None: {'release': '32.5.1', 'major': 32, 'minor': 5, 'key': (32, 5, 1),
+    'branch': 'r32.5'} - the release from the first line of /etc/nv_tegra_release ("# R32 (release), REVISION: 5.1,
+    ..."), the branch from the deb lines of NVIDIA's apt source (what apt follows now), else from the release.
+    """
+    try:
+        with open(path or JETSON_RELEASE_FILE, encoding = 'utf-8', errors = 'replace') as f:
+            first = f.readline()
+    except OSError:
+        return None
+    m = re.match(r'#\s*R(\d+)\s*\(release\),\s*REVISION:\s*(\d+)(?:\.(\d+))?', first)
+    if not m:
+        return None
+    major, minor, patch = int(m.group(1)), int(m.group(2)), int(m.group(3) or 0)
+    branch = None
+    try:
+        with open(source or JETSON_SOURCE, encoding = 'utf-8', errors = 'replace') as f:
+            b = re.search(r'^deb\s+https://repo\.download\.nvidia\.com/jetson/\S+\s+(r\d+\.\d+)\s', f.read(), re.M)
+            branch = b.group(1) if b else None
+    except OSError:
+        pass
+    return {'release': '%d.%d.%d' % (major, minor, patch), 'major': major, 'minor': minor, 'key': (major, minor, patch),
+            'branch': branch or 'r%d.%d' % (major, minor)}
+
+
+def nvidia_branch_exists(branch, timeout = 30):
+    """Does NVIDIA's apt server publish this release (r32.7)? Its Release file answers; an OSError when the server
+    cannot be asked (never read as "no")."""
+    import urllib.error
+    import urllib.request
+    request = urllib.request.Request(JETSON_APT_RELEASE.format(branch = branch), method = 'HEAD')
+    try:
+        with urllib.request.urlopen(request, timeout = timeout) as r:
+            return 200 <= r.status < 300
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return False
+        raise OSError(f'NVIDIA\'s apt server answered {e.code} for {branch}')
+
+
+def jetson_target(jetson, exists):
+    """
+    The release of NVIDIA's apt server that --release goes to, or None (none newer): the newest one of this major after
+    the branch apt follows - asked one by one from the next on, until one is not there. When the apt source already
+    names a newer branch than the release installed (a run cut short), that branch: the upgrade to it is finished.
+    """
+    major = jetson['major']
+    n = int(jetson['branch'].split('.')[1])
+    newest = None
+    for k in range(n + 1, n + 50):
+        branch = 'r%d.%d' % (major, k)
+        if not exists(branch):
+            break
+        newest = branch
+    if not newest and jetson['branch'] != 'r%d.%d' % (major, jetson['minor']):
+        return jetson['branch']
+    return newest
+
+
+def plan_release_jetson(os_extra, jetson, root = False):
+    """The steps of --release on Jetson Linux, in the format of plan(): its release read before and after, dpkg's
+    unfinished work, NVIDIA's way to jetson['target'] (jetson-upgrade.sh, detached and followed), the reboot probe."""
+    extra = os_extra or {}
+    pm = extra.get('package_manager') or ''
+    if pm not in ('apt-get', 'apt'):
+        return [], f'--release: Jetson Linux upgrades through apt; no apt here ({pm or "no package manager known"})'
+    if shlex.quote(JETSON_UPGRADE) != JETSON_UPGRADE:
+        return [], f'--release: the folder of this task holds a character the detached run cannot take: {JETSON_UPGRADE}'
+    run = RELEASE_RUN.replace('do-release-upgrade -f DistUpgradeViewNonInteractive', 'sh ' + JETSON_UPGRADE + ' ' + jetson['target']) \
+        .replace('do-release-upgrade runs', 'jetson-upgrade.sh runs')
+    steps = []
+
+    def add(name, cmd, sudo, kind, codes = None):
+        steps.append((name, cmd, bool(sudo) and not root, kind, codes))
+
+    add('release before', JETSON_NOW, False, 'release-now')
+    add('configure', APT['configure'], True, 'system')
+    add('release upgrade', 'sh -c ' + shlex.quote(run.format(log = RELEASE_LOG, state = RELEASE_STATE)), True, 'release')
+    add('release after', JETSON_NOW, False, 'release-now')
+    add('reboot?', f'test -f {APT["reboot_file"]}', False, 'reboot?', (0,))
+    return steps, None
+
+
 def plan_release(os_extra, mode = 'lts', root = False, old_kernels = False, remove_dkms = False):
     """
     The steps of --release (the next release of the OS), in the format of plan(): (name, command, needs_sudo, kind,
@@ -467,7 +566,8 @@ class CTask(InitCTask):
             cx task run upgrade-os --check                 # what would be upgraded (no root needed where the OS allows)
             cx task run upgrade-os --firmware --autoremove --reboot
             cx task run upgrade-os --dry_run
-            cx task run upgrade-os --release --reboot      # Ubuntu: the next LTS (24.04 -> 26.04), then a reboot
+            cx task run upgrade-os --release --reboot      # Ubuntu: the next LTS (24.04 -> 26.04), then a reboot; on
+                                                           # Jetson Linux: NVIDIA's newest release of its major (r32.7)
             cx task run upgrade-os --release --old_kernels # ... run again after that reboot: the previous release's
                                                            # kernels go, before a driver's module is built (DKMS)
             cx task run upgrade-os --release --remove_dkms # a driver's DKMS package goes first (its module may not
@@ -529,17 +629,48 @@ class CTask(InitCTask):
                 return {'return': 1, 'error': f'upgrade-os --release: Ubuntu only for now (do-release-upgrade), not {uname}'}
             if check:
                 return {'return': 1, 'error': 'upgrade-os --release: not with --check (do-release-upgrade -c is its own check)'}
-            steps, why = plan_release(extra, mode, root = root, old_kernels = old_kernels, remove_dkms = remove_dkms)
+            jetson = jetson_linux()
+            if jetson:
+                # NVIDIA's apt server, never do-release-upgrade (JETSON_RELEASE_FILE above)
+                if old_kernels or remove_dkms:
+                    return {'return': 1, 'error': 'upgrade-os --release on Jetson Linux: not with --old_kernels or --remove_dkms '
+                                                  '(its kernel is NVIDIA\'s package; run them with a plain upgrade)'}
+                if mode not in RELEASE_MODES:
+                    return {'return': 1, 'error': f'upgrade-os --release={mode}: lts (the next LTS, the default) or normal (the next release)'}
+                if jetson['key'] < JETSON_OLDEST:
+                    return {'return': 1, 'error': f'upgrade-os --release: Jetson Linux {jetson["release"]} - NVIDIA does not recommend '
+                                                  f'its packages over the air before 32.3.1: write a new image'}
+                try:
+                    jetson['target'] = jetson_target(jetson, nvidia_branch_exists)
+                except OSError as e:
+                    return {'return': 1, 'error': f'upgrade-os --release: NVIDIA\'s apt server cannot be asked: {e}'}
+                if not jetson['target']:
+                    if con:
+                        print(f'upgrade-os --release: Jetson Linux {jetson["release"]}: NVIDIA\'s apt server publishes no newer release '
+                              f'of R{jetson["major"]} than {jetson["branch"]} (a newer major is a new image, never apt)')
+                    return {'return': 0, 'os': extra.get('id') or uname, 'uname': uname, 'package_manager': extra.get('package_manager'),
+                            'steps': [], 'reboot_required': None, 'check': False, 'dry_run': dry_run, 'release_offered': None,
+                            'jetson_linux': jetson}
+                if con:
+                    print(f'upgrade-os --release: Jetson Linux {jetson["release"]} (apt follows {jetson["branch"]}): NVIDIA\'s apt '
+                          f'server publishes {jetson["target"]} - upgrading through it (do-release-upgrade is not used on Jetson Linux)')
+                steps, why = plan_release_jetson(extra, jetson, root = root)
+            else:
+                steps, why = plan_release(extra, mode, root = root, old_kernels = old_kernels, remove_dkms = remove_dkms)
             if why:
                 return {'return': 1, 'error': 'upgrade-os ' + why}
         else:
             release = None
+            jetson = None
             steps = plan(uname, extra, system = system, apps = apps, firmware = firmware, windows_update = windows_update,
                          check = check, full = full, autoremove = autoremove, root = root, interactive = interactive,
                          old_kernels = old_kernels, remove_dkms = remove_dkms)
         label = f"{extra.get('id') or uname}" + (f" ({extra.get('package_manager')})" if extra.get('package_manager') else '')
         result = {'return': 0, 'os': extra.get('id') or uname, 'uname': uname, 'package_manager': extra.get('package_manager'),
                   'steps': [], 'reboot_required': None, 'check': check, 'dry_run': dry_run}
+        if jetson:
+            result['jetson_linux'] = jetson
+            result['release_offered'] = jetson['target']
 
         if not steps:
             if con:
@@ -690,6 +821,9 @@ class CTask(InitCTask):
         if release:
             before, after = result.get('release_before'), result.get('release_after')
             result['release_done'] = bool(before and after and before != after)
+            if jetson and result['release_done']:
+                # NVIDIA: "Reboot your Jetson device when the upgrade is finished" - its kernel and boot loader change
+                result['reboot_required'] = True
             ran_upgrade = next((s for s in result['steps'] if s['name'] == 'release upgrade'), None)
             if ran_upgrade and ran_upgrade['returncode'] == 0 and after and not result['release_done']:
                 failed.append('release upgrade')

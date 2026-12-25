@@ -205,6 +205,11 @@ def test_what_a_second_request_of_a_storage_key_asks_differently(v2):
     assert d({'name': 'python'}, {'name': 'python', 'version': 'latest'}, {'version': '3.13.15'}) == {}
     assert d({'name': 'python'}, {'name': 'python', 'version': '<3.14'}, {'version': '3.13.15'}) == {}
     assert d(None, {'version': '1'}, None) == {'version': ('1', None)} and d({}, None) == {}
+    # a plain version the first result has is no difference, whatever the first request asked (gcc 7.5.0 after "<9")
+    assert d({'name': 'gcc', 'version': '<9'}, {'name': 'gcc', 'version': '7.5.0'}, {'version': '7.5.0'}) == {}
+    assert d({'name': 'gcc', 'version': '<9'}, {'name': 'gcc', 'version': '7'}, {'version': '7.5.0'}) == {}
+    assert d({'name': 'gcc', 'version': '<9'}, {'name': 'gcc', 'version': '8.4.0'}, {'version': '7.5.0'}) == {'version': ('8.4.0', '<9')}
+    assert d({'name': 'gcc', 'version': '<9'}, {'name': 'gcc', 'version': 'latest'}, {'version': '7.5.0'}) == {'version': ('latest', '<9')}
 
 
 def test_a_kept_request_is_what_a_json_file_can_hold(v2):

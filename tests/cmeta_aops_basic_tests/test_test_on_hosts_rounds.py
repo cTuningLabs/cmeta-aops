@@ -245,6 +245,8 @@ def test_the_posix_launcher_takes_the_python_of_cx_without_a_system_python3(modu
     assert r['return'] == 0
     linux = t.cm.ran['lab-linux-host'][0]
     assert 'PY=$(command -v python3)' in linux and 'python path:' in linux and 'start failed: no python3' in linux
+    # cx's own Python first (the round's venv is made from it), the system python3 only when cx names none
+    assert linux.index('python path:') < linux.index('PY=$(command -v python3)')
     assert '"$PY" "$ROOT/runner.py"' in linux and 'nohup python3' not in linux
 
 
