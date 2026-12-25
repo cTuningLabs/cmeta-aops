@@ -3,6 +3,11 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.92.0.1)
+- **pip-torch on a Jetson says when NVIDIA's wheel has no GPU code for the board.** NVIDIA's torch 1.11 wheel for
+  JetPack 4.6.1 (the row of R32) is built for sm_62 and sm_72 only: on a Jetson Nano or TX1 (sm_53) a matrix product
+  runs through cuBLAS and PyTorch's own kernels fail ("no kernel image is available"). The row says its `archs:` and the
+  container that carries sm_53 (NVIDIA's `l4t-pytorch` of R32.7.1), `soc_gpu:` the GPU of each Tegra, and the message
+  of a Jetson whose GPU the wheel lacks says it. Tests: `test_jetson_cuda.py`.
 - **A Jetson with Jetson Linux R32 (JetPack 4.6.x: the original Jetson Nano, TX1, TX2, Xavier).**
   - nvcc before CUDA 11.0 has no `--list-gpu-arch`, so the CUDA 10.2 of Jetson Linux R32 was skipped and setup went on
     to install another toolkit. Such an nvcc is read from its `--help` now (the allowed values of

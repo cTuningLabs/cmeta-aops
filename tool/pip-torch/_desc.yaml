@@ -9,7 +9,10 @@ _error: "Don't use 'setup pip-torch' directly - use 'setup pip torch' instead"
 # (Jetson Linux R35.4.1 = JetPack 5.1.2), 2026-12-06: the JetPack 5.1.2 wheel and that of 5.1.1
 # (2.0.0+nv23.05, .../jp/v511/pytorch/) have no torch.distributed. A release not listed is added from NVIDIA's pages.
 # R32 (JetPack 4.6.x: the original Jetson Nano, TX1, TX2, Xavier): NVIDIA's last wheel, read from its folder
-# 2026-12-25; no torch.distributed (no _c10d_init in its libtorch_python.so - PyPI's 1.11.0 aarch64 wheel has it)
+# 2026-12-25; no torch.distributed (no _c10d_init in its libtorch_python.so - PyPI's 1.11.0 aarch64 wheel has it).
+# Its GPU code is for sm_62 and sm_72 only (torch.cuda.get_arch_list(), 2026-12-25): on a Jetson Nano or TX1 (sm_53)
+# a matrix product runs (cuBLAS) and PyTorch's own kernels fail ("no kernel image"); NVIDIA's l4t-pytorch container
+# of R32.7.1 (torch 1.10) carries sm_53. archs: of a row = its GPU code; soc_gpu: the GPU of each Tegra (NVIDIA's list)
 jetson:
   '32':
     jetpack: '4.6.1'
@@ -17,6 +20,8 @@ jetson:
     python: '3.6'
     needs: CUDA 10.2 and cuDNN 8.2 of JetPack (its apt repository)
     distributed: false
+    archs: [sm_62, sm_72]
+    container: nvcr.io/nvidia/l4t-pytorch:r32.7.1-pth1.10-py3
     wheels: https://developer.download.nvidia.com/compute/redist/jp/v461/pytorch/
   '35':
     jetpack: '5.1.2'
@@ -25,3 +30,9 @@ jetson:
     needs: CUDA 11.4 and cuDNN 8.6 of JetPack (its apt repository)
     distributed: false
     wheels: https://developer.download.nvidia.com/compute/redist/jp/v512/pytorch/
+
+soc_gpu:
+  tegra210: sm_53
+  tegra186: sm_62
+  tegra194: sm_72
+  tegra234: sm_87

@@ -263,6 +263,13 @@ def test_torch_with_cuda_on_a_jetson_says_where_its_wheels_are(tmp_path):
     # the Jetson Nano (R32, JetPack 4.6.x): NVIDIA's last wheel, Python 3.6, no torch.distributed
     r = tool.check_params2(ctx('cuda', {'tegra': {'release': '32.5.1', 'major': 32, 'board': 't210ref', 'soc': 'tegra210'}}), {'with': {}}, {})
     assert '/jp/v461/pytorch/' in r['error'] and 'Python 3.6' in r['error'] and 'without torch.distributed' in r['error']
+    # ... whose GPU code is not the Nano's (sm_53): said, with the container that carries it
+    assert 'not this Jetson\'s sm_53' in r['error'] and 'l4t-pytorch:r32.7.1' in r['error']
+    # a Jetson whose GPU the wheel has (a TX2 on R32), or a Tegra the table does not name: nothing more said
+    r = tool.check_params2(ctx('cuda', {'tegra': {'release': '32.7.6', 'major': 32, 'board': 't186ref', 'soc': 'tegra186'}}), {'with': {}}, {})
+    assert '/jp/v461/pytorch/' in r['error'] and 'GPU code for' not in r['error']
+    r = tool.check_params2(ctx('cuda', {'tegra': {'release': '32.7.6', 'major': 32, 'board': 't999ref', 'soc': 'tegra999'}}), {'with': {}}, {})
+    assert 'GPU code for' not in r['error']
     # a Jetson Linux the data does not name: said, never guessed
     r = tool.check_params2(ctx('cuda', {'tegra': dict(tegra, major = 99, release = '99.1')}), {'with': {}}, {})
     assert 'names no wheels for R99' in r['error']
