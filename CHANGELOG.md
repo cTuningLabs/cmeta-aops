@@ -3,6 +3,16 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.92.0.1)
+- **pip: a PyTorch package set up alone takes the words of its helpers; torchaudio takes torch's CUDA lines.**
+  - `cx tool setup pip --with.package=torch --with.compute=cuda` was refused (`unknown input parameter "compute"`):
+    the pip tool checked `--with.` against 11 words, and the helpers of PyTorch, JAX, MLX, ONNX Runtime and vLLM read
+    12 more (`compute`, `ver`, `url_extra`, `any_arch`, `any_intel_gpu`, `rocm_channel`, `rocm_lines`, `rocm_source`,
+    `rocm_build`, `jax_extras`, `mlx_extras`, `ort_package`); a program run reached them only through
+    `--use.pip-<package>.with.<word>`. The check takes them all now.
+  - pip-torchaudio's CUDA list stopped at 13.0: torchaudio set up alone (or before torch) took cu130 - and a cu130
+    torch with it - on a driver of CUDA 13.4. It is torch's list now (13.4 first); torchaudio 2.11.1 has cu132 and
+    cu134 builds. The CUDA 13.5 line is not added: PyTorch's cu135 index has torch only, no torchvision or torchaudio.
+  - Tests: `test_pip_torch_wheel_line.py` (the four lists stay equal; every word a helper reads is taken).
 - **Tool versions: each pip package has its own list of versions.** A range of a pip package (`pillow<12`) was
   matched in the list of versions of the package asked before it (numpy's: `2.0.2`), because the lookup kept one
   list per tool and every pip package is the tool `pip`. The list is now kept per tool and per `--with.<x>` word its

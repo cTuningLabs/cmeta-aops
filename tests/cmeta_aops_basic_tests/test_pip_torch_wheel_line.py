@@ -506,3 +506,51 @@ def test_the_lists_of_the_pytorch_tools_have_cu134(repo_root):
     for tool in ('pip', 'pip-torch', 'pip-torchvision'):
         text = (repo_root / 'tool' / tool / 'api_v1.py').read_text(encoding = 'utf-8')
         assert "['13.4', '13.2', '13.0'," in text, tool
+
+
+def cuda_lists():
+    """The CUDA lines of the pip tool's default and of the three tools of PyTorch, read from their source."""
+    import ast
+    found = {}
+    for tool in ('pip', 'pip-torch', 'pip-torchvision', 'pip-torchaudio'):
+        tree = ast.parse((REPO_ROOT / 'tool' / tool / 'api_v1.py').read_text(encoding = 'utf-8'))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                for kw in node.keywords:
+                    if kw.arg == 'cuda_vers':
+                        found[tool] = ast.literal_eval(kw.value)
+            if isinstance(node, ast.FunctionDef) and node.name == '_common_compute_init':
+                args = node.args.args[-len(node.args.defaults):]
+                for arg, default in zip(args, node.args.defaults):
+                    if arg.arg == 'cuda_vers':
+                        found[tool] = ast.literal_eval(default)
+    return found
+
+
+def test_torch_torchvision_and_torchaudio_take_the_same_cuda_lines():
+    # torchvision and torchaudio follow torch's line once torch is there; alone, they take the first line of their
+    # own list that the driver runs - torchaudio's stopped at 13.0 and took cu130 on a 13.4 driver (2026-12-25)
+    lists = cuda_lists()
+    assert set(lists) == {'pip', 'pip-torch', 'pip-torchvision', 'pip-torchaudio'}
+    assert lists['pip-torchaudio'] == lists['pip-torch'] == lists['pip-torchvision'] == lists['pip']
+    assert lists['pip-torch'] == sorted(lists['pip-torch'], key = lambda v: tuple(int(x) for x in v.split('.')), reverse = True)
+
+
+def test_a_setup_of_the_tool_alone_takes_every_with_word_the_pip_tools_read():
+    # pip's init checks the words of --with against a list; a word a helper reads but the list leaves out works only
+    # through --use.pip-<package>.with.<word> - "cx tool setup pip --with.package=torch --with.compute=cuda" was
+    # refused with: unknown input parameter "compute" (2026-12-25)
+    import ast
+    import re
+    tree = ast.parse((REPO_ROOT / 'tool' / 'pip' / 'api_v1.py').read_text(encoding = 'utf-8'))
+    accepted = None
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Call) and getattr(node.func, 'attr', '') == 'check_params' and node.args
+                and getattr(node.args[0], 'id', '') == '_with'):
+            accepted = set(ast.literal_eval(node.args[1]))
+    assert accepted, 'the check of the with-words in tool/pip/api_v1.py'
+    read = set()
+    for path in [REPO_ROOT / 'tool' / 'pip' / 'api_v1.py'] + sorted((REPO_ROOT / 'tool').glob('pip-*/api_v1.py')):
+        read |= set(re.findall(r"_with(?:\.get\(|\[|\.setdefault\(|\.pop\()'([a-z_0-9]+)'", path.read_text(encoding = 'utf-8')))
+    assert {'compute', 'ver', 'package'} <= read
+    assert sorted(read - accepted) == []

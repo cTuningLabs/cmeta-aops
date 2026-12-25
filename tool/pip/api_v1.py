@@ -182,6 +182,22 @@ class CTool(InitCTool):
                 'post_flags',
                 'skip_force_reinstall',
                 'exclude_newer',
+                # the words of the PyTorch, JAX, MLX, ONNX Runtime and vLLM helpers (_common_compute_init and the
+                # tools pip-*): before 2026-12-25 a setup of the tool alone refused them ("cx tool setup pip
+                # --with.package=torch --with.compute=cuda": unknown input parameter "compute"); a program's
+                # --use.pip-<package>.with.<word> reached them already
+                'compute',
+                'ver',
+                'url_extra',
+                'any_arch',
+                'any_intel_gpu',
+                'rocm_channel',
+                'rocm_lines',
+                'rocm_source',
+                'rocm_build',
+                'jax_extras',
+                'mlx_extras',
+                'ort_package',
             ], __name__)
         if self.cm.catch_error(r): return r
 
