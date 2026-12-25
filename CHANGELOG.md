@@ -3,6 +3,18 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.92.0.1)
+- **llama-cpp: llama.cpp's Snapdragon release for Android** (`--compute=android-cpu
+  --use.llama-cpp.with.backend=snapdragon`).
+  - Its binaries are in `bin/` and its libraries in `lib/`: the tool finds `llama-cli` at the top of a release or
+    in its `bin/`. Before, the install stopped ("couldn't find check file").
+  - A run pushes the libraries of `lib/` with the binary, into a device folder of its own
+    (`release-b<N>-snapdragon`), and sets `ADSP_LIBRARY_PATH` there for the Hexagon libraries.
+  - A backend named is part of the cache entry a request may take. Before, a request for the Snapdragon build
+    silently reused the CPU release's entry. A request that names no backend takes the CPU release or a source
+    build, as before, and never the Snapdragon one.
+  - The device folder of a release now comes from the backend in its entry's params: before, every release went into
+    the folder of the CPU one.
+  - Tests: `test_android.py`.
 - **test-on-hosts: every round runs its steps in an activated venv of its own** (`<root>/venv`).
   - A program that installs Python packages without a venv of its own (test-pytorch-with-vision and others) installs
     them there, never into the Python the host's cx runs on.

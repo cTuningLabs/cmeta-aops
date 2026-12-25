@@ -83,6 +83,12 @@ cache_meta_const:
       debug_info: '{{params.with.debug_info|$False}}'
       strict_compute: '{{params.with.strict_compute|$None}}'
       ver: '{{params.with.ver|$None}}'
+
+      # A backend named (--use.llama-cpp.with.backend=snapdragon) takes only an entry of that backend; a request for
+      # an Android device that names none takes no Snapdragon entry ("backend-": not this one; check_params)
+      backend: '{{params.with.backend|$None}}'
+      backend-: '{{local.backend_not|$None}}'
+
     target_abi: '{{local.target_abi}}'
 
 build_uses:

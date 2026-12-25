@@ -69,12 +69,29 @@ def android_run(bin_dir, exe_name, variant, model_path):
     A run on an Android device: the llama.cpp files to keep there (the run binary and the
     shared libraries, which a GGML_BACKEND_DL build loads from the binary's folder), the model,
     and the device paths of both. setup-run pushes them once, and again only when they change.
+
+    The Snapdragon release keeps its libraries in lib/ beside bin/: they go into the same folder
+    on the device. With its Hexagon libraries (libggml-htp-v<N>.so, run on the DSP) the result has
+    env: ADSP_LIBRARY_PATH, the folder where the DSP's loader finds them (as llama.cpp's own
+    scripts for Snapdragon devices set it).
     """
     import glob
     files = [os.path.join(bin_dir, exe_name)] + sorted(glob.glob(os.path.join(bin_dir, '*.so')))
+
+    lib_dir = os.path.join(os.path.dirname(os.path.normpath(bin_dir)), 'lib')
+    if os.path.basename(os.path.normpath(bin_dir)) == 'bin' and os.path.isdir(lib_dir):
+        names = {os.path.basename(f) for f in files}
+        files += [f for f in sorted(glob.glob(os.path.join(lib_dir, '*.so'))) if os.path.basename(f) not in names]
+
     device_dir = f'{ANDROID_DIR}/{variant}'
     device_model = f'{ANDROID_MODELS}/{os.path.basename(model_path)}'
+
+    env = {}
+    if any(os.path.basename(f).startswith('libggml-htp') for f in files):
+        env['ADSP_LIBRARY_PATH'] = f'{ANDROID_TMP}/{device_dir}'
+
     return {
+        'env': env,
         'exe': f'{ANDROID_TMP}/{device_dir}/{exe_name}',
         'model': f'{ANDROID_TMP}/{device_model}',
         'setup_run': {
@@ -86,6 +103,18 @@ def android_run(bin_dir, exe_name, variant, model_path):
             'android_skip_pull': ['perf.json'],
         },
     }
+
+
+def release_variant(tool):
+    """
+    The device folder of a release (setup result of tool/llama-cpp): release-b<build>-<backend>. The backend is
+    the one the release was installed for, kept in the entry's params (its _update_params); a result that says
+    none (a source build) is the CPU one, as before. Without it, the Snapdragon release went into the folder of
+    the CPU release on the device and replaced it there.
+    """
+    backend = ((tool.get('features') or {}).get('with', {}).get('backend')
+               or (tool.get('_params') or {}).get('with', {}).get('backend') or 'cpu')
+    return f"release-b{tool.get('version')}-{backend}"
 
 
 def target_run(cm, ctx, exe_path, variant):
@@ -102,6 +131,8 @@ def target_run(cm, ctx, exe_path, variant):
         _local['llama_cpp_exe'] = a['exe']
         _local['llama_cpp_model'] = a['model']
         _local['llama_cpp_setup_run'] = a['setup_run']
+        if a['env']:
+            _local.setdefault('run_time_env', {}).update(a['env'])
         return True
     _local['llama_cpp_exe'] = cm.q(exe_path)
     _local['llama_cpp_model'] = model.get('qpath') or cm.q(model_path)

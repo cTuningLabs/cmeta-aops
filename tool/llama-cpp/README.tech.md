@@ -113,6 +113,7 @@ cx program run build-llama-cpp --compute=metal --checkout=b11400 --compile.d.GGM
 ```bash
 cx program run llama-cpp --compute=android-cpu --threads=6           # llama.cpp's Android release
 cx program run build-llama-cpp --compute=android-cpu --max_jobs=4    # built here with the NDK
+cx program run llama-cpp --compute=android-cpu --use.llama-cpp.with.backend=snapdragon   # Qualcomm's build
 ```
 
 - The device is reached over adb (`task/target--android-cpu`); with several devices connected,
@@ -120,6 +121,14 @@ cx program run build-llama-cpp --compute=android-cpu --max_jobs=4    # built her
 - **Release:** llama.cpp's own Android build (`llama-b11324-bin-android-arm64.tar.gz`), with every
   CPU variant; the best one is picked on the device at run time. It is downloaded here, never
   run here, and its build number is recorded next to it.
+- **The Snapdragon release** (`--use.llama-cpp.with.backend=snapdragon`, `llama-b<N>-bin-android-arm64-snapdragon.tar.gz`):
+  the CPU, OpenCL for the Adreno GPU and the Hexagon NPU, for Qualcomm devices. Its binaries are in `bin/` and its
+  libraries in `lib/`; both go into one folder on the device, and `ADSP_LIBRARY_PATH` names it for the Hexagon
+  libraries (`libggml-htp-v73.so` ... `v85`: one per Hexagon version). It needs the device's `libOpenCL.so`: on a
+  device without one it does not start ("library libOpenCL.so not found"), so take the CPU release there.
+- **Which entry a request takes:** a backend named is part of the cache entry (`with.backend`), so the Snapdragon
+  release and the CPU one are two entries; a request that names no backend takes the CPU release (or a source build),
+  never the Snapdragon one.
 - **Source build:** the NDK's CMake toolchain file (`tool/google.android-ndk`) with the release's
   settings. That means `ANDROID_ABI=arm64-v8a` and `ANDROID_PLATFORM=android-28`
   (`--android_abi`, `--android_api`), shared libraries with `GGML_BACKEND_DL` and
@@ -127,7 +136,7 @@ cx program run build-llama-cpp --compute=android-cpu --max_jobs=4    # built her
   compile jobs (Ninja starts the CPU count plus 2).
 - **On the device:**
   - the run binary and its libraries go to `/data/local/tmp/cmeta-llama-cpp/<variant>/`
-    (`release-b11324-cpu`, `source-b11324-<build folder>`);
+    (`release-b11324-cpu`, `release-b11324-snapdragon`, `source-b11324-<build folder>`);
   - the model goes to `/data/local/tmp/cmeta-models/`;
   - both are pushed once, and again only when they change, so a run takes seconds after the
     first one;

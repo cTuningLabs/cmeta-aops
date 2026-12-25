@@ -8,6 +8,7 @@ See the COPYRIGHT and LICENSE files in the project root for details.
 import os
 import re
 import shutil
+import stat
 from pathlib import Path
 
 from tool_c393ba5c6fa14f66.api.ctool import InitCTool
@@ -34,6 +35,35 @@ SIBLINGS = {'completion': 'llama-completion', 'bench': 'llama-bench', 'server': 
 
 # Next to the binaries of an Android release: its build, as "llama-cli --version" would print it
 ANDROID_RELEASE_FILE = 'cmeta-llama-cpp-release.txt'
+
+
+# The builds llama.cpp publishes for Android: the CPU one, and Qualcomm's (CPU, OpenCL for the Adreno GPU, the
+# Hexagon NPU). A request that names no backend gets the CPU build and never takes an entry made for the other one
+ANDROID_BACKENDS = ('cpu', 'snapdragon')
+
+
+def backend_not_taken(compute, backend):
+    """
+    The backend whose cache entries a request may not take (the key "backend-" of the cache match): for an
+    Android device with no backend named, the Snapdragon build - the entry of a plain request stays the CPU
+    release (or a source build), as before the backend was part of the match. None otherwise.
+    """
+    if 'android-cpu' in (compute or []) and not backend:
+        return 'snapdragon'
+    return None
+
+
+def release_binary(folder, exe):
+    """
+    The binary of a release unpacked into folder: at its top (the releases for Windows, Linux, macOS and the
+    Android CPU build), or in its bin/ (the Snapdragon build for Android, with lib/ and include/ beside it).
+    None when it is in neither.
+    """
+    for sub in ('', 'bin'):
+        path = os.path.join(folder, sub, exe)
+        if os.path.isfile(path):
+            return os.path.normpath(path)
+    return None
 
 
 def android_release_version(path):
@@ -146,7 +176,7 @@ def select_asset(build, uname, uarch, backend, assets = None, cuda_driver = None
     # Android: the CPU build (every CPU variant, picked at run time), and the Snapdragon build
     # (CPU, Adreno GPU, Hexagon NPU) for Qualcomm devices
     if plat == 'android':
-        if backend not in ('cpu', 'snapdragon'):
+        if backend not in ANDROID_BACKENDS:
             return {'error': f'llama.cpp publishes no {backend} build for Android (cpu, or snapdragon '
                              f'for Qualcomm devices: build-llama-cpp builds the others)'}
         name = f'{prefix}{arch}.{ext}' if backend == 'cpu' else f'{prefix}{arch}-snapdragon.{ext}'
@@ -344,6 +374,10 @@ class CTool(InitCTool):
                 target_abi = ctx['tasks']['global'][k]['features']['ro.product.cpu.abi']
 
         ctx['tasks']['local']['target_abi'] = target_abi
+
+        # A backend named (--use.llama-cpp.with.backend=snapdragon) is part of the entry the request may take
+        # (_desc.yaml cache_meta_const); a plain request for an Android device takes no Snapdragon entry
+        ctx['tasks']['local']['backend_not'] = backend_not_taken(compute, _with.get('backend'))
 
         return {'return': 0}
 
@@ -632,6 +666,8 @@ class CTool(InitCTool):
         directory = 'content'
         name = self.cdesc.get('name', 'llama-cli')
         ext_exe = '' if android else _global['host']['vars']['file_ext_exe']
+        # At the top of the archive, or in its bin/ (the Snapdragon build for Android): looked for once it is
+        # unpacked (release_binary)
         path_to_llama = os.path.join(os.getcwd(), directory, name + ext_exe)
 
         if filename2:
@@ -663,8 +699,6 @@ class CTool(InitCTool):
               'unzip': True,
               'clean': True,
               'clean_after_unzip': True,
-              'check_file': path_to_llama,
-              'make_check_file_executable': True,
         }
 
         if strip_folders:
@@ -673,6 +707,15 @@ class CTool(InitCTool):
         rx = self.cm.access(ii)
         if self.cm.catch_error(rx): return rx
 
+        found = release_binary(os.path.join(os.getcwd(), directory), name + ext_exe)
+        if not found:
+            return self.cm.error(f'couldn\'t find {name + ext_exe} in the llama.cpp release {filename} '
+                                 f'(at the top of "{os.path.join(os.getcwd(), directory)}" or in its bin)')
+        path_to_llama = found
+
+        if os.name != 'nt':
+            os.chmod(path_to_llama, os.stat(path_to_llama).st_mode | stat.S_IXUSR)
+
         ###########################################################################################
         # The CUDA runtime (cudart, cuBLAS) next to the binaries
 
@@ -680,8 +723,6 @@ class CTool(InitCTool):
 
             ii['url'] = url2
             del(ii['clean'])
-            del(ii['check_file'])
-            del(ii['make_check_file_executable'])
 
             rx = self.cm.access(ii)
             if self.cm.catch_error(rx): return rx
