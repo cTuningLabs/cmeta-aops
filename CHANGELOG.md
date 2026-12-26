@@ -3,6 +3,19 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.92.0.1)
+- **build-pytorch with an older system compiler (gcc 7 of a Jetson with Jetson Linux R32).**
+  - setuptools compiles the C files of `torch._C` with `CC` and always adds the flags the venv's Python recorded for
+    itself; uv's Pythons are built with clang and record `-fstack-clash-protection`, which gcc knows from version 8, so
+    the build failed at its last step. `common_build.python_flags_for_compiler` tries those flags with the build's C
+    compiler and, when it refuses some, gives that Python a copy of its settings without them
+    (`<build folder>/python-settings`, read through `_PYTHON_SYSCONFIGDATA_NAME`); a compiler that takes every flag
+    changes nothing.
+  - Fixes of a source as data: `source_fixes:` in the program's `_desc.yaml` (files, rules as regular expressions,
+    `uarch` / `system` it is for), applied by `common_build.apply_source_fixes` only while a file still holds the text.
+    The first: `neon-x2-operand-sizes` - the `vld1*_x2` / `vst1*_x2` that PyTorch brings for a gcc without them named
+    one element as the memory their assembly moves, and gcc 7.5 at -O3 kept zeros in the other lanes of a store, so
+    the CPU's float sums lost values; each operand is now the pair of vectors moved. Tests:
+    `test_python_flags_for_compiler.py`, `test_build_source_fixes.py`.
 - **A USB device is a host: `type: usb`** (a development board, a debug probe, an accelerator stick), declared by
   `access: usb: {vendor, serial, product}` and reached through the machine it is plugged into - one `via:` or a list
   of candidates for a board that moves, asked all at once as for a phone. `status` and `probe` read the parent's USB

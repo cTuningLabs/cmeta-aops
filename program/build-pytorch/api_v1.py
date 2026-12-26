@@ -434,6 +434,21 @@ class CProgram(InitCProgram):
 
         git_repo = _global.get('clone-git-to-cache-src-pytorch', {}).get('path_to_git_repo', '')
 
+        # The fixes of the source this program declares (source_fixes: in _desc.yaml), applied where the file still holds
+        # the text: a later version is left as it is (the files that changed are rebuilt by the build's own dependencies)
+        if git_repo and os.path.isdir(git_repo):
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '_desc.yaml'), encoding = 'utf-8') as f:
+                own = yaml.safe_load(f) or {}
+            r = common_build.apply_source_fixes(git_repo, own.get('source_fixes') or [],
+                                                facts = {'uarch': _global['host']['os'].get('uarch'), 'system': uname})
+            if self.cm.catch_error(r): return r
+            for a in r['applied']:
+                if con:
+                    print ('')
+                    print (f'{space}INFO: the source fix "{a["name"]}" of build-pytorch changed {a["file"]} '
+                           f'({a["changes"]} {"place" if a["changes"] == 1 else "places"}; _desc.yaml, source_fixes)')
+            _local['pytorch_source_fixes'] = r['applied']
+
         # A tag checkout builds as 2.14.1a0+git<sha> unless the version is given
         checkout = str(params.get('checkout') or 'v2.16.0')   # the default of the clone step in _desc.yaml
         if checkout.startswith('v') and checkout[1:2].isdigit():
@@ -546,6 +561,26 @@ class CProgram(InitCProgram):
                     cxx_path = env.get('CC', cxx_path)
                 env.setdefault('CXX', cxx_path)
                 env.setdefault('CMAKE_CXX_COMPILER', cxx_path)
+
+            # setuptools compiles the C files of torch._C with CC and the flags the venv's Python records for itself;
+            # a Python built with a newer compiler records flags an older CC refuses (uv's Pythons and gcc 7.5 on a
+            # Jetson Nano: -fstack-clash-protection, at the very end of the build) - the Python then reads a copy
+            # of its settings without them (common_build.python_flags_for_compiler; nothing changes when CC takes all)
+            target_path = _local.get('target_path')
+            if env.get('CC') and target_path:
+                r = common_build.python_flags_for_compiler(python_path, env['CC'],
+                                                           os.path.join(target_path, 'python-settings'))
+                if r.get('refused'):
+                    env['_PYTHON_SYSCONFIGDATA_NAME'] = r['env']['_PYTHON_SYSCONFIGDATA_NAME']
+                    env['+PYTHONPATH'] = r['env']['+PYTHONPATH'] + list(env.get('+PYTHONPATH') or [])
+                    if con:
+                        print ('')
+                        print (f'{space}INFO: the C compiler {env["CC"]} refuses {", ".join(r["refused"])} that the '
+                               f'Python of the build records for itself: setuptools reads its settings without '
+                               f'{"it" if len(r["refused"]) == 1 else "them"} ({r["file"]})')
+                elif r.get('note') and con and verbose:
+                    print ('')
+                    print (f'{space}INFO: the flags the Python of the build records were not checked: {r["note"]}')
 
 
         # MKL: pip-installed mkl-devel puts headers/libs inside site-packages/mkl/

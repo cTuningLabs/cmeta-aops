@@ -109,6 +109,33 @@ drivers:
         source: 'https://www.intel.com/content/www/us/en/developer/articles/tool/pytorch-prerequisites-for-intel-gpu/2-15.html'
 
 ###################################################################################################
+# Fixes of the source that its own build gets wrong somewhere, applied before the build (common_build.apply_source_fixes):
+# each rule is a regular expression of Python and its replacement, applied to the file when the file still holds the
+# text - a version without the file or with the text changed is left as it is, a second run changes nothing. A build
+# says each fix it applied in an INFO line.
+source_fixes:
+  - name: neon-x2-operand-sizes
+    desc: >-
+      PyTorch (up to 2.x) brings its own vld1*_x2 / vst1*_x2 for a gcc without them (aarch64, gcc 7: HAS_VLD1 and
+      HAS_VST1 fail at configure). Their inline assembly names only the first element as the memory read or written,
+      so gcc 7.5 at -O3 keeps the zeros of a zero-initialised array in the lanes a store wrote: SumKernel.cpp's float
+      sums lost values in 1.12.1 built on a Jetson Nano. The operands are
+      made the vector pair each instruction moves. Nothing changes where gcc has the intrinsics (the files are not
+      included), and nothing in the result changes where the build was right.
+    since: '2026-12-26'
+    uarch: [arm64]                # the helpers are included on aarch64 alone
+    files:
+      - aten/src/ATen/cpu/vec/vec256/missing_vld1_neon.h
+      - aten/src/ATen/cpu/vec/vec256/missing_vst1_neon.h
+    rules:
+      # a load: the input operand is the pair it reads
+      - regex: '(__inline (\w+)\n__attribute__ \(\([^\n]*\)\)\nvld1q?_\w+_x2 \(const \w+ \*__a\)\n\{\n(?:  [^\n]*;\n)+?  asm volatile\("[^"]*" : "=w" \(ret\) : "Q"\()\*__a\)'
+        replace: '\1*(const \2 *)__a)'
+      # a store: the output operand is the pair it writes
+      - regex: '(vst1q?_\w+_x2 \(\w+ \* __a, (\w+) val\)\n\{\n  asm volatile\("[^"]*" : "=Q" \()\*__a\)'
+        replace: '\1*(\2 *)__a)'
+
+###################################################################################################
 # The optional parts of this build, and named sets of them (README.tech.md, "The parts of the build"):
 #
 #   cx program run build-pytorch --compute=cpu --compile.variation=lean

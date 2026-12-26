@@ -161,3 +161,30 @@ named sets of them (`variations:`). The general rule is in
   the ROCm kernels. A lean clone is shorter there only for a version whose licence list names no
   file in them; 2.15 lists some, so they are fetched and the clone needs as short a folder as a
   plain one (the file cache; `clone-git` says so when the limit is met).
+
+## An older compiler: the Python's own flags and the source's fixes
+
+Two things meet a build with an older system compiler. The case that brought them was PyTorch 1.12.1 on a Jetson
+Nano: Ubuntu 18.04, gcc 7.5, and CUDA 10.2, which takes gcc 8 at most.
+
+- **The flags a Python records for itself.** At its end, setuptools compiles a few C files (`torch._C`) with `CC`.
+  It always adds the flags the venv's Python recorded when it was built, and a variable of the environment can only
+  add flags, never take one away. uv's Pythons are built with a recent clang and record `-fstack-clash-protection`,
+  which gcc knows only from version 8.
+  - Before the build, the program tries those flags with the build's C compiler
+    (`common_build.python_flags_for_compiler`).
+  - If the compiler refuses some, the Python reads a copy of its settings without them. The copy is
+    `<build folder>/python-settings/_sysconfigdata_cmeta_build.py`, read through `_PYTHON_SYSCONFIGDATA_NAME` and
+    `PYTHONPATH`; another Python reads its own. An INFO line names the flags.
+  - A compiler that accepts every flag changes nothing.
+- **Fixes of the source, as data.** `source_fixes:` in `_desc.yaml` lists the fixes of a source that its own build
+  gets wrong on some system. Each fix has its files and its rules (a Python regular expression and its
+  replacement), applied before the build by `common_build.apply_source_fixes`.
+  - A file is changed only while it still holds the text, so a later version is left as it is, and a second run
+    changes nothing.
+  - Each fix that changed a file is named in an INFO line and in `local.pytorch_source_fixes`.
+  - The build's own dependencies rebuild only what includes a changed file.
+  - The first fix, `neon-x2-operand-sizes`, concerns the `vld1*_x2` / `vst1*_x2` that PyTorch brings for a gcc
+    without them. Their inline assembly named only the first element as the memory read or written, so at -O3 gcc
+    7.5 kept the zeros of a zeroed array in the other lanes, and the CPU's float sums lost values. The
+    fix makes each operand the pair of vectors the instruction moves.
