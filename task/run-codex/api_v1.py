@@ -10,7 +10,7 @@ import re
 import subprocess
 import time
 
-from task_c36be4b9314a45e0.api.ctask import InitCTask, prompt_via_file, prompt_via_file_done, drop_provider_variables, gateway_into_environment, choose_gateway, main_screen, NO_ALT_SCREEN
+from task_c36be4b9314a45e0.api.ctask import InitCTask, prompt_via_file, prompt_via_file_done, drop_provider_variables, gateway_into_environment, choose_gateway, main_screen, NO_ALT_SCREEN, duration_text
 
 # Suffix appended to the prompt file name (without extension) when
 # --output_file is not given
@@ -277,16 +277,9 @@ def stale_daemon_records(home=None, move=True):
 
 
 def _seconds_text(seconds):
-    """Seconds for a person (2026-11-12, the user: "2h34m20s"): 7.4s, 45s, 10m32s, 2h34m20s."""
-    x = max(float(seconds or 0), 0.0)
-    if x < 10:
-        return f'{x:.1f}s'
-    s = int(round(x))
-    if s < 60:
-        return f'{s}s'
-    if s < 3600:
-        return f'{s // 60}m{s % 60:02d}s'
-    return f'{s // 3600}h{(s % 3600) // 60:02d}m{s % 60:02d}s'
+    """Seconds for a person (2026-11-12, the user: "2h34m20s"): 7.4s, 45s, 10m32s, 2h34m20s - and days, as every
+    harness task says them (duration_text of the task category)."""
+    return duration_text(seconds)
 
 
 # codex ending this fast with an error never reached a session: what it usually means and what to do (2026-11-12, the

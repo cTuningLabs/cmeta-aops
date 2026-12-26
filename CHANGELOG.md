@@ -3,6 +3,10 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.92.0.1)
+- **The line `Duration:` at the end of a run of an AI harness says days, hours and minutes** (`6d05h07m11s`,
+  `2h34m20s`, `45s`) in place of bare seconds - for Claude Code, agy, Gemini CLI, Hermes, OpenClaw, OpenCode, Pi
+  and Vibe as Codex said it already, and with days for all nine (`duration_text` of the task category).
+  Tests: `test_duration_text.py`.
 - **build-pytorch with an older system compiler (gcc 7 of a Jetson with Jetson Linux R32).**
   - setuptools compiles the C files of `torch._C` with `CC` and always adds the flags the venv's Python recorded for
     itself; uv's Pythons are built with clang and record `-fstack-clash-protection`, which gcc knows from version 8, so
