@@ -3,6 +3,10 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.92.0.1)
+- **A USB host without a serial number, or with other ids before its firmware is loaded** (an accelerator stick):
+  `access: usb: serial: none` with its product id - `up` when one device with these ids is plugged in, two cannot
+  be told apart - and `also:` with the other ids of the same device (`{vendor, product, state}`); the probe records
+  by which ids it found it. A declaration with a serial number works as before. Tests: `test_host_usb_device.py`.
 - **The line `Duration:` at the end of a run of an AI harness says days, hours and minutes** (`6d05h07m11s`,
   `2h34m20s`, `45s`) in place of bare seconds - for Claude Code, agy, Gemini CLI, Hermes, OpenClaw, OpenCode, Pi
   and Vibe as Codex said it already, and with days for all nine (`duration_text` of the task category).

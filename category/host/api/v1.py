@@ -211,21 +211,59 @@ def usb_access_of(desc):
         if value is None or value == '':
             out[key] = ''
             continue
-        if not isinstance(value, str):
-            return None, f"access: usb: {key}: {value} must be written quoted ('0483'): a bare number is read as decimal"
-        s = value.strip().lower()
-        if s.startswith('0x'):
-            s = s[2:]
-        if not re.fullmatch(r'[0-9a-f]{1,4}', s):
-            return None, f'access: usb: {key}: "{value}" is not a USB id (4 hex digits)'
-        out[key] = s.zfill(4)
+        s, why = usb_id_of(value)
+        if s is None:
+            return None, f'access: usb: {key}: {why}'
+        out[key] = s
     if not out['vendor']:
         return None, "no USB vendor id declared (access: usb: vendor: '<4 hex digits>')"
     serial = usb.get('serial')
     if serial is not None and not isinstance(serial, str):
         return None, f"access: usb: serial: {serial} must be written quoted: a bare number loses its leading zeros"
     out['serial'] = str(serial or '').strip()
+
+    # serial: none - the device reports no serial number (an accelerator stick): the device with its ids is it, so the
+    # product id is needed too (a vendor makes many devices: Google's 18d1 is a phone as well)
+    if out['serial'].lower() == 'none':
+        if not out['product']:
+            return None, ("access: usb: serial: none needs the product id too (product: '<4 hex digits>'): without a "
+                          "serial number only the ids say which device it is")
+        out['serial'] = ''
+        out['no_serial'] = True
+
+    # also: the other ids the same device shows in another state - a boot loader before its firmware is loaded
+    also = usb.get('also')
+    if also is not None:
+        if not isinstance(also, list):
+            return None, "access: usb: also: must be a list of {vendor: '<4 hex digits>', product: '<4 hex digits>'}"
+        out['also'] = []
+        for i, entry in enumerate(also, 1):
+            if not isinstance(entry, dict):
+                return None, f"access: usb: also: entry {i} must be {{vendor: '<4 hex digits>', product: '<4 hex digits>'}}"
+            ids = {}
+            for key in ('vendor', 'product'):
+                s, why = usb_id_of(entry.get(key))
+                if s is None:
+                    return None, f'access: usb: also: entry {i}: {key}: {why}'
+                ids[key] = s
+            if entry.get('state'):
+                ids['state'] = str(entry['state'])
+            out['also'].append(ids)
     return out, None
+
+
+def usb_id_of(value):
+    """A declared USB id as 4 lower-case hex digits: (id, None), or (None, why) - an id must be written quoted."""
+    if value is None or value == '':
+        return None, "missing ('<4 hex digits>')"
+    if not isinstance(value, str):
+        return None, f"{value} must be written quoted ('0483'): a bare number is read as decimal"
+    s = value.strip().lower()
+    if s.startswith('0x'):
+        s = s[2:]
+    if not re.fullmatch(r'[0-9a-f]{1,4}', s):
+        return None, f'"{value}" is not a USB id (4 hex digits)'
+    return s.zfill(4), None
 
 
 def usb_matches(devices, vendor, serial='', product=''):
@@ -237,6 +275,28 @@ def usb_matches(devices, vendor, serial='', product=''):
     return [d for d in devices or []
             if d.get('vendor') == vendor and (not product or d.get('product') == product)
             and (not serial or str(d.get('serial') or '').strip().lower() == serial)]
+
+
+def usb_found(devices, usb):
+    """
+    The listed devices that are the declared one (usb as usb_access_of gives it): its ids and its serial number - any
+    serial when it has none (serial: none) - and the same for the other ids it shows in another state (also:). Each
+    found device says by which ids it was found: 'state' is '' for the declared ids, else the state of the also: entry
+    (its ids when it names no state).
+    """
+    serial = '' if usb.get('no_serial') else usb.get('serial', '')
+    found = [dict(d, state='') for d in usb_matches(devices, usb['vendor'], serial, usb.get('product', ''))]
+    for other in usb.get('also') or []:
+        state = other.get('state') or f'{other["vendor"]}:{other["product"]}'
+        found += [dict(d, state=state) for d in usb_matches(devices, other['vendor'], serial, other['product'])]
+    return found
+
+
+def usb_declared_text(usb):
+    """The declared device in a few words: 0483:<serial>, 18d1:9302 (no serial), or 0483:? when no serial is declared."""
+    if usb.get('no_serial'):
+        return f'{usb["vendor"]}:{usb["product"]} (no serial)'
+    return f'{usb["vendor"]}:{usb["serial"] or "?"}'
 
 
 def usb_text(device):
@@ -7653,7 +7713,7 @@ class Category(InitCategory):
                 dt = time.monotonic() - t0
                 if devices is None:
                     return alias, None, f'{alias}: {reason}', dt
-                if usb_matches(devices, **usb):
+                if usb_found(devices, usb):
                     return alias, devices, f'{alias}: connected', dt
                 return alias, None, f'{alias}: not connected', dt
             if h['type'] != 'adb':
@@ -8082,7 +8142,14 @@ class Category(InitCategory):
                 if devices is None:
                     return reason if reason.startswith('timeout') else 'error: ' + reason
             if usb['serial']:
-                return 'up' if usb_matches(devices, **usb) else 'down'
+                return 'up' if usb_found(devices, usb) else 'down'
+            if usb.get('no_serial'):
+                # a device without a serial number is up when one device with its ids is plugged in; two cannot be
+                # told apart, so neither is said up
+                found = usb_found(devices, usb)
+                if len(found) > 1:
+                    return f'several connected, no serial tells them apart ({", ".join(usb_text(d) for d in found)})'
+                return 'up' if found else 'down'
             # without a serial number any device of that vendor (and product) would do - say so instead of "up"
             connected = usb_matches(devices, usb['vendor'], '', usb['product'])
             return f'no serial declared (connected: {", ".join(usb_text(d) for d in connected)})' if connected else 'down'
@@ -9263,13 +9330,14 @@ class Category(InitCategory):
         usb, why = usb_access_of(h['desc'])
         if usb is None:
             return self.cm.error(f'host "{h["alias"]}": {why}')
-        if not usb['serial']:
+        if not usb['serial'] and not usb.get('no_serial'):
             return self.cm.error(f'host "{h["alias"]}": no serial declared (access: usb: serial: - the serial number its '
-                                 f'parent lists; "cx host status {h["alias"]}" shows the connected ones)')
+                                 f'parent lists, or none for a device that has none; "cx host status {h["alias"]}" shows '
+                                 f'the connected ones)')
         if len(h.get('via_list') or []) > 1:
             self._resolve_via(ctx, h, cmd_timeout=timeout)
             if not h.get('via_seen'):
-                return self.cm.error(f'USB device {usb["vendor"]}:{usb["serial"]} is not connected to any of '
+                return self.cm.error(f'USB device {usb_declared_text(usb)} is not connected to any of '
                                      f'{", ".join(h["via_list"])}')
         parent = None
         if h.get('via'):
@@ -9282,10 +9350,14 @@ class Category(InitCategory):
             devices, reason = self._usb_devices(ctx, parent, timeout)
             if devices is None:
                 return self.cm.error(f'probe failed: {reason}')
-        found = usb_matches(devices, **usb)
+        found = usb_found(devices, usb)
         if not found:
-            return self.cm.error(f'USB device {usb["vendor"]}:{usb["serial"]} is not connected to '
+            return self.cm.error(f'USB device {usb_declared_text(usb)} is not connected to '
                                  + (h['via'] if h.get('via') else 'this machine'))
+        if len(found) > 1 and usb.get('no_serial'):
+            return self.cm.error(f'{len(found)} USB devices {usb_declared_text(usb)} are connected to '
+                                 + (h['via'] if h.get('via') else 'this machine')
+                                 + ': without a serial number the probe cannot tell which one this host is')
 
         d = found[0]
         state = {'probed_at': datetime.datetime.now().astimezone().isoformat(timespec='seconds'),
@@ -9295,6 +9367,8 @@ class Category(InitCategory):
             if (h.get('state') or {}).get(k):
                 state[k] = h['state'][k]
         state['usb'] = {'vendor': d['vendor'], 'product': d['product'], 'serial': d['serial'], 'name': d['name']}
+        if d.get('state'):
+            state['usb']['state'] = d['state']          # found by the other ids of an also: entry
         state['repos'] = {}
         r = self.cm.utils.files.safe_write_file(os.path.join(h['path'], STATE_FILE), state, atomic=True,
                                                 sort_keys=False, logger=self.logger)
@@ -11758,7 +11832,7 @@ class Category(InitCategory):
                 text = f'adb {acc.get("serial", "?")}'
             else:
                 usb, _ = usb_access_of(h['desc'])
-                text = f'usb {usb["vendor"]}:{usb["serial"] or "?"}' if usb else 'usb ?'
+                text = f'usb {usb_declared_text(usb)}' if usb else 'usb ?'
             if len(via_list) <= 1:
                 return text + (f' via {h["via"]}' if h.get('via') else '')
             # a device that moves: where it is when a parent sees it; else only that it moves, and where it may be

@@ -895,7 +895,23 @@ its serial is listed (`usb 0483:<serial> via <parent> (moves)`), else `down`, an
 `state.yaml` (`via_now`, `via_seen_at`) as for a phone. Which listing a parent gives comes from its shell
 (PowerShell or cmd: Windows), then the kernel its last probe recorded, then its declared `os:`; a parent that none of
 these describes is reported, not guessed. A host without a serial says `no serial declared (connected: <vendor>:<product>
-<serial>, ...)` - any board of that vendor would do, so it is never `up`. `probe` records what the listing says
+<serial>, ...)` - any board of that vendor would do, so it is never `up`.
+
+A device that reports **no serial number** (an accelerator stick) declares `serial: none` with its product id; it is
+`up` when one device with these ids is plugged in, and two of them cannot be told apart (`several connected, no
+serial tells them apart (...)`, and the probe refuses). A device that shows **other ids in another state** - a boot
+loader before its firmware is loaded - lists them under `also:`; it is found by either, and the probe records by which
+(`usb: state:`):
+
+```yaml
+access:
+  usb:
+    vendor: 'aa01'             # the ids it shows when it runs
+    product: '0002'
+    serial: none               # it has none: the ids alone say which device it is
+    also:                      # the ids it shows before its firmware is loaded
+      - {vendor: 'bb03', product: '0004', state: firmware not loaded}
+``` `probe` records what the listing says
 of it (`usb:` vendor, product, serial, name, and `probed_via`). `run`, `ssh` and `restart` refuse it: flashing,
 resetting and running a program on a board belong to its compute target, which knows the board's tools
 (`cx program run <program> --compute=<target> --use.target--<target>.device=<machine>`).

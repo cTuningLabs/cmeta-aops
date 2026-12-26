@@ -378,3 +378,102 @@ def test_other_types_keep_their_address():
     assert c._address_text(adb) == 'adb PHONE0001 via lab-pc (moves)'
     adb['via_seen'] = False
     assert c._address_text(adb) == 'adb PHONE0001 (moves: lab-pc, lab-mac)'
+
+
+# ---- a device without a serial number (serial: none) that shows other ids before its firmware is loaded (also:)
+
+STICK = {'vendor': 'aa01', 'product': '0002', 'serial': 'none',                  # made-up ids
+         'also': [{'vendor': 'bb03', 'product': '0004', 'state': 'firmware not loaded'}]}
+
+STICK_RUNNING = [
+    'USB\\VID_AA01&PID_0002\\5&3C4D5E&0&7|Example Accelerator',
+    'USB\\VID_AA01&PID_0099\\EXAMPLE0001|Example Phone',                       # the same vendor, another product
+]
+STICK_BOOTING = ['USB\\VID_BB03&PID_0004\\5&3C4D5E&0&7|Example Accelerator (DFU)']
+
+
+def stick(via=None, usb=None):
+    h = board(via=via)
+    h['alias'] = 'lab-stick-1-tpu'
+    h['desc']['access']['usb'] = dict(usb or STICK)
+    return h
+
+
+def test_a_device_without_a_serial_number_is_declared_by_its_ids():
+    m = host_module()
+    usb, why = m.usb_access_of({'access': {'usb': STICK}})
+    assert why is None
+    assert usb == {'vendor': 'aa01', 'product': '0002', 'serial': '', 'no_serial': True,
+                   'also': [{'vendor': 'bb03', 'product': '0004', 'state': 'firmware not loaded'}]}
+    assert m.usb_declared_text(usb) == 'aa01:0002 (no serial)'
+    assert m.usb_declared_text({'vendor': '0483', 'product': '', 'serial': SERIAL}) == f'0483:{SERIAL}'
+    assert m.usb_declared_text({'vendor': '0483', 'product': '', 'serial': ''}) == '0483:?'
+
+
+@pytest.mark.parametrize('usb, words', [
+    ({'vendor': 'aa01', 'serial': 'none'}, 'needs the product id too'),
+    ({'vendor': 'aa01', 'product': '0002', 'serial': 'none', 'also': 'bb03:0004'}, 'must be a list'),
+    ({'vendor': 'aa01', 'product': '0002', 'serial': 'none', 'also': ['bb03:0004']}, 'entry 1 must be'),
+    ({'vendor': 'aa01', 'product': '0002', 'serial': 'none', 'also': [{'vendor': 'bb03'}]}, 'entry 1: product: missing'),
+    ({'vendor': 'aa01', 'product': '0002', 'serial': 'none', 'also': [{'vendor': 47875, 'product': '0004'}]},
+     'must be written quoted'),
+    ({'vendor': 'aa01', 'product': '0002', 'serial': 'none', 'also': [{'vendor': 'bb03', 'product': 'xyz9'}]},
+     'is not a USB id'),
+])
+def test_a_declaration_without_a_serial_that_cannot_be_read_is_refused(usb, words):
+    m = host_module()
+    found, why = m.usb_access_of({'access': {'usb': usb}})
+    assert found is None and words in why
+
+
+def test_a_device_without_a_serial_number_is_up_by_its_ids_in_either_state():
+    m = host_module()
+    running = m.usb_devices_of('windows', '\r\n'.join(STICK_RUNNING))
+    booting = m.usb_devices_of('windows', '\r\n'.join(STICK_BOOTING))
+    assert category_of(m, {None: running})._status({}, stick()) == 'up'
+    assert category_of(m, {None: booting})._status({}, stick()) == 'up'
+    assert category_of(m, {None: []})._status({}, stick()) == 'down'
+    assert category_of(m, {None: m.usb_devices_of('windows', STICK_RUNNING[1])})._status({}, stick()) == 'down'
+
+    # two of them cannot be told apart: neither is up
+    status = category_of(m, {None: running + booting})._status({}, stick())
+    assert status.startswith('several connected, no serial tells them apart (aa01:0002 (no serial), bb03:0004')
+
+    # which ids found it
+    usb, _ = m.usb_access_of({'access': {'usb': STICK}})
+    assert [d['state'] for d in m.usb_found(running + booting, usb)] == ['', 'firmware not loaded']
+    plain = dict(STICK, also=[{'vendor': 'bb03', 'product': '0004'}])
+    usb, _ = m.usb_access_of({'access': {'usb': plain}})
+    assert [d['state'] for d in m.usb_found(booting, usb)] == ['bb03:0004']
+
+
+def test_a_device_without_a_serial_number_moves_and_is_probed(tmp_path):
+    m = host_module()
+    parents = {'lab-laptop-win': parent('lab-laptop-win'), 'lab-pc-ubuntu': parent('lab-pc-ubuntu')}
+    linux = '\n'.join(['/sys/bus/usb/devices/1-4/idVendor:bb03', '/sys/bus/usb/devices/1-4/idProduct:0004',
+                       '/sys/bus/usb/devices/1-4/product:Example Accelerator'])
+    listings = {'lab-laptop-win': [], 'lab-pc-ubuntu': m.usb_devices_of('linux', linux)}
+    c = category_of(m, listings, parents=parents)
+    h = stick(via=['lab-laptop-win', 'lab-pc-ubuntu'])
+    assert c._status({}, h) == 'up'
+    assert c._address_text(h) == 'usb aa01:0002 (no serial) via lab-pc-ubuntu (moves)'
+
+    written = {}
+    c.cm.utils = SimpleNamespace(files=SimpleNamespace(
+        safe_write_file=lambda path, data, **kw: written.update({path: data}) or {'return': 0}))
+    c.logger = None
+    h = stick(via=['lab-laptop-win', 'lab-pc-ubuntu'])
+    h['path'] = str(tmp_path)
+    r = c._probe_one({}, h, 30, False)
+    assert r['return'] == 0
+    assert r['state']['usb'] == {'vendor': 'bb03', 'product': '0004', 'serial': '', 'name': 'Example Accelerator',
+                                 'state': 'firmware not loaded'}
+
+    c = category_of(m, {'lab-pc-ubuntu': []}, parents=parents)
+    r = c._probe_one({}, stick(via='lab-pc-ubuntu'), 30, False)
+    assert r['return'] == 1 and 'USB device aa01:0002 (no serial) is not connected to lab-pc-ubuntu' in r['error']
+
+    two = m.usb_devices_of('windows', '\r\n'.join(STICK_RUNNING + STICK_BOOTING))
+    c = category_of(m, {'lab-pc-ubuntu': two}, parents=parents)
+    r = c._probe_one({}, stick(via='lab-pc-ubuntu'), 30, False)
+    assert r['return'] == 1 and 'cannot tell which one' in r['error']
