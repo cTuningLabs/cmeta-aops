@@ -3,6 +3,17 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.92.0.1)
+- **A step run by hand: `--cmd_prepare`, `--cmd_resume`, `--cmd_shell`** for every task, tool, program and benchmark
+  that runs its commands through the task `cmd`. `--cmd_prepare` writes `_run_before` (the step with its folder, its
+  variables and its commands - it runs without cMeta, its return code into `_run_rc.txt`), `_run_after` (the same
+  command line with `--cmd_resume`) and `_run_state.json` into the step's folder and stops the call there;
+  `--cmd_resume` takes what the run by hand left and the call goes on (outputs, checks, summary, records);
+  `--cmd_shell` opens a shell instead of the step and goes on when it exits. The step: `--cmd_<word>=<storage key>`,
+  else `decoupled_step:` of the outermost task (`compile-and-run-program`: `run-program`). Control words: no cache
+  identity changes, nothing is rebuilt. `setup-run` keeps the outputs of a run made by hand; the test helper
+  `task_namespace` loads a task that imports a module of the task category API whole. Docs: `task-engine.md`, "A step
+  run by hand". Tests: `test_cmd_decoupled_run.py`; `test_task_isolation` counts the third place that marks the pins of
+  a run as not judged (a step that is prepared).
 - **A USB host without a serial number, or with other ids before its firmware is loaded** (an accelerator stick):
   `access: usb: serial: none` with its product id - `up` when one device with these ids is plugged in, two cannot
   be told apart - and `also:` with the other ids of the same device (`{vendor, product, state}`); the probe records

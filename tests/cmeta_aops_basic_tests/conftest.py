@@ -72,8 +72,20 @@ def task_namespace():
                 if names:
                     stand_in += "; %s, = _ctask_names(%s)" % (", ".join(names), ", ".join(repr(n) for n in names))
                 source = source[:m.start()] + stand_in + source[m.end():]
+
+            # a module of the task category API imported whole (from task_c36be4b9314a45e0.api import deadlines): the
+            # real file, loaded as a module of its own (one line again)
+            def api_module(name):
+                spec = importlib.util.spec_from_file_location("task_api_%s_under_test" % name,
+                                                              str(REPO_ROOT / "category" / "task" / "api" / (name + ".py")))
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                return module
+
+            source = re.sub(r"^from task_c36be4b9314a45e0\.api import (\w+)$",
+                            lambda x: "%s = _api_module(%r)" % (x.group(1), x.group(1)), source, flags = re.M)
             namespace = {"__file__": str(path), "__name__": "task_" + task.replace("-", "_") + "_under_test",
-                         "_ctask_names": ctask_names}
+                         "_ctask_names": ctask_names, "_api_module": api_module}
             exec(compile(source, str(path), "exec"), namespace)
             loaded[task] = namespace
         return loaded[task]

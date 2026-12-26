@@ -553,11 +553,15 @@ class CTask(InitCTask):
 
         run_time_cmds.append(run_time_cmd)
 
+        # --cmd_resume of a call whose step lies ahead (the run made by hand): its outputs are what it made, kept
+        decoupled = ctx['tasks'].get('decoupled')
+        keep_outputs = isinstance(decoupled, dict) and decoupled.get('mode') == 'resume' and not decoupled.get('done')
+
         for f in output_files:
             # First clean on the host (remote device will upload to host)
             output_file = os.path.join(target_path, f) if target_path else os.path.join(os.getcwd(), f)
 
-            if os.path.isfile(output_file):
+            if os.path.isfile(output_file) and not keep_outputs:
                 if con and verbose:
                     print (f'{space}INFO: Removing "{output_file}"')
                 os.remove(output_file)

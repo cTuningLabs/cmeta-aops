@@ -308,7 +308,7 @@ def test_a_run_of_its_own_hands_its_storage_keys_up(v2, capsys):
 
 def test_pins_that_went_elsewhere_or_a_run_that_failed_are_not_judged(v2, capsys, monkeypatch):
     use = {'nothing-has-this-key': {'version': '1'}}
-    assert 'use_unused' not in pinned(v2, use, mark = 'pins_not_judged')['tasks']          # --on, ctask.run_pins, a stop in check_params
+    assert 'use_unused' not in pinned(v2, use, mark = 'pins_not_judged')['tasks']          # --on, ctask.run_pins, a stop in check_params, --cmd_prepare
     assert 'use_unused' not in pinned(v2, use, result = {'return': 1, 'error': 'x'})['tasks']
     assert 'use_unused' not in pinned(v2, {})['tasks'] and 'use_unused' not in pinned(v2, None)['tasks']
     monkeypatch.setenv('CMETA_TASK_UNUSED_PINS', 'off')
@@ -347,4 +347,4 @@ def test_the_engine_keeps_every_storage_key_and_marks_the_runs_it_does_not_judge
     src = (REPO_ROOT / 'category' / 'task' / 'api' / 'v2.py').read_text(encoding = 'utf-8')
     assert src.count("ctx_tasks.setdefault('storage_keys', {})[storage_key] = True") == 1
     assert src.index("ctx_tasks.setdefault('storage_keys', {})[storage_key] = True") < src.index('# UPDATE PARAMS FROM USE BASED ON STORAGE KEY')
-    assert src.count("ctx_tasks['pins_not_judged'] = True") == 2
+    assert src.count("ctx_tasks['pins_not_judged'] = True") == 3            # --on, a stop in check_params, a step prepared by --cmd_prepare

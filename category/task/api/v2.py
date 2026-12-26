@@ -277,6 +277,9 @@ class Category(InitCategory):
             'skip_clean_local',
             'on',                # run on any host: --on=<host | docker[:template] | podman[:template] | wsl[:template]>; its options are --on_<name>
             'on_block',          # the "on:" block of the artifact that started the run (a program's, handed over by the program category)
+            'cmd_prepare',       # the decoupled run: --cmd_prepare[=<step>] writes _run_before / _run_after at a cmd step and stops there
+            'cmd_resume',        # --cmd_resume[=<step>]: that step takes what _run_before left (_run_rc.txt ...) and the run goes on
+            'cmd_shell',         # --cmd_shell[=<step>|all]: a shell instead of that step's command(s); the run goes on when it exits
         ]
 
         # Passed further to customization APIs ...
@@ -594,6 +597,7 @@ class Category(InitCategory):
             screen_option = params.get('on_screen')
             if screen_option is not None and screen_option is not False and str(screen_option).strip().lower() not in ('false', 'no', 'off', '0'):
                 return self.cm.error('--on_screen needs --on=<host> (or an artifact route to another host)')
+
         cmeta = artifact['cmeta']
         cmeta_ref_parts = artifact['cmeta_ref_parts']
 
@@ -603,6 +607,12 @@ class Category(InitCategory):
 
         category_alias = r['category_alias']
         category_uid = r['category_uid']
+
+        # THE DECOUPLED RUN (--cmd_prepare / --cmd_resume / --cmd_shell): read by the outermost task of a call, kept in
+        # ctx['tasks']['decoupled'] for the task cmd, which acts at the step it names (see _decoupled_request)
+        if nested_call == 0:
+            rd = self._decoupled_request(ctx_tasks, params, cdesc, artifact_alias, quiet, inside_cli)
+            if self.cm.catch_error(rd): return rd
 
         task_api_path = r['api_path']
         task_api_code = r['api_code']
@@ -1816,7 +1826,11 @@ class Category(InitCategory):
         # RUN TASK CODE IF EXISTS
 
         time_start2 = time.perf_counter()
-        if not skip and task_api_code is not None \
+
+        # A step of this call was prepared (--cmd_prepare) in a sub-task: nothing more runs, this task's code neither
+        decoupled_stop = self._decoupled_stopped(ctx_tasks)
+
+        if not skip and not decoupled_stop and task_api_code is not None \
             and hasattr(task_api_code, 'run') and callable(getattr(task_api_code, 'run')):
             if con and verbose:
                 print ('')
@@ -1839,6 +1853,8 @@ class Category(InitCategory):
             ctx_tasks_control['task_path'] = task_path
             ctx_tasks_control['task_api_path'] = task_api_path
             ctx_tasks_control['task_desc'] = cdesc
+            # the storage key of this task (the task cmd acts on --cmd_prepare / --cmd_resume / --cmd_shell by it)
+            ctx_tasks_control['storage_key'] = storage_key
 
             if cache_params:
                 ctx_tasks_control['cache_params'] = cache_params
@@ -1855,9 +1871,13 @@ class Category(InitCategory):
 
             # Restore control
             ctx['tasks']['run_control'] = save_ctx_tasks_control
- 
+
+            # A step this task's code started was prepared (--cmd_prepare): what the code did after it (an output it
+            # could not read ...) is a consequence of the stop, not a failure of the task
+            decoupled_stop = self._decoupled_stopped(ctx_tasks)
+
             # Check if success or fail
-            if result['return']>0:
+            if result['return']>0 and not decoupled_stop:
                 if cache:
                     # The failed attempt ends: the result (the error) written, the entry tagged `failed`
                     # (resumable by the same request, never served as a result), the lock released
@@ -1891,6 +1911,38 @@ class Category(InitCategory):
                 for key, value in result.items():
                     err.setdefault(key, value)
                 return err
+
+        ###########################################################################################
+        # THE DECOUPLED RUN STOPPED HERE (--cmd_prepare): an attempt in a cache entry ends as failed - never served
+        # as a result, resumed in the same folder by the same request with --cmd_resume -, nothing is stored or
+        # aggregated, and the caller is told so; the outermost task says what to run
+
+        if decoupled_stop:
+            prepared = (ctx_tasks.get('decoupled') or {}).get('stopped') or {}
+
+            if cache and attempt is not None:
+                r = self._cache_finish_attempt(attempt, ctx, uses_categories, cache_name, cache_params,
+                                               {'return': 1, 'error': f'the step "{prepared.get("step")}" was prepared '
+                                                                      f'(--cmd_prepare) and not run yet'},
+                                               failed = True, con = con, verbose = verbose, space = space)
+                if self.cm.catch_error(r): return r
+
+            r = self._finish_run(
+                    ctx, con, verbose, work_dir, cur_dir, space, save, {'return': 0}, save_here, call_repro,
+                    aggregate = False,
+                    saved_uparams = saved_uparams,
+                    saved_cparams = saved_cparams,
+                    saved_local = saved_local,
+                    saved_ctx_control = saved_ctx_control,
+                    preserve_global = preserve_global,
+            )
+            if self.cm.catch_error(r): return r
+
+            if nested_call == 0:
+                ctx_tasks['pins_not_judged'] = True
+                self._decoupled_say(prepared, con)
+
+            return {'return': 0, 'decoupled': copy.deepcopy(prepared)}
 
         # Check if extra params were produced by the task that should be added to cache entry
         _update_params = result.pop('_update_params', {})
@@ -1957,6 +2009,11 @@ class Category(InitCategory):
 
             if result.get('add_to_local'):
                 self.cm.utils.common.deep_merge(ctx_tasks['local'], result['add_to_local'], append_lists=False)
+
+        # The step a decoupled run named never ran: said (prepare, resume: an error - the run went on whole)
+        if nested_call == 0:
+            r = self._decoupled_not_met(ctx_tasks, con)
+            if self.cm.catch_error(r): return r
 
         # !!! Exit from this function
         return result
@@ -2827,6 +2884,109 @@ class Category(InitCategory):
     ###########################################################################################
     # Finalize run
 
+    ###########################################################################################
+    # THE DECOUPLED RUN: a person runs one cmd step of a call by hand, between cMeta's steps before and after it.
+    # --cmd_prepare[=<step>] writes _run_before / _run_after / _run_state.json at that step (the task cmd) and the
+    # call stops there; --cmd_resume[=<step>] is the same call again: the steps before come from their caches, that
+    # step takes what _run_before left (_run_rc.txt, its outputs) and the call goes on; --cmd_shell[=<step>|all] opens
+    # a shell instead of the step's command(s) and goes on when it exits. <step> is the storage key of a cmd step; by
+    # default the one the outermost task names (decoupled_step: in its _desc.yaml). The words are control words:
+    # they never enter a cache's identity, so nothing is rebuilt.
+
+    DECOUPLED_WORDS = (('cmd_prepare', 'prepare'), ('cmd_resume', 'resume'), ('cmd_shell', 'shell'))
+
+    def _decoupled_request(self, ctx_tasks, params, cdesc, task_name, quiet, inside_cli):
+        """The outermost task: the decoupled mode of this call into ctx['tasks']['decoupled'] (mode, step, the command
+        line that _run_after repeats), or nothing."""
+        ctx_tasks.pop('decoupled', None)
+
+        modes = []
+        for word, mode in self.DECOUPLED_WORDS:
+            v = params.get(word)
+            if v is None or v is False or str(v).strip().lower() in ('', 'no', 'false', 'off', '0'):
+                continue
+            modes.append((word, mode, v))
+
+        if not modes:
+            return {'return': 0}
+
+        if len(modes) > 1:
+            return self.cm.error('--' + ', --'.join(m[0] for m in modes) + ': one of them at a time')
+
+        word, mode, v = modes[0]
+
+        step = '' if v is True or str(v).strip().lower() in ('true', 'yes', 'on', '1') else str(v).strip()
+        if not step:
+            step = str(cdesc.get('decoupled_step') or '').strip()
+        if not step:
+            return self.cm.error(f'--{word}: the task "{task_name}" names no step for it (decoupled_step: in its _desc.yaml) - '
+                                 f'give the storage key of one of its cmd steps: --{word}=<storage key> (-v shows the TASK '
+                                 f'lines of a run)')
+
+        if step == 'all' and mode != 'shell':
+            return self.cm.error(f'--{word}=all: only --cmd_shell takes "all" (a shell at every cmd step)')
+
+        if mode == 'shell' and quiet:
+            return self.cm.error('--cmd_shell opens a shell for a person to use: it does not go with -q (a quiet run)')
+
+        # The command line of this call, as typed, with the word of the mode turned into --cmd_resume: what
+        # _run_after runs (a call from Python has none - _run_after then says to call again with cmd_resume)
+        line = None
+        if inside_cli and sys.argv:
+            prog = sys.argv[0]
+            full = ''
+            if os.path.isfile(prog):
+                full = os.path.abspath(prog)
+            elif os.path.isfile(prog + '.exe'):
+                full = os.path.abspath(prog + '.exe')
+            else:
+                import shutil
+                full = shutil.which(prog) or ''
+            if full:
+                line = [sys.executable, full] if full.lower().endswith('.py') else [full]
+                for a in sys.argv[1:]:
+                    w = a.split('=', 1)[0]
+                    if w in ('--cmd_prepare', '--cmd_shell'):
+                        a = '--cmd_resume' + (('=' + a.split('=', 1)[1]) if '=' in a else '')
+                    line.append(a)
+
+        ctx_tasks['decoupled'] = {'mode': mode, 'step': step.replace('.', '-'), 'command_line': line,
+                                  'command_dir': os.getcwd()}
+
+        return {'return': 0}
+
+    @staticmethod
+    def _decoupled_stopped(ctx_tasks):
+        """True when a step of this call was prepared (--cmd_prepare) and the call stops."""
+        d = ctx_tasks.get('decoupled')
+        return isinstance(d, dict) and bool(d.get('stopped'))
+
+    @staticmethod
+    def _decoupled_say(prepared, con):
+        """The outermost task, after --cmd_prepare: what to run, where."""
+        if not con or not prepared:
+            return
+        print('')
+        print(f'cMeta info: the step "{prepared.get("step")}" is prepared and NOT run, in {prepared.get("folder")}:')
+        print(f'cMeta info:   1. run it there, without cMeta (change it, add a tool, debug):  {prepared.get("before")}')
+        print(f'cMeta info:   2. then let cMeta finish the run (outputs, checks, records):      {prepared.get("after")}')
+        print(f'cMeta info:      (the same command with --cmd_resume; the state of the step: {prepared.get("state")})')
+
+    @staticmethod
+    def _decoupled_not_met(ctx_tasks, con):
+        """The end of the outermost task: the step of --cmd_prepare / --cmd_resume / --cmd_shell never ran."""
+        d = ctx_tasks.get('decoupled')
+        if not isinstance(d, dict) or d.get('stopped') or d.get('done'):
+            return {'return': 0}
+        keys = ', '.join(sorted(str(k) for k in (ctx_tasks.get('storage_keys') or {})))
+        what = f'no cmd step "{d.get("step")}" ran in this call (its storage keys: {keys})'
+        if d.get('mode') == 'shell':
+            if con:
+                print(f'cMeta warning: --cmd_shell: {what}: no shell was opened')
+            return {'return': 0}
+        return {'return': 1, 'error': f'--cmd_{d.get("mode")}: {what}: the call ran as usual and nothing was '
+                                      + ('prepared' if d.get('mode') == 'prepare' else 'resumed')}
+
     def _finish_run(
                    self,
                    ctx = {},
@@ -3313,6 +3473,10 @@ class Category(InitCategory):
             ctx_tasks['local'] = local
 
         for sub_task_desc in copy.deepcopy(desc):
+            # A step of this call was prepared (--cmd_prepare): the steps after it do not run
+            if self._decoupled_stopped(ctx_tasks):
+                break
+
             if type(sub_task_desc) != dict:
                 return self.cm.error(f'sub-task is not "dict" in task "{task_artifact_alias}" in "{__file__}" ({sub_task_desc})')
 
