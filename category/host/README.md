@@ -270,8 +270,16 @@ access:
                                # own ssh command (its key, user, port, options) becomes the ProxyCommand; the address
                                # is resolved there; status = the jump's status, then a login through it. Checked with
                                # status, run and probe (Grid'5000, 2026-12-06); push and sync build their ssh from
-                               # the same parts, not yet tried through a jump. One level (a jump host has no jump of
-                               # its own), and no path with spaces in the jump's command
+                               # the same parts. No path with spaces in the jump's command.
+                               # A CHAIN (2026-12-27): the jump host may have a jump of its own (a bastion on the
+                               # internet -> a machine of an office network -> the host), up to 8 of them, no loop.
+                               # cMeta writes them into an ssh config file of this machine (state::local:host-jump-
+                               # chains, <last jump host>.<batch|interactive>.ssh_config, made again from the records
+                               # at every use), each opening the one before it from that file - nothing nested in
+                               # quotes, so cmd.exe runs it too. A jump host's options there are -o Key=Value (and
+                               # -4 -6 -A -C) only; its gate runs before the ssh that opens it. Status goes hop by
+                               # hop (the first one's banner, a login on each one after it). Checked with status, run,
+                               # an interactive ssh and push through two jump hosts from Windows (2026-12-27)
   share: auto                  # ONE approved connection for every command (2026-12-26), optional: a gateway that asks for
                                # an approval at every login (a link to open in a browser) - "cx host connect <host>" in a
                                # window of its own opens it (approve there, keep the window open; --check, --stop), then

@@ -371,6 +371,8 @@ ARCHIVE_DIR_BEFORE = 'cmeta_backup'
 ARCHIVE_STATE = 'local:host-archives'
 GATE_STATE = 'local:host-gate'     # the starts of the new connections through each jump host with a gate (files/gate.py)
 GATE_MAX_WAIT = 300               # seconds a connection waits at most for its gate (access: gate: max_wait:)
+CHAIN_STATE = 'local:host-jump-chains'   # the ssh config file of each chain of jump hosts (_chain_command)
+MAX_JUMP_CHAIN = 8                # jump hosts at most in one chain
 WAIT_EVERY = 30                   # cx host wait: seconds between two tries of the condition on the host
 WAIT_TIMEOUT = 3600               # cx host wait: seconds at most
 WAIT_RETRIES = 5                  # cx host wait: lost connections in a row before it gives up
@@ -8026,6 +8028,12 @@ class Category(InitCategory):
                 r = self._get_host(ctx, self._ref_alias(acc['jump']) or str(acc['jump']))
                 if r['return'] > 0:
                     return f'error: jump {acc["jump"]} - {r["error"]}'
+                if (r['host']['desc'].get('access') or {}).get('jump'):
+                    # a jump host with a jump of its own asks its own the same way (a chain): a loop would never
+                    # end, so the chain is checked first
+                    c = self._jump_chain(h)
+                    if c['return'] > 0:
+                        return f'error: {c["error"]}'
                 js = self._jump_status(ctx, r['host'], timeout, cmd_timeout)
                 if js != 'up':
                     return f'jump {r["host"]["alias"]} {js}'
@@ -8660,11 +8668,8 @@ class Category(InitCategory):
             print(f'{alias}: the shared connection ({way}) has ended (exit {rc})')
         return {'return': 0, 'open': False, 'way': way, 'exit': rc}
 
-    def _jump_command(self, jump, batch):
-        """
-        The option '"ProxyCommand=<the jump host's ssh> -W %h:%p <user@address>"' (after -o) for a host declared
-        with "access: jump: <host>" - an alias or a cRef of a host of type ssh that has no jump of its own.
-        """
+    def _jump_host(self, jump):
+        """The record of a jump host (access: jump: an alias or a cRef): found exactly once, of type ssh."""
         name = self._ref_alias(jump) or str(jump)
         r = self.cm.access({'category': 'host,' + self.cmeta['artifact'], 'command': 'find', 'arg1': name,
                             'base': True, 'con': False})
@@ -8674,9 +8679,44 @@ class Category(InitCategory):
         j = self._host_cache.get(name) or self._load_host(arts[0])
         if j['type'] != 'ssh':
             return self.cm.error(f'jump host "{name}" is of type {j["type"]}, not ssh')
+        return {'return': 0, 'host': j}
+
+    def _jump_chain(self, h):
+        """
+        The jump hosts between this machine and host h, the first one reached from here first: [j] for one jump host,
+        [j1, j2, ...] when a jump host has a jump of its own (a chain, 2026-12-27: a bastion, then a machine of an
+        office network behind it, then the host). A loop and more than MAX_JUMP_CHAIN jump hosts are refused.
+        """
+        hops, seen = [], [h['alias']]
+        jump = (h['desc'].get('access') or {}).get('jump')
+        while jump:
+            r = self._jump_host(jump)
+            if r['return'] > 0: return r
+            j = r['host']
+            if j['alias'] in seen:
+                return self.cm.error(f'jump host "{j["alias"]}": a loop of jump hosts ({" -> ".join(seen + [j["alias"]])})')
+            seen.append(j['alias'])
+            hops.insert(0, j)
+            if len(hops) > MAX_JUMP_CHAIN:
+                return self.cm.error(f'host "{h["alias"]}": more than {MAX_JUMP_CHAIN} jump hosts in a chain '
+                                     f'({" -> ".join(seen)})')
+            jump = (j['desc'].get('access') or {}).get('jump')
+        return {'return': 0, 'hops': hops}
+
+    def _jump_command(self, jump, batch):
+        """
+        The option '"ProxyCommand=<the jump host's ssh> -W %h:%p <user@address>"' (after -o) for a host declared
+        with "access: jump: <host>" - an alias or a cRef of a host of type ssh. A jump host with a jump of its own
+        (a chain of them): _chain_command.
+        """
+        r = self._jump_host(jump)
+        if r['return'] > 0: return r
+        j = r['host']
+        name = self._ref_alias(jump) or str(jump)
         if (j['desc'].get('access') or {}).get('jump'):
-            # its ProxyCommand would have to be quoted inside this one, which cmd.exe cannot do
-            return self.cm.error(f'jump host "{name}" has a jump of its own: a chain of jump hosts is not supported')
+            # its ProxyCommand would have to be quoted inside this one, which cmd.exe cannot do: the hops go into an
+            # ssh config file instead, each one opening the one before it from that file
+            return self._chain_command(j, batch)
         r = self._ssh_parts(j, batch=batch)
         if r['return'] > 0: return r
         if '"' in r['cmd']:
@@ -8691,6 +8731,184 @@ class Category(InitCategory):
             inner = f'{g["prefix"]} -- {inner}'
             return {'return': 0, 'option': f'"ProxyCommand={inner}"', 'wait': g['max_wait']}
         return {'return': 0, 'option': f'"ProxyCommand={inner}"', 'wait': 0}
+
+    def _chain_command(self, last, batch):
+        """
+        The option '"ProxyCommand=..."' for a host whose jump host has a jump of its own (a chain, 2026-12-27: a
+        bastion on the internet, then a machine of an office network behind it, then the host). One ProxyCommand
+        inside another would need quotes inside quotes, which cmd.exe cannot nest, so the jump hosts go into an ssh
+        config file of this machine (state artifact CHAIN_STATE, a file per last jump host and per kind of session),
+        made again from their records at every use:
+
+          Host cmeta-hop-<alias>   its address, user, port and key, BatchMode for a command, a ConnectTimeout that
+                                   counts the gates before it, the -o options of its record (_hop_options); each
+                                   one after the first: "ProxyCommand <ssh> -F <this file> -W %h:%p cmeta-hop-<the
+                                   jump host before it>"
+
+        and the host's own ssh opens the last one the same way. A jump host's gate (access: gate:) runs before the ssh
+        that opens it, as for one jump host. The paths in it - ssh, the file, a gate's - take no quotes (no spaces).
+        """
+        r = self._jump_chain(last)
+        if r['return'] > 0: return r
+        hops = r['hops'] + [last]
+        for j in hops:
+            # every jump host of a chain is an ssh of its own from the file: none goes through a shared connection
+            if self._shared(j):
+                return self.cm.error(f'jump host "{j["alias"]}": access: share and access: jump together are not supported')
+        if len(hops) > MAX_JUMP_CHAIN:
+            return self.cm.error(f'jump host "{last["alias"]}": more than {MAX_JUMP_CHAIN} jump hosts in a chain')
+        r = self._chain_dir()
+        if r['return'] > 0: return r
+        # forward slashes on Windows: ssh's own config reader and the programs it starts take them, and a line of the
+        # file then holds no backslash to be read as an escape
+        fwd = (lambda s: str(s).replace('\\', '/')) if os.name == 'nt' else str
+        exe = fwd(self._ssh_exe())
+        path = fwd(os.path.join(r['path'], f'{last["alias"]}.{"batch" if batch else "interactive"}.ssh_config'))
+        for part in (exe, path):
+            if any(c in part for c in ' "\''):
+                return self.cm.error(f'jump host "{last["alias"]}": a chain of jump hosts needs paths without spaces '
+                                     f'or quotes: {part}')
+
+        lines = [f'# The chain of jump hosts {" -> ".join(h["alias"] for h in hops)}: written by cx host (category host',
+                 '# of cmeta-aops) from their records at every use - change the records, not this file.']
+        before, waits = None, 0.0
+        for h in hops:
+            alias = h['alias']
+            if not re.match(r'^[A-Za-z0-9._-]+$', str(alias)):
+                return self.cm.error(f'jump host "{alias}": a chain of jump hosts needs aliases of letters, digits, '
+                                     f'".", "_" and "-"')
+            acc = h['desc'].get('access') or {}
+            name = 'cmeta-hop-' + alias
+            block = [f'Host {name}']
+            values = [('HostName', acc.get('address') or alias), ('User', acc.get('user')), ('Port', acc.get('port'))]
+            r = self._key_path(acc.get('key'))
+            if r['return'] > 0: return r
+            if r['path']:
+                values.append(('IdentityFile', fwd(r['path'])))
+            r = self._hop_options(h)
+            if r['return'] > 0: return r
+            # an ssh config takes the first value of a keyword: cMeta's own (key, BatchMode, timeout) before the record's
+            for key, value in values + [('IdentitiesOnly', 'yes' if any(k == 'IdentityFile' for k, _ in values) else None),
+                                        ('BatchMode', 'yes' if batch else None),
+                                        ('ConnectTimeout', int(float(acc.get('connect_timeout', DEFAULT_CONNECT_TIMEOUT)) + waits))] + r['lines']:
+                if value in (None, ''):
+                    continue
+                v = self._config_value(fwd(value))
+                if v is None:
+                    return self.cm.error(f'jump host "{alias}": {key} {value!r} cannot be written into an ssh config '
+                                         f'(a double quote or a line break)')
+                block.append(f'  {key} {v}')
+            if before:
+                block.append(f'  ProxyCommand {before}')
+            prefix = ''
+            gate = acc.get('gate')
+            if gate:
+                g = self._gate_prefix(alias, gate)
+                if g['return'] > 0: return g
+                prefix = fwd(g['prefix']) + ' -- '
+                waits += g['max_wait']
+            before = f'{prefix}{exe} -F {path} -W %h:%p {name}'
+            lines += [''] + block
+        r = self._write_if_changed(path, '\n'.join(lines) + '\n')
+        if r['return'] > 0: return r
+        return {'return': 0, 'option': f'"ProxyCommand={before}"', 'wait': waits, 'chain_file': path}
+
+    @staticmethod
+    def _config_value(value):
+        """A value for a line of an ssh config: as it is, in double quotes when it holds a space; None when it cannot be
+        written (a double quote, a line break)."""
+        s = str(value)
+        if any(c in s for c in '"\r\n'):
+            return None
+        return f'"{s}"' if (' ' in s or '\t' in s) else s
+
+    def _hop_options(self, j):
+        """
+        The options of a jump host's record (access: options) as (keyword, value) for its block in the ssh config of a
+        chain: -o Key=Value (-oKey=Value, -o "Key Value"), -4, -6, -A, -C. Any other word is refused with what to
+        write instead, and so is a ProxyCommand / ProxyJump of its own (the chain writes it) - never guessed.
+        """
+        alias = j['alias']
+        text = str((j['desc'].get('access') or {}).get('options') or '')
+        try:
+            # not POSIX words: a Windows path keeps its backslashes; quotes around a word are taken off below
+            words = shlex.split(text, posix=False)
+        except ValueError as e:
+            return self.cm.error(f'jump host "{alias}": its options cannot be read ({e}): {text}')
+        words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in '"\'' else w for w in words]
+        flags = {'-4': ('AddressFamily', 'inet'), '-6': ('AddressFamily', 'inet6'), '-A': ('ForwardAgent', 'yes'),
+                 '-C': ('Compression', 'yes')}
+        lines, i = [], 0
+        while i < len(words):
+            w = words[i]
+            if w in flags:
+                lines.append(flags[w])
+                i += 1
+                continue
+            if w == '-o' and i + 1 < len(words):
+                opt, i = words[i + 1], i + 2
+            elif w.startswith('-o') and len(w) > 2:
+                opt, i = w[2:], i + 1
+            else:
+                return self.cm.error(f'jump host "{alias}": the option "{w}" of its access: options cannot be written '
+                                     f'into the ssh config of a chain of jump hosts - write it as -o Key=Value')
+            key, sep, value = opt.partition('=')
+            if not sep:
+                key, _, value = opt.strip().partition(' ')
+            key, value = key.strip(), value.strip()
+            if not re.match(r'^[A-Za-z]+$', key) or not value:
+                return self.cm.error(f'jump host "{alias}": "-o {opt}" of its access: options is not Key=Value')
+            if key.lower() in ('proxycommand', 'proxyjump'):
+                return self.cm.error(f'jump host "{alias}": a {key} of its own in a chain of jump hosts - the chain '
+                                     f'writes it from access: jump')
+            lines.append((key, value))
+        return {'return': 0, 'lines': lines}
+
+    def _chain_dir(self):
+        """The folder of the ssh config files of the chains of jump hosts: the state artifact CHAIN_STATE, made once."""
+        if not getattr(self, '_chain_dir_path', None):
+            r = self.cm.access({'category': 'state,a1ed1ed7ca7043b6', 'command': 'get', 'arg1': CHAIN_STATE, 'con': False,
+                                'meta': {'desc': 'cx host: the ssh config file of each chain of jump hosts (<last jump '
+                                                 'host>.<batch|interactive>.ssh_config), made again from the host records',
+                                         'generator': {'method': 'script', 'script': 'cx host'}}})
+            if r.get('return', 1) > 0:
+                return self.cm.error(f'the state of the chains of jump hosts ({CHAIN_STATE}): {r.get("error")}')
+            self._chain_dir_path = r['artifact']['path']
+        return {'return': 0, 'path': self._chain_dir_path}
+
+    def _write_if_changed(self, path, text):
+        """
+        Write a file only when its content changes, whole or not at all (<path>.<pid>.new, then os.replace): another
+        cx process may read it at that moment. Readable by its owner only where the system has such modes. On
+        Windows a file that another process holds open is tried again for a few seconds.
+        """
+        try:
+            with open(path, encoding='utf-8', newline='') as f:
+                if f.read() == text:
+                    return {'return': 0}
+        except OSError:
+            pass
+        tmp = f'{path}.{os.getpid()}.new'
+        try:
+            with open(tmp, 'w', encoding='utf-8', newline='\n') as f:
+                f.write(text)
+            if os.name != 'nt':
+                os.chmod(tmp, 0o600)
+            for attempt in range(20):
+                try:
+                    os.replace(tmp, path)
+                    return {'return': 0}
+                except PermissionError:
+                    if os.name != 'nt' or attempt == 19:
+                        raise
+                    time.sleep(0.25)
+        except OSError as e:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            return self.cm.error(f'cannot write {path}: {e}')
+        return {'return': 0}
 
     def _gate_prefix(self, alias, gate):
         """

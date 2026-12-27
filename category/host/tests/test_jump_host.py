@@ -64,7 +64,8 @@ class JumpHost(unittest.TestCase):
         self.assertNotIn('ProxyCommand', r['options'])
 
     def test_what_cannot_be_a_jump_is_refused(self):
-        for jump, words in (('nowhere', 'not found'), ('wsl', 'not ssh'), ('site', 'a jump of its own')):
+        # a jump host with a jump of its own is a chain (test_jump_chain.py), no longer refused (2026-12-27)
+        for jump, words in (('nowhere', 'not found'), ('wsl', 'not ssh')):
             r = self.cat._jump_command(jump, True)
             self.assertEqual(r['return'], 1)
             self.assertIn(words, r['error'])

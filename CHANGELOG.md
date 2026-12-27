@@ -2,6 +2,16 @@
 
 All notable changes to cMeta AOps are documented here, newest first.
 
+## DEV VERSION (0.93.0.1)
+- **`cx host`: a chain of jump hosts.** A host's `access: jump` may now name a jump host that has a jump of its own (a
+  bastion on the internet, then a machine of an office network behind it, then the host), up to 8 of them; a loop is
+  refused. One ProxyCommand inside another would need quotes inside quotes, which cmd.exe cannot nest, so cMeta
+  writes the jump hosts into an ssh config file of the machine (the state artifact `local:host-jump-chains`, made
+  again from the records at every use), each one opening the one before it from that file, and the host's own ssh
+  opens the last one. Each jump host keeps its key, user, port, its `-o Key=Value` options (HostKeyAlias, ...) and
+  its gate. Status follows the chain hop by hop. One jump host works as before. `category/host/api/v1.py`
+  (`_jump_chain`, `_chain_command`, `_hop_options`), README, `tests/test_jump_chain.py` (8 tests, Windows and Linux).
+
 ## 0.93.0
 - **The test of `run-ai --send` on Windows reads the process of the run from the run's own marker.** In a virtual
   environment on Windows the python that a test starts is a launcher and the run is its child: the test compared
