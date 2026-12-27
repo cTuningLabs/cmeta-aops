@@ -175,13 +175,19 @@ def test_a_message_reaches_the_console_of_the_run(cm, plain, tmp_path, monkeypat
     p = subprocess.Popen([sys.executable, str(reader), str(project.log), str(got)], startupinfo=si,
                          creationflags=subprocess.CREATE_NEW_CONSOLE)
     try:
+        # the process that the run's marker names: the reader itself. In a virtual environment on Windows the
+        # python that Popen starts is a launcher and the reader is its child, so p.pid is not the reader's
+        marker, marked = project.log / '20261221-120000.running', None
         end = time.monotonic() + 20
-        while time.monotonic() < end and not (project.log / '20261221-120000.running').is_file():
-            time.sleep(0.1)
+        while time.monotonic() < end and marked is None:
+            try:
+                marked = json.loads(marker.read_text(encoding='utf-8'))['pid']
+            except (OSError, ValueError, KeyError):
+                time.sleep(0.1)
         monkeypatch.setenv('CMETA_AI_RUN', 'project=tmp::sender;conversation=c1;run=c1;harness=claude;host=here')
         r = send(cm, send='hello \u00e4 \u276f', to=project.uid)
         assert r['return'] == 0, r.get('error')
-        assert r['conversation'] == '20261221-120000' and r['pid'] == p.pid
+        assert r['conversation'] == '20261221-120000' and r['pid'] == marked
         p.wait(timeout=30)
         text = json.loads(got.read_text(encoding='utf-8'))
         assert '[a message from the AI session of tmp::sender (conversation c1, claude, on here), sent with cxt run-ai --send] hello \u00e4 \u276f' in text

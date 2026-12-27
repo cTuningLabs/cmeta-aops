@@ -3,6 +3,10 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.92.0.1)
+- **The test of `run-ai --send` on Windows reads the process of the run from the run's own marker.** In a virtual
+  environment on Windows the python that a test starts is a launcher and the run is its child: the test compared
+  the answer with the launcher and failed there, while the message reached the run. `tests/cmeta_aops_basic_tests/
+  test_run_ai_send.py`; nothing of the task changes.
 - **Three tests mended for macOS** (the code was right in each): `test_android_gradle_app.py` compares the APK folder
   as the same folder (a volume that does not tell capitals apart finds `Vulkan` for `vulkan`); `test_upgrade_os.py`
   runs the Jetson script's sed line with GNU sed (`sed` when it is GNU's, else `gsed`, else skipped: BSD sed reads
