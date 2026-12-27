@@ -133,3 +133,81 @@ def test_the_declared_routes():
     assert any(x["exclude"] == ">=23" for x in desc["latest_limits"])
     assert set(desc["install_cmd"]) == {"darwin"} and set(desc["install_cmd_version"]) == {"darwin"}
     assert "install_uses" not in desc
+
+
+###############################################################################################
+# --with.accept_eula=yes: the licences of cMeta's own SDK accepted on the user's word (2026-12-25)
+
+def sdk_tool(cli, ran, makes_licence = True):
+    """The tool with a stand-in for cMeta: its run() records the command and makes the licence file as sdkmanager
+    would (or not)."""
+    from types import SimpleNamespace
+    t = cli["CTool"].__new__(cli["CTool"])
+    t.cdesc = {"default_version": "22.0"}
+
+    def run(cmd, env = None, **kw):
+        ran.append((cmd, env))
+        root = cmd.split('"--sdk_root=')[1].split('"')[0]
+        if makes_licence:
+            os.makedirs(os.path.join(root, "licenses"), exist_ok = True)
+            open(os.path.join(root, "licenses", "android-sdk-license"), "w").write("\n0123abcd")
+        return {"return": 0, "stdout": "All SDK package licenses accepted", "stderr": ""}
+    t.cm = SimpleNamespace(error = lambda msg: {"return": 1, "error": msg},
+                           utils = SimpleNamespace(sys = SimpleNamespace(run = run),
+                                                   files = SimpleNamespace(quote_path = lambda p: '"%s"' % p)))
+    return t
+
+
+def ctx_of(tmp_path):
+    return {"control": {}, "tasks": {"global": {"host": {"os": {"uname": "linux"}},
+                                                "openjdk": {"path_bin": str(tmp_path / "jdk" / "bin")}}}}
+
+
+def test_the_licences_of_cmeta_own_sdk_are_accepted_on_the_word(cli, tmp_path):
+    entry = tmp_path / "cache" / "task--setup--sdk"
+    path_bin = entry / "content" / "cmdline-tools" / "latest" / "bin"
+    path_bin.mkdir(parents = True)
+    ran = []
+    t = sdk_tool(cli, ran)
+    result = {"path_bin": str(path_bin), "qpath": '"%s"' % (path_bin / "sdkmanager"), "path_cmeta_cache": str(entry)}
+
+    # without the word nothing is run
+    r = t.finish_dynamic_result(ctx_of(tmp_path), dict(result), {"with": {}})
+    assert r["return"] == 0 and ran == []
+
+    # with it: sdkmanager --licenses of the SDK root, answered from a file that is removed after, JAVA_HOME given
+    r = t.finish_dynamic_result(ctx_of(tmp_path), dict(result), {"with": {"accept_eula": "yes"}})
+    assert r["return"] == 0, r
+    cmd, env = ran[0]
+    assert '--licenses "--sdk_root=%s" < ' % (entry / "content") in cmd and env["JAVA_HOME"] == str(tmp_path / "jdk")
+    assert not (entry / "cmeta-accept-licenses.txt").exists()
+    assert (entry / "content" / "licenses" / "android-sdk-license").is_file()
+
+    # accepted once: nothing is run again
+    assert t.finish_dynamic_result(ctx_of(tmp_path), dict(result), {"with": {"accept_eula": True}})["return"] == 0
+    assert len(ran) == 1
+
+
+def test_an_sdk_of_the_machine_is_never_changed(cli, tmp_path):
+    entry = tmp_path / "cache" / "task--setup--sdk"
+    entry.mkdir(parents = True)
+    path_bin = tmp_path / "Android" / "Sdk" / "cmdline-tools" / "latest" / "bin"
+    path_bin.mkdir(parents = True)
+    ran = []
+    r = sdk_tool(cli, ran).finish_dynamic_result(ctx_of(tmp_path), {"path_bin": str(path_bin), "qpath": "sdkmanager",
+                                                                    "path_cmeta_cache": str(entry)},
+                                                 {"with": {"accept_eula": "yes"}})
+    assert r["return"] == 1 and "is not cMeta's own" in r["error"] and ran == []
+    assert not (tmp_path / "Android" / "Sdk" / "licenses").exists()
+    assert cli["own_sdk"](str(entry / "content"), str(entry)) and not cli["own_sdk"](str(tmp_path), str(entry))
+    assert not cli["own_sdk"]("", str(entry))
+
+
+def test_sdkmanager_that_accepts_nothing_is_an_error(cli, tmp_path):
+    entry = tmp_path / "e"
+    path_bin = entry / "content" / "cmdline-tools" / "latest" / "bin"
+    path_bin.mkdir(parents = True)
+    r = sdk_tool(cli, [], makes_licence = False).finish_dynamic_result(
+        ctx_of(tmp_path), {"path_bin": str(path_bin), "qpath": "sdkmanager", "path_cmeta_cache": str(entry)},
+        {"with": {"accept_eula": "yes"}})
+    assert r["return"] == 1 and "did not accept the licences" in r["error"]

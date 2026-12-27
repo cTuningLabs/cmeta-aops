@@ -29,8 +29,12 @@ uses:
 # the newer ones (compat). From NVIDIA's CUDA for Tegra App Note, section 7 "CUDA Upgrade Package for Jetson", tables 6
 # (JetPack 5.x) and 7 (JetPack 6.x), read 2026-12-06: 12.3 and 13+ are not for JetPack 5, 12.3, 12.7 and 13+ not for
 # JetPack 6. Seen: 12.2.2 + cuda_compat on a Jetson AGX Xavier with R35.4.1 (2026-12-06). A Jetson Linux
-# not named here stops an install with what to add.
+# not named here stops an install with what to add. R32 (JetPack 4.6.x, the original Jetson Nano, TX1, TX2, Xavier):
+# CUDA 10.2 of JetPack's apt repository and no upgrade package - "CUDA introduced an upgrade path starting with JetPack
+# SDK 5.0" (the App Note, read 2026-12-25); NVIDIA's archives start later than 10.2, so an install there names none.
+# Seen: nvcc 10.2.89 of R32.5.1 on a Jetson Nano (2026-12-25).
 tegra:
+  '32': {jetpack: '4', default: '10.2', compat: []}
   '35': {jetpack: '5', default: '11.4', compat: ['11.8', '12.0', '12.1', '12.2']}
   '36': {jetpack: '6', default: '12.2', compat: ['12.4', '12.5', '12.6', '12.8', '12.9']}
 

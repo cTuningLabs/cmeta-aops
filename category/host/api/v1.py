@@ -47,7 +47,7 @@ from cmeta.utils.names import parse_cmeta_name
 DESC_FILE = '_desc.yaml'
 STATE_FILE = 'state.yaml'
 
-TYPES = ('ssh', 'wsl', 'docker', 'adb', 'ios')
+TYPES = ('ssh', 'wsl', 'docker', 'adb', 'ios', 'usb')
 
 # An iOS device (type ios) is reached through a Mac (its "via": Xcode there) with devicectl: it runs no command of
 # its own, so cx host run says so; status and probe ask the Mac's "xcrun devicectl list devices"; programs reach it
@@ -103,9 +103,212 @@ def ios_state_of(devices, udid):
         return {k: v for k, v in state.items() if v != ''}
     return None
 
+
+# A USB device (type usb) - a development board, a debug probe, an accelerator stick - is reached through the machine
+# it is plugged into (its "via": one parent, or a list of candidate parents for a device that moves between machines)
+# and is known there by its USB vendor id and serial number (access: usb: vendor: '0483', serial: '...', product:
+# optional). It runs no command of its own, so cx host run says so; status and probe list the USB devices present on
+# the parent with the system's own command; programs reach it through their compute target.
+USB_LIST = {
+    # the device itself is USB\VID_xxxx&PID_yyyy\<serial>; the interfaces of a composite device (&MI_nn) and a device
+    # without a serial number carry ids that Windows made up
+    'windows': ("Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -like 'USB\\VID_*' } | "
+                "ForEach-Object { $_.InstanceId + '|' + $_.FriendlyName }"),
+
+    # one line <device folder>/<file>:<value> per file; a device without a serial number has no file "serial"
+    'linux': ('grep -sH . /sys/bus/usb/devices/*/idVendor /sys/bus/usb/devices/*/idProduct '
+              '/sys/bus/usb/devices/*/serial /sys/bus/usb/devices/*/product || true'),
+
+    # the IOUSB plane: one "+-o" line per device, its properties under it (the ids in decimal)
+    'darwin': 'ioreg -p IOUSB -l -w 0',
+}
+
+# the declared OS of a parent that was never probed (no kernel recorded) and is neither Windows nor macOS
+LINUX_OS_WORDS = ('linux', 'ubuntu', 'debian', 'fedora', 'centos', 'rhel', 'rocky', 'almalinux', 'opensuse', 'arch',
+                  'raspbian')
+
+
+def usb_devices_of(system, text):
+    """
+    The USB devices a parent lists (the output of USB_LIST[system]) as [{'vendor', 'product', 'serial', 'name'}]: the
+    ids as 4 lower-case hex digits, the serial number as the device reports it ('' when it has none), the name the
+    system shows ('' when none). Lines that are not a device (an interface, a hub's own entry without ids) are left out.
+    """
+    devices = []
+    text = str(text or '')
+
+    if system == 'windows':
+        for line in text.splitlines():
+            m = re.match(r'^USB\\VID_([0-9A-Fa-f]{4})&PID_([0-9A-Fa-f]{4})\\([^|\\]*)\|?(.*)$', line.strip())
+            if not m:
+                continue
+            serial = m.group(3).strip()
+            if '&' in serial:
+                serial = ''                 # no serial number: the id is Windows' own (5&2a3b4c&0&1)
+            devices.append({'vendor': m.group(1).lower(), 'product': m.group(2).lower(), 'serial': serial,
+                            'name': m.group(4).strip()})
+
+    elif system == 'linux':
+        found = {}
+        for line in text.splitlines():
+            m = re.match(r'^(/[^:]*)/(idVendor|idProduct|serial|product):(.*)$', line.strip())
+            if m:
+                found.setdefault(m.group(1), {})[m.group(2)] = m.group(3).strip()
+        for files in found.values():
+            vendor = files.get('idVendor', '').lower()
+            if not re.fullmatch(r'[0-9a-f]{4}', vendor):
+                continue
+            devices.append({'vendor': vendor, 'product': files.get('idProduct', '').lower(),
+                            'serial': files.get('serial', ''), 'name': files.get('product', '')})
+
+    elif system == 'darwin':
+        def text_of(rec, *keys):
+            for key in keys:
+                value = rec.get(key)
+                if value is not None:
+                    return value[1:-1] if len(value) >= 2 and value[0] == value[-1] == '"' else value
+            return ''
+
+        current = None
+        records = []
+        for line in text.splitlines():
+            m = re.match(r'^[\s|]*\+-o (.+?)(?:@[0-9A-Fa-f]+)?\s+<class ', line)
+            if m:
+                current = {'object': m.group(1).strip()}
+                records.append(current)
+                continue
+            m = re.match(r'^[\s|]*"(idVendor|idProduct|USB Serial Number|kUSBSerialNumberString|USB Product Name|'
+                         r'kUSBProductString)" = (.+)$', line)
+            if m and current is not None:
+                current.setdefault(m.group(1), m.group(2).strip())
+        for rec in records:
+            ids = []
+            for key in ('idVendor', 'idProduct'):
+                value = rec.get(key, '')
+                ids.append('%04x' % int(value) if value.isdigit() else '')
+            if not ids[0]:
+                continue
+            devices.append({'vendor': ids[0], 'product': ids[1],
+                            'serial': text_of(rec, 'USB Serial Number', 'kUSBSerialNumberString'),
+                            'name': text_of(rec, 'USB Product Name', 'kUSBProductString') or rec['object']})
+
+    return devices
+
+
+def usb_access_of(desc):
+    """
+    The declared identity of a usb host - access: usb: {vendor, serial, product} of its _desc.yaml - as
+    ({'vendor', 'product', 'serial'}, None) with the ids as 4 lower-case hex digits ('' = not declared), or
+    (None, why) when it cannot be read as it is meant: an id must be written quoted ('0483'), since YAML reads a bare
+    0x0483 or 1155 as a number and 0483 as text.
+    """
+    usb = ((desc or {}).get('access') or {}).get('usb')
+    if not isinstance(usb, dict):
+        return None, "no access: usb: declared (vendor: '<4 hex digits>', serial: '<its serial number>')"
+    out = {}
+    for key in ('vendor', 'product'):
+        value = usb.get(key)
+        if value is None or value == '':
+            out[key] = ''
+            continue
+        s, why = usb_id_of(value)
+        if s is None:
+            return None, f'access: usb: {key}: {why}'
+        out[key] = s
+    if not out['vendor']:
+        return None, "no USB vendor id declared (access: usb: vendor: '<4 hex digits>')"
+    serial = usb.get('serial')
+    if serial is not None and not isinstance(serial, str):
+        return None, f"access: usb: serial: {serial} must be written quoted: a bare number loses its leading zeros"
+    out['serial'] = str(serial or '').strip()
+
+    # serial: none - the device reports no serial number (an accelerator stick): the device with its ids is it, so the
+    # product id is needed too (a vendor makes many devices: Google's 18d1 is a phone as well)
+    if out['serial'].lower() == 'none':
+        if not out['product']:
+            return None, ("access: usb: serial: none needs the product id too (product: '<4 hex digits>'): without a "
+                          "serial number only the ids say which device it is")
+        out['serial'] = ''
+        out['no_serial'] = True
+
+    # also: the other ids the same device shows in another state - a boot loader before its firmware is loaded
+    also = usb.get('also')
+    if also is not None:
+        if not isinstance(also, list):
+            return None, "access: usb: also: must be a list of {vendor: '<4 hex digits>', product: '<4 hex digits>'}"
+        out['also'] = []
+        for i, entry in enumerate(also, 1):
+            if not isinstance(entry, dict):
+                return None, f"access: usb: also: entry {i} must be {{vendor: '<4 hex digits>', product: '<4 hex digits>'}}"
+            ids = {}
+            for key in ('vendor', 'product'):
+                s, why = usb_id_of(entry.get(key))
+                if s is None:
+                    return None, f'access: usb: also: entry {i}: {key}: {why}'
+                ids[key] = s
+            if entry.get('state'):
+                ids['state'] = str(entry['state'])
+            out['also'].append(ids)
+    return out, None
+
+
+def usb_id_of(value):
+    """A declared USB id as 4 lower-case hex digits: (id, None), or (None, why) - an id must be written quoted."""
+    if value is None or value == '':
+        return None, "missing ('<4 hex digits>')"
+    if not isinstance(value, str):
+        return None, f"{value} must be written quoted ('0483'): a bare number is read as decimal"
+    s = value.strip().lower()
+    if s.startswith('0x'):
+        s = s[2:]
+    if not re.fullmatch(r'[0-9a-f]{1,4}', s):
+        return None, f'"{value}" is not a USB id (4 hex digits)'
+    return s.zfill(4), None
+
+
+def usb_matches(devices, vendor, serial='', product=''):
+    """The devices of a list that are the declared one: its vendor id, its product id when declared, its serial number
+    when declared - ids and serial numbers compared without regard to case."""
+    vendor = str(vendor or '').lower()
+    product = str(product or '').lower()
+    serial = str(serial or '').strip().lower()
+    return [d for d in devices or []
+            if d.get('vendor') == vendor and (not product or d.get('product') == product)
+            and (not serial or str(d.get('serial') or '').strip().lower() == serial)]
+
+
+def usb_found(devices, usb):
+    """
+    The listed devices that are the declared one (usb as usb_access_of gives it): its ids and its serial number - any
+    serial when it has none (serial: none) - and the same for the other ids it shows in another state (also:). Each
+    found device says by which ids it was found: 'state' is '' for the declared ids, else the state of the also: entry
+    (its ids when it names no state).
+    """
+    serial = '' if usb.get('no_serial') else usb.get('serial', '')
+    found = [dict(d, state='') for d in usb_matches(devices, usb['vendor'], serial, usb.get('product', ''))]
+    for other in usb.get('also') or []:
+        state = other.get('state') or f'{other["vendor"]}:{other["product"]}'
+        found += [dict(d, state=state) for d in usb_matches(devices, other['vendor'], serial, other['product'])]
+    return found
+
+
+def usb_declared_text(usb):
+    """The declared device in a few words: 0483:<serial>, 18d1:9302 (no serial), or 0483:? when no serial is declared."""
+    if usb.get('no_serial'):
+        return f'{usb["vendor"]}:{usb["product"]} (no serial)'
+    return f'{usb["vendor"]}:{usb["serial"] or "?"}'
+
+
+def usb_text(device):
+    """A listed USB device in a few words: 0483:374b <serial>, or (no serial)."""
+    return f'{device.get("vendor")}:{device.get("product")} ' + (device.get('serial') or '(no serial)')
+
+
 DEFAULT_SSH_PORT = 22
 DEFAULT_CONNECT_TIMEOUT = 15     # seconds, ssh -o ConnectTimeout
 DEFAULT_STATUS_TIMEOUT = 3       # seconds, the TCP probe of "status"
+DEFAULT_PUBLIC_TIMEOUT = 10      # seconds a public URL of a server may take to answer, checked from this machine
+PUBLIC_SLOW_SECONDS = 3          # ... and an answer slower than this still "works", but is said slow
 DEFAULT_STATUS_CMD_TIMEOUT = 20  # seconds, a "status" check that runs a command (adb devices, docker inspect, wsl -l)
 DEFAULT_PROBE_TIMEOUT = 120      # seconds, the whole probe script
 RESTART_DOWN_WAIT = 120          # seconds a restarted ssh host without a boot stamp may stay "up" before it counts as back
@@ -1173,7 +1376,8 @@ MEMORY_BASE = 'memory-base'
 SYNC_RECORD = 'cmeta-sync.json'
 
 # Columns of the fleet table (list); DOCKER and PODMAN = the client versions the probe saw ("-" = not
-# installed, "(daemon down)" when the Docker client is there but no daemon answers)
+# installed, "(daemon down)" when the Docker client is there but no daemon answers, "(no access)" when the daemon's
+# socket is there and the login may not use it)
 LIST_COLUMNS = ['HOST', 'TYPE', 'MACHINE', 'STATUS', 'OS', 'SUDO', 'DOCKER', 'PODMAN', 'CMETA', 'AOPS', 'PYTHON', 'PROBED',
                 'SYNCED']
 
@@ -1347,6 +1551,18 @@ def screen_name(value, default='cx-host'):
     return name
 
 
+def account_name(value):
+    """The account of --as=<account>: '' when the flag is not given; a name a POSIX system takes for a user, and
+    nothing that a shell reads (it travels inside command lines)."""
+    if value is None or value is False:
+        return ''
+    name = '' if value is True else str(value).strip()
+    if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.-]{0,63}', name):
+        raise ValueError('--as takes the name of an account of the host (letters, digits, "_", "." or "-", starting with a '
+                         'letter or "_"): cx host ssh <host> --as=<account>')
+    return name
+
+
 # What a host runs to check the servers its projects declare (server: url): its ordinary Python, the standard
 # library alone, every server at once. A redirect is not followed and no proxy is used. A server that answers
 # over https with a certificate of its own names that certificate (server: ca: <file on the host>): the check
@@ -1479,6 +1695,7 @@ class Category(InitCategory):
         self._key_cache = {}
         self._host_cache = {}
         self._adb_batch = None        # {parent alias (None = here): (devices, reason)} while _status_all runs
+        self._usb_batch = None        # the same for the USB listing of a parent (usb hosts)
         self._jump_memo = None        # the status of each jump host, asked once while _status_all runs
         self._gate_dir = None         # the folder of the state artifact of the gates (GATE_STATE), found once
         self._adb_locks = {}
@@ -1495,8 +1712,8 @@ class Category(InitCategory):
         arg1=None,          # host alias, UID or wildcard (default: all)
         tags=None,          # only hosts with these tags (comma-separated, "-tag" excludes)
         machine=None,       # only the hosts of this machine (alias)
-        type=None,          # only this type: ssh, wsl, docker, adb
-        status=False,       # check liveness (a TCP probe per ssh host, wsl -l, docker inspect, adb devices)
+        type=None,          # only this type: ssh, wsl, docker, adb, ios, usb
+        status=False,       # check liveness (a TCP probe per ssh host, wsl -l, docker inspect, adb devices, a USB listing)
         active=False,       # like --status, and keep only the hosts that are up (or here)
         details=False,      # with --status: what each parent of a moving device answered, under the row
         d=False,            # same as --details
@@ -1530,9 +1747,11 @@ class Category(InitCategory):
 
         want_status = status or active
         if want_status:
+            public = threading.Thread(target=self._public_status_all, args=(hosts,), daemon=True)   # as in status
+            public.start()
             self._status_all(ctx, hosts)
             self._project_status_all(ctx, hosts)
-            self._public_status_all(hosts)
+            public.join()
             if active:
                 hosts = [h for h in hosts if h['status'] in ('up', 'here')]
 
@@ -1560,7 +1779,8 @@ class Category(InitCategory):
         machine=None,       # only the hosts of this machine
         type=None,          # only this type
         timeout=DEFAULT_STATUS_TIMEOUT,          # seconds per TCP probe (an ssh host)
-        cmd_timeout=DEFAULT_STATUS_CMD_TIMEOUT,  # seconds per check that runs a command (adb devices, docker inspect, wsl -l), ssh included
+        cmd_timeout=DEFAULT_STATUS_CMD_TIMEOUT,  # seconds per check that runs a command (adb devices, a USB listing, docker inspect, wsl -l), ssh included
+        public_timeout=DEFAULT_PUBLIC_TIMEOUT,   # seconds a public URL of a server may take to answer from here (a busy site answers in seconds)
         details=False,      # add the time every check took, and what each parent of a moving device answered
         d=False,            # same as --details
         project=None,      # check only this project's server below each selected host
@@ -1572,11 +1792,15 @@ class Category(InitCategory):
         "timeout" when a check did not answer within --cmd_timeout. A device that moves between machines
         is "up" with "via <parent>" in ADDRESS, or "down" when no parent sees it. One line per host;
         -d adds a TIME column and, under a moving device, what each parent answered and how long it took.
+        The public URLs of a project's server are checked from this machine, at the same time as the hosts: each
+        "works" or says why not ("timeout" when it did not answer within --public_timeout seconds), and one that
+        took more than 3 seconds says so beside it ("slow: 4.2 s").
 
             cx host status
             cx host status lab-laptop-ubuntu
             cx host status -d                      # the time every check took, and what each parent of a moving device said
             cx host status --cmd_timeout=120       # a thorough check of hosts that are slow to answer
+            cx host status --public_timeout=30     # wait longer for the public URLs of a site under load
 
         All hosts are checked at once, and so are the candidate parents of a moving device; the table
         appears when the slowest check answers or times out. A cold fleet (peers asleep, adb servers not
@@ -1592,9 +1816,14 @@ class Category(InitCategory):
         if made:
             hosts = [h for h in hosts if h['desc'].get('made_from')]
 
+        # the public URLs are checked from this machine and need nothing of the checks of the hosts: at the same time,
+        # so their longer limit adds no time to the whole check
+        public = threading.Thread(target=self._public_status_all, args=(hosts,), kwargs={'timeout': int(public_timeout)},
+                                  daemon=True)
+        public.start()
         self._status_all(ctx, hosts, timeout=int(timeout), cmd_timeout=int(cmd_timeout))
         self._project_status_all(ctx, hosts, timeout=int(timeout), cmd_timeout=int(cmd_timeout))
-        self._public_status_all(hosts, timeout=int(timeout))
+        public.join()
 
         # this machine's versions: a sync or an upgrade through cx host probes its host again afterwards, but none ever
         # runs on the machine that runs them - its saved probe went stale (the user, 2026-11-19: "only this laptop still
@@ -1685,7 +1914,11 @@ class Category(InitCategory):
                 st = self._read_yaml(os.path.join(h['path'], STATE_FILE))
                 h['state'] = st
             results[alias] = st
-            if con:
+            if con and h['type'] == 'usb':
+                u = st.get('usb') or {}
+                print(f'{alias:32} USB {usb_text(u)}  {u.get("name") or "-"}'
+                      + (f'  via {st["probed_via"]}' if st.get('probed_via') else '') + f'  ({time.monotonic() - t0:.1f}s)')
+            elif con:
                 repos = st.get('repos', {})
                 print(f'{alias:32} {st.get("os", "?"):28} cMeta {st.get("cmeta_version") or "-":9} '
                       f'aops {st.get("aops_version") or "-":8} python {st.get("cmeta_python") or "-":8} '
@@ -1696,12 +1929,17 @@ class Category(InitCategory):
     ############################################################
     def connect_(self, ctx, arg1=None, endpoint=None, serial=None, pair: bool = False,
                  pairing_endpoint=None, keepalive: bool = False, period=10, duration=0,
-                 timeout=15, instructions: bool = False):
-        """Connect an Android fleet host over Wi-Fi, optionally pair or keep reconnecting.
+                 timeout=15, instructions: bool = False, stop: bool = False, check: bool = False):
+        """Connect an Android fleet host over Wi-Fi, optionally pair or keep reconnecting; or open the one shared
+        connection of an ssh host whose record says "access: share" (a gateway that asks for an approval at every
+        login).
 
         cx host connect <watch> --pair       # adb asks for the watch PIN in this terminal
         cx host connect <watch> --endpoint=IP:port
         cx host connect <watch> --keepalive  # foreground loop; stop with Ctrl+C
+        cx host connect <ssh host>           # access: share - approve once, keep the window open
+        cx host connect <ssh host> --check   # is it open?
+        cx host connect <ssh host> --stop    # close it
 
         Runs on this host's declared local ADB controller. Pairing credentials stay with
         adb; observed device identity and connection endpoint live in the host state.
@@ -1710,7 +1948,9 @@ class Category(InitCategory):
         r = self._get_host(ctx, arg1)
         if self.cm.catch_error(r): return r
         h = r['host']
-        if h['type'] != 'adb': return self.cm.error('connect currently supports adb hosts')
+        if h['type'] == 'ssh' and self._shared(h):
+            return self._share_connect(h, stop=stop, check=check, con=ctx['control'].get('con', True))
+        if h['type'] != 'adb': return self.cm.error('connect supports adb hosts and ssh hosts with access: share')
         parents = h.get('via_list') or []
         if parents:
             local_parent = False
@@ -1752,6 +1992,7 @@ class Category(InitCategory):
         unparsed=None,      # the command as the words after "--" (cx host run <host> -- <command>)
         screen=None,        # keep the command in GNU Screen; bare: cx-host, or --screen=<name>
         screen_title=None,  # title of a new screen window (task delegation supplies its project)
+        **more,             # as: run it as another account of the host (--as=<account>); the login user becomes it
     ):
         """
         Run a command on a host (or on a selection of hosts), through its driver: locally when the host
@@ -1762,6 +2003,13 @@ class Category(InitCategory):
             cx host run --tags=ubuntu "uname -a"
             cx host run lab-thinkpad-ubuntu --script=check.sh
             cx host run lab-thinkpad-ubuntu "cx task run test-python" --interactive   # a terminal there: the command can ask
+            cx host run lab-server-ubuntu "id -un" --as=site-runner   # as another account there (the login user's sudo)
+
+        --as=<account>: the command (or the --script) runs as another account of the host, from that account's home.
+        An ssh host: the login user becomes it with sudo, as an administrator does by hand - without a terminal sudo
+        asks nothing (sudo -n): where it would ask for a password the command fails and says so; with --interactive
+        it may ask. A WSL distro and a container take the account themselves (wsl.exe --user, exec -u). Not with
+        --screen, --project or --raw.
 
         The command is passed through the local shell, then ssh, then the remote shell: keep it simple,
         and put anything with quotes of its own in a script (--script). After "--" the words are joined
@@ -1775,6 +2023,12 @@ class Category(InitCategory):
             screen = screen_name(screen)
         except ValueError as e:
             return self.cm.error(str(e))
+        try:
+            account = account_name(more.get('as'))
+        except ValueError as e:
+            return self.cm.error(str(e))
+        if account and (screen or project or raw):
+            return self.cm.error('--as is not taken together with --screen, --project or --raw')
         if screen:
             if capture or script or timeout or raw or bool(tags or machine or type or all):
                 return self.cm.error('--screen needs one interactive host, without --capture, --script, --timeout or --raw')
@@ -1822,12 +2076,20 @@ class Category(InitCategory):
         failed = 0
         for h in hosts:
             host_cmd = cmd
+            sudo_to = None
+            if account:
+                r = self._as_account(h, account, None if stdin_file else host_cmd, interactive=bool(interactive),
+                                     script=bool(stdin_file))
+                if self.cm.catch_error(r): return r
+                h, sudo_to = r['host'], r['sudo_to']
+                if not stdin_file:
+                    host_cmd = r['cmd']
             if screen:
                 r = self._screen_command(h, host_cmd, screen, screen_title, ctx['control'].get('quiet', False))
                 if self.cm.catch_error(r): return r
                 host_cmd = r['cmd']
             if stdin_file:
-                r = self._cmd_stdin(ctx, h, stdin_file)
+                r = self._cmd_stdin(ctx, h, stdin_file, account=sudo_to)
             else:
                 r = self._cmd_run(ctx, h, host_cmd, raw=raw, interactive=bool(interactive))
             if self.cm.catch_error(r): return r
@@ -1867,6 +2129,7 @@ class Category(InitCategory):
         forward=None,       # ssh -L: local ports to forward to the host, e.g. --forward=1455 or --forward=8080:80,5000
         dry_run=False,      # print the command instead of opening the shell
         screen=None,        # persistent GNU Screen shell: bare = cx-host, or --screen=<name>
+        **more,             # as: a shell of another account of the host (--as=<account>); the login user becomes it
     ):
         """
         Open an interactive shell on a host: ssh, wsl.exe -d, docker exec -it, adb shell.
@@ -1876,12 +2139,25 @@ class Category(InitCategory):
             cx host ssh lab-thinkpad-ubuntu --forward=1455   # a login page the host serves on localhost:1455 opens in this browser
             cx host ssh lab-thinkpad-ubuntu --screen         # create/reconnect cx-host; SSH may disconnect
             cx host ssh lab-thinkpad-ubuntu --screen=work    # a separate shell; exit ends its last window
+            cx host ssh lab-server-ubuntu --as=site-runner   # a login shell of ANOTHER account there
+
+        --as=<account>: the shell of another account of the host - one that nobody signs in to from outside (it has
+        no key and no password), as the account that runs a site. An ssh host: the host's login user becomes it with
+        "sudo -iu <account>", as an administrator does by hand (sudo asks for a password here when the host wants
+        one). A WSL distro and a container take the account themselves (wsl.exe --user, exec -u). Not with --screen.
         """
 
         con = ctx['control'].get('con', False)
 
         if not arg1:
             return self.cm.error('which host? cx host ssh <host>')
+
+        try:
+            account = account_name(more.get('as'))
+        except ValueError as e:
+            return self.cm.error(str(e))
+        if more.get('unparsed'):
+            return self.cm.error('cx host ssh takes no words after "--": cx host run <host> -- <command> runs a command')
 
         r = self._get_host(ctx, arg1)
         if self.cm.catch_error(r): return r
@@ -1891,6 +2167,8 @@ class Category(InitCategory):
             screen = screen_name(screen)
         except ValueError as e:
             return self.cm.error(str(e))
+        if account and screen:
+            return self.cm.error('--as and --screen are not taken together: cx host ssh <host> --as=<account>')
         cmd = None
         if screen:
             if not dry_run and not self._screen_terminal():
@@ -1898,6 +2176,11 @@ class Category(InitCategory):
             r = self._screen_command(h, None, screen, quiet=ctx['control'].get('quiet', False), x11=bool(x11))
             if self.cm.catch_error(r): return r
             cmd = r['cmd']
+
+        if account:
+            r = self._as_account(h, account, None, interactive=True)
+            if self.cm.catch_error(r): return r
+            h, cmd = r['host'], r['cmd']
 
         if x11 and os.name == 'nt' and not os.environ.get('DISPLAY'):
             # the Windows OpenSSH client forwards X11 only with DISPLAY set: the X server of the laptop (VcXsrv, X410)
@@ -1907,7 +2190,7 @@ class Category(InitCategory):
         r = self._cmd_run(ctx, h, cmd, interactive=True, x11=bool(x11), forwards=self._csv(forward))
         if self.cm.catch_error(r): return r
 
-        if r.get('here') and not screen:
+        if r.get('here') and not screen and not account:
             if con: print(f'{h["alias"]} is this machine - opening a local shell')
             cmd = 'cmd.exe' if os.name == 'nt' else os.environ.get('SHELL', '/bin/sh')
         else:
@@ -2294,6 +2577,9 @@ class Category(InitCategory):
                 local_cmd = r['cmd']
         elif t == 'ios':
             return self.cm.error(f'host "{alias}" is an iOS device: restart it from its own screen')
+        elif t == 'usb':
+            return self.cm.error(f'host "{alias}" is a USB device: it has no restart of its own - unplug it and plug it '
+                                 f'in again, or reset it through its compute target')
         else:
             return self.cm.error(f'unknown type "{t}"')
 
@@ -3425,6 +3711,9 @@ class Category(InitCategory):
             repository = arg2
             remote_path = to or (self._sync_repos_path(h, h['desc'].get('sync') or {})[0].rstrip('/') + '/' + os.path.basename(local))
 
+        r = self._posix_path_check(h, remote_path, '--to')
+        if r['return'] > 0: return r
+
         # a repository of secrets: only by name, only on purpose
         holds_secrets = bool(repository) and bool(self._repo_desc(local).get('secrets'))
         if holds_secrets and not (secrets and patterns):
@@ -3553,6 +3842,8 @@ class Category(InitCategory):
             extra.append('--dry-run')
 
         # "copy" of a remote file puts it into the local folder, of a remote folder its contents
+        r = self._posix_path_check(h, arg2, 'the remote path')
+        if r['return'] > 0: return r
         r = self._rclone(ctx, h, 'copy', local, arg2.replace('\\', '/'), whitelist=list(self._csv(files)),
                          extra=extra, con=con, verbose=verbose, from_remote=True)
         if self.cm.catch_error(r): return r
@@ -7091,10 +7382,13 @@ class Category(InitCategory):
             private = host == 'localhost' or host.endswith(('.local', '.localhost', '.internal'))
         return [] if private else [url]
 
-    def _public_status_all(self, hosts, timeout=DEFAULT_STATUS_TIMEOUT):
+    def _public_status_all(self, hosts, timeout=DEFAULT_PUBLIC_TIMEOUT, slow=PUBLIC_SLOW_SECONDS):
         """The public URLs of every project's server checked from this machine, all at once: "works" (HTTP 2xx or
         3xx, a redirect not followed - a sign-in page answers 303), "http <code>", "timeout", "unreachable". Kept in
-        h['public_status'] = {project: [{'url', 'status', 'http_status', 'checked_at'}]}.
+        h['public_status'] = {project: [{'url', 'status', 'http_status', 'checked_at', 'seconds'}]}: the seconds the
+        check took; 'slow': True beside "works" when that was more than `slow` seconds (a site that answers, but
+        late - a busy server, a front server waiting for a stuck backend); 'limit': the seconds waited, beside
+        "timeout". The status words are those of before, for every reader of them.
 
         A server whose public address answers otherwise when all is well says so (server: public_expected_status,
         one status or a list, as expected_status is for the check on the host): a site behind a sign-in proxy
@@ -7124,6 +7418,7 @@ class Category(InitCategory):
         def check(job):
             h, name, url, expected = job
             result = {'url': url, 'checked_at': datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds')}
+            started = time.monotonic()
             try:
                 request = urllib.request.Request(url, headers={'User-Agent': 'cmeta-host-status'})
                 try:
@@ -7137,6 +7432,11 @@ class Category(InitCategory):
                 reason = getattr(error, 'reason', error)
                 timed_out = isinstance(reason, (TimeoutError, socket.timeout)) or 'timed out' in str(error).lower()
                 result['status'] = 'timeout' if timed_out else 'unreachable'
+                if timed_out:
+                    result['limit'] = timeout
+            result['seconds'] = round(time.monotonic() - started, 1)
+            if result['status'] == 'works' and result['seconds'] > slow:
+                result['slow'] = True
             return job, result
 
         if jobs:
@@ -7172,7 +7472,12 @@ class Category(InitCategory):
                             'python': '', 'probed': ''}
                     if 'ADDRESS' in columns:
                         prow['address'] = pub['url']
-                        prow['extra'] = f'(HTTP {pub["http_status"]})' if pub.get('http_status') else ''
+                        said = [f'HTTP {pub["http_status"]}'] if pub.get('http_status') else []
+                        if pub.get('slow'):
+                            said.append(f'slow: {pub.get("seconds")} s')
+                        if pub.get('limit'):
+                            said.append(f'no answer within {pub["limit"]} s')
+                        prow['extra'] = f'({", ".join(said)})' if said else ''
                     else:
                         prow['extra'] = pub['url']
                     rows.append(prow)
@@ -7377,7 +7682,8 @@ class Category(InitCategory):
         """
         For a host declared with several parents (via: [a, b, c] - a phone or a tablet plugged into
         whichever machine is at hand): the parent that reaches it now. Every candidate is asked at once
-        (a parent that is up runs "adb devices"; a cold fleet then costs the slowest parent, not the sum);
+        (a parent that is up runs "adb devices", or lists its USB devices for a usb host; a cold fleet then
+        costs the slowest parent, not the sum);
         among the parents that list the host's serial the one recorded in state.yaml (via_now) wins, then
         the declared order: h['via'] points at it and state.yaml remembers it (via_now, via_seen_at).
         Runs once per process; h['via_seen'] says whether any parent sees the device, h['via_tried'] what
@@ -7392,6 +7698,7 @@ class Category(InitCategory):
             cands.remove(now)
             cands.insert(0, now)
         serial = str((h['desc'].get('access') or {}).get('serial') or '')
+        usb, usb_why = usb_access_of(h['desc']) if h['type'] == 'usb' else (None, None)
 
         # The parent artifacts first, one after the other (the index is not asked from several threads)
         parents = []
@@ -7409,6 +7716,18 @@ class Category(InitCategory):
                 ps = self._status(ctx, parent, timeout, cmd_timeout)
                 if ps != 'up':
                     return alias, None, f'{alias} {ps}', time.monotonic() - t0
+            if h['type'] == 'usb':
+                # the parent's USB listing: the declared device is plugged into it, or not (without a serial number
+                # any device of the declared vendor and product counts, as any device does for adb)
+                if usb is None:
+                    return alias, None, f'{alias}: {usb_why}', time.monotonic() - t0
+                devices, reason = self._usb_devices(ctx, parent, cmd_timeout)
+                dt = time.monotonic() - t0
+                if devices is None:
+                    return alias, None, f'{alias}: {reason}', dt
+                if usb_found(devices, usb):
+                    return alias, devices, f'{alias}: connected', dt
+                return alias, None, f'{alias}: not connected', dt
             if h['type'] != 'adb':
                 return alias, {}, f'{alias}: up', time.monotonic() - t0        # another type with several parents: up is enough
             devices, reason = self._adb_devices(ctx, parent, cmd_timeout)
@@ -7432,7 +7751,7 @@ class Category(InitCategory):
             if devices is not None and seen_on is None:
                 seen_on = alias
                 if devices:
-                    h['adb_devices'] = devices
+                    h['usb_devices' if h['type'] == 'usb' else 'adb_devices'] = devices
         h['via_tried'] = tried
         h['via_seen'] = seen_on is not None
         if seen_on is not None:
@@ -7505,6 +7824,72 @@ class Category(InitCategory):
             if len(parts) >= 2:
                 out[parts[0]] = parts[1]
         return out, 'ok'
+
+    def _usb_system(self, parent):
+        """
+        Which listing of USB_LIST a parent (None = this machine) gives: this machine's own system; for another host
+        its shell (PowerShell or cmd: Windows), then the kernel its last probe recorded (uname -s), then its declared
+        os. None when none of these says it - nothing is listed on a guess.
+        """
+        if parent is None:
+            return {'Windows': 'windows', 'Linux': 'linux', 'Darwin': 'darwin'}.get(platform.system())
+        if self._shell(parent).strip() in ('powershell', 'pwsh', 'cmd'):
+            return 'windows'
+        kernel = str((parent.get('state') or {}).get('kernel') or '').split()
+        if kernel and kernel[0].lower() in ('linux', 'darwin'):
+            return kernel[0].lower()
+        declared = str((parent.get('desc') or {}).get('os') or '').strip().lower()
+        if declared == 'windows':
+            return 'windows'
+        if declared in ('macos', 'darwin'):
+            return 'darwin'
+        if declared in LINUX_OS_WORDS:
+            return 'linux'
+        return None
+
+    def _usb_devices(self, ctx, parent, timeout=DEFAULT_STATUS_CMD_TIMEOUT):
+        """
+        ([{vendor, product, serial, name}] the USB devices present on a parent (None = this machine), reason): the
+        list is None when the listing did not answer, and the reason says why. During a status of several hosts
+        (_status_all) a parent is listed once, as _adb_devices does: the boards plugged into one machine share it.
+        """
+        batch = getattr(self, '_usb_batch', None)
+        if batch is None:
+            return self._usb_devices_now(ctx, parent, timeout)
+        key = parent['alias'] if parent is not None else None
+        with self._adb_lock:
+            lock = self._adb_locks.setdefault(('usb', key), threading.Lock())
+        with lock:
+            if key not in batch:
+                batch[key] = self._usb_devices_now(ctx, parent, timeout)
+            return batch[key]
+
+    def _usb_devices_now(self, ctx, parent, timeout=DEFAULT_STATUS_CMD_TIMEOUT):
+        """One USB listing of the parent, now (see _usb_devices)."""
+        where = f' on {parent["alias"]}' if parent is not None else ''
+        system = self._usb_system(parent)
+        if system is None:
+            if parent is None:
+                return None, f'no USB listing for this system ({platform.system()})'
+            return None, (f'the system of {parent["alias"]} is not known - probe it (cx host probe {parent["alias"]}) '
+                          f'or declare its os')
+        code = USB_LIST[system]
+        if parent is None:
+            cmd = self._powershell_command('powershell', code) if system == 'windows' else code
+        else:
+            if system == 'windows' and self._shell(parent).strip() == 'cmd':
+                code = self._powershell_command('powershell', code)
+            r = self._cmd_run(ctx, parent, code)
+            if r['return'] > 0:
+                return None, f'USB listing not available{where}: {r["error"]}'
+            cmd = r['cmd']
+        rr = self._run_quick(cmd, timeout)
+        if rr.get('timeout'):
+            return None, f'timeout: no answer in {int(timeout)}s{where}'
+        if rr.get('returncode', 1) != 0:
+            err = [x.strip() for x in (rr.get('stderr', '') or '').splitlines() if x.strip()]
+            return None, f'USB listing failed{where}' + (f': {err[-1][:200]}' if err else '')
+        return usb_devices_of(system, rr.get('stdout', '')), 'ok'
 
     @staticmethod
     def _run_quick(cmd, timeout, decode=None, flags=0):
@@ -7603,12 +7988,14 @@ class Category(InitCategory):
         if not hosts:
             return
         self._adb_batch = {}          # one "adb devices" per parent for this status, shared by the moving devices
+        self._usb_batch = {}          # one USB listing per parent, shared by the boards plugged into it
         self._jump_memo = {'lock': threading.Lock(), 'slots': {}}
         try:
             with ThreadPoolExecutor(max_workers=min(16, len(hosts))) as ex:
                 list(ex.map(one, hosts))
         finally:
             self._adb_batch = None
+            self._usb_batch = None
             self._jump_memo = None
 
     @staticmethod
@@ -7653,8 +8040,14 @@ class Category(InitCategory):
                 status = self._status_through_ssh(ctx, h, cmd_timeout)
             return status
 
+        usb = None
+        if t == 'usb':
+            usb, why = usb_access_of(h['desc'])
+            if usb is None:
+                return 'error: ' + why
+
         parent = None
-        if len(h.get('via_list') or []) > 1 and t == 'adb':
+        if len(h.get('via_list') or []) > 1 and t in ('adb', 'usb'):
             # a device that moves: the parent that sees it now; what each parent answered is kept for
             # the result and for -v (h['parents']), the table says only up / down
             self._resolve_via(ctx, h, timeout, cmd_timeout)
@@ -7752,6 +8145,26 @@ class Category(InitCategory):
             if state is None:
                 return 'down (not paired with ' + (h['via'] if parent is not None else 'this Mac') + ')'
             return 'up' if state.startswith('connected') else f'down ({state})'
+
+        if t == 'usb':
+            # the machine it is plugged into lists its USB devices: the declared one is there, or not
+            devices = h.pop('usb_devices', None)            # what _resolve_via already saw on the parent
+            if devices is None:
+                devices, reason = self._usb_devices(ctx, parent, cmd_timeout)
+                if devices is None:
+                    return reason if reason.startswith('timeout') else 'error: ' + reason
+            if usb['serial']:
+                return 'up' if usb_found(devices, usb) else 'down'
+            if usb.get('no_serial'):
+                # a device without a serial number is up when one device with its ids is plugged in; two cannot be
+                # told apart, so neither is said up
+                found = usb_found(devices, usb)
+                if len(found) > 1:
+                    return f'several connected, no serial tells them apart ({", ".join(usb_text(d) for d in found)})'
+                return 'up' if found else 'down'
+            # without a serial number any device of that vendor (and product) would do - say so instead of "up"
+            connected = usb_matches(devices, usb['vendor'], '', usb['product'])
+            return f'no serial declared (connected: {", ".join(usb_text(d) for d in connected)})' if connected else 'down'
 
         return f'unknown type "{t}"'
 
@@ -7939,6 +8352,9 @@ class Category(InitCategory):
     def _ssh_parts(self, h, batch=True, tty=False, x11=False, forwards=None):
         """target 'user@address', the option string, and the full 'ssh <options> target' prefix."""
         acc = h['desc'].get('access') or {}
+        if self._shared(h):
+            # one approved connection for every command (access: share): never a login of its own
+            return self._share_parts(h, batch=batch, tty=tty, x11=x11, forwards=forwards)
         addr = acc.get('address') or h['alias']
         user = acc.get('user')
         target = f'{user}@{addr}' if user else str(addr)
@@ -7989,6 +8405,260 @@ class Category(InitCategory):
         options = ' '.join(opts)
         return {'return': 0, 'target': target, 'options': options,
                 'cmd': f'{q(self._ssh_exe())} {options} {q(target)}'.strip()}
+
+    ############################################################
+    # access: share - one approved connection for every command (2026-12-26). A gateway that asks for an approval at
+    # every login (Warpgate: a link to open in a browser, then Enter) would ask for it at every command cMeta runs. The
+    # person opens the connection once - "cx host connect <host>" in a window of its own, approved there - and every
+    # ssh of cMeta to that host then goes through it; none logs in by itself (it fails at once while the connection
+    # is not open). How the connection is shared, by one setting:
+    #   ssh    the system's ssh (ControlMaster): Linux, macOS, this machine being a WSL distro
+    #   wsl    Windows: the ssh of a WSL distro ("share: wsl:<distro>", else WSL's own default distro). Windows' own
+    #          ssh cannot share a connection, and Git's opens one but cannot pass a command through it on Windows
+    #          ("mux_client_request_session: read from master failed", 2026-12-26: no descriptor passing there)
+    #   plink  Windows without WSL: PuTTY's plink -share (a named pipe of Windows)
+    #   auto   (or yes) ssh on Linux / macOS; on Windows wsl when a distro is installed, else plink when it is found
+    SHARE_WAYS = ('auto', 'ssh', 'wsl', 'plink')
+
+    @staticmethod
+    def _shared(h):
+        """Whether a host's record asks for one shared connection (access: share, not no / false)."""
+        s = (h.get('desc', {}).get('access') or {}).get('share')
+        return s not in (None, False, '', 'no', 'false', 'none')
+
+    def _wsl_distros(self):
+        """The WSL distros of this machine (wsl.exe -l -q, its UTF-16 text), once a process; [] without WSL."""
+        if getattr(self, '_wsl_distros_memo', None) is None:
+            names = []
+            exe = shutil.which('wsl.exe') if os.name == 'nt' else None
+            if exe:
+                try:
+                    p = subprocess.run([exe, '-l', '-q'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                       stdin=subprocess.DEVNULL, timeout=30)
+                    raw = p.stdout
+                    text = raw.decode('utf-16-le', 'replace') if b'\x00' in raw else raw.decode('utf-8', 'replace')
+                    names = [n.strip().strip('\x00') for n in text.splitlines() if n.strip().strip('\x00')] if p.returncode == 0 else []
+                except (OSError, subprocess.TimeoutExpired):
+                    names = []
+            self._wsl_distros_memo = names
+        return self._wsl_distros_memo
+
+    @staticmethod
+    def _plink_exe():
+        """PuTTY's plink: on the PATH, else where PuTTY's own installer puts it; None when it is not here."""
+        p = shutil.which('plink')
+        if p:
+            return p
+        for root in (os.environ.get('ProgramFiles'), os.environ.get('ProgramFiles(x86)')):
+            if root and os.path.isfile(os.path.join(root, 'PuTTY', 'plink.exe')):
+                return os.path.join(root, 'PuTTY', 'plink.exe')
+        return None
+
+    def _share_way(self, h):
+        """How a shared host's connection is shared on this machine -> {return, way, distro, exe (a list)}."""
+        acc = h['desc'].get('access') or {}
+        s = acc.get('share')
+        s = 'auto' if s is True else str(s).strip()
+        way, _, distro = s.partition(':')
+        way = way.strip().lower()
+        distro = distro.strip()
+        if way in ('yes', 'true'):
+            way = 'auto'
+        if way not in self.SHARE_WAYS:
+            return self.cm.error(f'host "{h["alias"]}": access: share: {s} - one of {", ".join(self.SHARE_WAYS)}, '
+                                 f'wsl:<distro> or no')
+        if acc.get('jump'):
+            return self.cm.error(f'host "{h["alias"]}": access: share and access: jump together are not supported')
+        if way == 'auto':
+            if os.name != 'nt':
+                way = 'ssh'
+            elif self._wsl_distros():
+                way = 'wsl'
+            elif self._plink_exe():
+                way = 'plink'
+            else:
+                return self.cm.error(f'host "{h["alias"]}": its connection is shared (access: share), and this Windows '
+                                     f'machine has neither a WSL distro nor PuTTY\'s plink to share one with - Windows\' '
+                                     f'own ssh cannot; install one of them (wsl --install, or PuTTY)')
+        if way == 'ssh':
+            if os.name == 'nt':
+                return self.cm.error(f'host "{h["alias"]}": access: share: ssh - Windows\' own ssh cannot share a '
+                                     f'connection; share: wsl (or wsl:<distro>) or plink, or auto')
+            return {'return': 0, 'way': 'ssh', 'distro': '', 'exe': ['ssh']}
+        if way == 'wsl':
+            if os.name != 'nt':
+                return self.cm.error(f'host "{h["alias"]}": access: share: wsl is for Windows; share: ssh or auto here')
+            have = self._wsl_distros()
+            if not have:
+                return self.cm.error(f'host "{h["alias"]}": access: share: wsl, but this machine has no WSL distro')
+            if distro and distro not in have:
+                return self.cm.error(f'host "{h["alias"]}": access: share: wsl:{distro} - no such WSL distro here '
+                                     f'({", ".join(have)})')
+            exe = ['wsl.exe'] + (['-d', distro] if distro else []) + ['--exec', 'ssh']
+            return {'return': 0, 'way': 'wsl', 'distro': distro, 'exe': exe}
+        p = self._plink_exe()
+        if not p:
+            return self.cm.error(f'host "{h["alias"]}": access: share: plink, but PuTTY\'s plink is not found here '
+                                 f'(neither on the PATH nor in PuTTY\'s own folder)')
+        return {'return': 0, 'way': 'plink', 'distro': '', 'exe': [p]}
+
+    @staticmethod
+    def _share_control(h, way):
+        """The control socket of a shared connection: in ~/.ssh (ssh), in the distro's /tmp (wsl) - named by the
+        host's UID, so that a rename of its alias keeps it; plink finds its own by user, address and port."""
+        name = 'cmeta-share-' + str(h.get('uid') or h['alias'])[:16]
+        if way == 'ssh':
+            return os.path.join(os.path.expanduser('~'), '.ssh', name)
+        return '/tmp/' + name
+
+    def _share_target(self, h, way):
+        """The login of a shared host: [user@]address for ssh / wsl; for plink the address and its -l / -P words."""
+        acc = h['desc'].get('access') or {}
+        addr = str(acc.get('address') or h['alias'])
+        user = acc.get('user')
+        if way == 'plink':
+            words = (['-P', str(acc['port'])] if acc.get('port') else []) + (['-l', str(user)] if user else [])
+            return words, addr
+        return (['-p', str(acc['port'])] if acc.get('port') else []), (f'{user}@{addr}' if user else addr)
+
+    def _share_open(self, h, w):
+        """Whether the shared connection of a host is open now (ssh -O check; plink -shareexists)."""
+        words, target = self._share_target(h, w['way'])
+        if w['way'] == 'plink':
+            cmd = w['exe'] + ['-shareexists', '-ssh'] + words + [target]
+        else:
+            cmd = w['exe'] + ['-S', self._share_control(h, w['way']), '-O', 'check'] + words + [target]
+        try:
+            p = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return p.returncode == 0
+
+    def _share_parts(self, h, batch=True, tty=False, x11=False, forwards=None):
+        """The parts of _ssh_parts for a shared host: its ssh (or plink) through the shared connection, and an error
+        at once when that connection is not open - checked once a process."""
+        w = self._share_way(h)
+        if w['return'] > 0: return w
+        q = self.cm.utils.files.quote_path
+        words, target = self._share_target(h, w['way'])
+        opts = []
+        if w['way'] == 'plink':
+            opts += ['-share', '-ssh']
+            if batch:
+                opts.append('-batch')
+            if tty:
+                opts.append('-t')
+            if x11:
+                opts.append('-X')
+        else:
+            # ControlMaster=no: never become a master; ProxyCommand=false: without the master, no login is tried (the
+            # gateway would ask for an approval nobody sees) - ssh ends at once instead
+            opts += ['-S', self._share_control(h, w['way']), '-o', 'ControlMaster=no', '-o', 'ProxyCommand=false']
+            if batch:
+                opts += ['-o', 'BatchMode=yes']
+            if tty:
+                opts += ['-t', '-o', 'LogLevel=ERROR']
+            if x11:
+                opts.append('-Y')
+        for fw in forwards or []:
+            fw = str(fw).strip()
+            if not fw: continue
+            local_port, _, remote_port = fw.partition(':')
+            opts += ['-L', f'{local_port}:localhost:{remote_port or local_port}']
+        opts += words
+
+        memo = getattr(self, '_share_memo', None)
+        if memo is None:
+            memo = self._share_memo = {}
+        if not memo.get(h['alias']):
+            if not self._share_open(h, w):
+                how = f'"cx host connect {h["alias"]}"'
+                return self.cm.error(f'host "{h["alias"]}": its shared connection is not open ({w["way"]}) - run {how} '
+                                     f'in a window of its own, approve the login there and keep that window open')
+            memo[h['alias']] = True
+
+        exe = ' '.join(q(x) for x in w['exe'])
+        options = ' '.join(q(x) if ' ' in x else x for x in opts)
+        return {'return': 0, 'target': target, 'options': options, 'share': w['way'],
+                'cmd': f'{exe} {options} {q(target)}'.strip()}
+
+    def _share_connect(self, h, stop=False, check=False, con=True):
+        """cx host connect <host> for a shared ssh host: open its connection here, in the foreground (the person
+        approves the login in this window, which then holds the connection: closing it or Ctrl+C ends it for every
+        command); --check: is it open; --stop: close it (ssh / wsl; plink's ends with its window)."""
+        w = self._share_way(h)
+        if w['return'] > 0: return w
+        way, alias = w['way'], h['alias']
+        is_open = self._share_open(h, w)
+        if check:
+            if con:
+                print(f'{alias}: the shared connection ({way}) is ' + ('OPEN' if is_open else 'not open'))
+            return {'return': 0, 'open': is_open, 'way': way}
+        words, target = self._share_target(h, way)
+        if stop:
+            if not is_open:
+                if con: print(f'{alias}: the shared connection ({way}) is not open')
+                return {'return': 0, 'open': False, 'way': way}
+            if way == 'plink':
+                return self.cm.error(f'{alias}: plink\'s shared connection has no command to end it - close the window '
+                                     f'of "cx host connect {alias}" (or press Ctrl+C there)')
+            p = subprocess.run(w['exe'] + ['-S', self._share_control(h, way), '-O', 'exit'] + words + [target],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+            if con: print(f'{alias}: the shared connection ({way}) is closed')
+            return {'return': 0, 'open': False, 'way': way, 'exit': p.returncode}
+        if is_open:
+            if con: print(f'{alias}: the shared connection ({way}) is already open')
+            return {'return': 0, 'open': True, 'way': way}
+
+        acc = h['desc'].get('access') or {}
+        if way == 'plink':
+            # -N: no shell, the connection alone; plink keeps PuTTY's own record of host keys (it asks once)
+            cmd = w['exe'] + ['-share', '-ssh', '-N'] + words + [target]
+        else:
+            ctl = self._share_control(h, way)
+            cmd = w['exe'] + ['-M', '-S', ctl, '-N', '-o', 'ControlPersist=no', '-o', 'ServerAliveInterval=30',
+                              '-o', 'ServerAliveCountMax=6']
+            key = None
+            if acc.get('key'):
+                r = self._key_path(acc['key'])
+                if r['return'] > 0: return r
+                key = r['path']
+            known = os.path.join(os.path.expanduser('~'), '.ssh', 'known_hosts')
+            if way == 'wsl':
+                # the distro's ssh reads this machine's files through its own paths (wslpath); the host keys this
+                # machine already trusts are the ones it is held to
+                def wsl_path(p):
+                    r = subprocess.run(w['exe'][:-2] + ['--exec', 'wslpath', '-a', '-u', p], stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+                    return r.stdout.decode('utf-8', 'replace').strip() if r.returncode == 0 else ''
+                if key:
+                    key = wsl_path(key)
+                    if not key:
+                        return self.cm.error(f'{alias}: the key {acc["key"]} has no path inside WSL')
+                if os.path.isfile(known):
+                    kh = wsl_path(known)
+                    if kh:
+                        cmd += ['-o', f'UserKnownHostsFile={kh}']
+            else:
+                os.makedirs(os.path.dirname(ctl), mode=0o700, exist_ok=True)
+            if key:
+                cmd += ['-i', key, '-o', 'IdentitiesOnly=yes']
+            if acc.get('options'):
+                cmd += shlex.split(str(acc['options']))
+            cmd += words + [target]
+        if con:
+            print(f'{alias}: opening ONE shared connection ({way}) for every command of cMeta to this host.')
+            print('  Approve the login if the gateway asks (a link to open in your browser, then Enter here).')
+            print('  Then nothing more appears: the connection is open. Keep this window open;')
+            print('  closing it, or Ctrl+C here, ends it for every command.')
+            print('')
+        try:
+            rc = subprocess.call(cmd)
+        except KeyboardInterrupt:
+            rc = 130
+        if con:
+            print(f'{alias}: the shared connection ({way}) has ended (exit {rc})')
+        return {'return': 0, 'open': False, 'way': way, 'exit': rc}
 
     def _jump_command(self, jump, batch):
         """
@@ -8152,12 +8822,54 @@ class Category(InitCategory):
             return f'{s} -c "' + cmd.replace('"', '\\"') + '"'
         return f"{s} -c '" + cmd.replace("'", "'\\''") + "'"
 
+    @staticmethod
+    def _accounts(h):
+        """The names of the other accounts a host's record declares ("users:", a mapping by name), sorted; a key that
+        is no account name is left out."""
+        users = h['desc'].get('users')
+        return sorted(n for n in (str(k) for k in users) if re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.-]{0,63}', n)) \
+            if isinstance(users, dict) else []
+
+    def _as_account(self, h, account, cmd, interactive=False, script=False):
+        """
+        What --as=<account> means on host h: {'host': the host to use for this call, 'cmd': the command to hand on,
+        'sudo_to': the account when the login user becomes it with sudo, else None}.
+
+        An ssh host (and this machine, when it is a POSIX one): the login user becomes the account with sudo. cmd
+        None is its login shell ("sudo -iu <account>", what an administrator types); a command runs in the host's
+        shell as that account, from its home ("/" when it has none) - "sudo -n", which never asks, unless the
+        command has a terminal. A script (script=True) is handed to _cmd_stdin with the account.
+        A WSL distro and a container take an account themselves (wsl.exe --user, exec -u): the host's access.user is
+        replaced for this call - in a copy, the record a longer process keeps stays as it was.
+        """
+        t = h['type']
+        if t in ('wsl', 'docker'):
+            h = dict(h, desc=dict(h['desc'], access=dict(h['desc'].get('access') or {}, user=account)))
+            return {'return': 0, 'host': h, 'cmd': cmd, 'sudo_to': None}
+        shell = self._shell(h)
+        if t != 'ssh' or shell.strip() in ('powershell', 'pwsh', 'cmd', 'none', 'raw') or (self._here(h) and os.name == 'nt'):
+            return self.cm.error(f'--as needs a POSIX host reached by ssh, a WSL distro or a container: "{h["alias"]}" is '
+                                 f'{"this Windows machine" if t == "ssh" and self._here(h) else "a " + t + " host with the shell " + shell.strip()}')
+        if script:
+            if self._here(h):
+                return self.cm.error('--as with --script is for another machine: here, run the script with sudo yourself')
+            return {'return': 0, 'host': h, 'cmd': None, 'sudo_to': account}
+        if cmd is None:
+            return {'return': 0, 'host': h, 'cmd': f'sudo -iu {account}', 'sudo_to': account}
+        inner = self._wrap(shell, 'cd 2>/dev/null || cd /; ' + cmd)
+        return {'return': 0, 'host': h, 'cmd': f'sudo {"" if interactive else "-n "}-H -u {account} {inner}', 'sudo_to': account}
+
     def _cmd_run(self, ctx, h, cmd, interactive=False, raw=False, stdin=False, x11=False, forwards=None):
         """
         The local command line that runs `cmd` on host h (cmd None = an interactive shell).
         'here' is True when the host is this machine: the caller runs cmd as it is.
         """
         t = h['type']
+        if t == 'usb':
+            # refused before its parents are asked where it is: no answer of theirs would change it
+            return self.cm.error(f'host "{h["alias"]}" is a USB device: it runs no command of its own - a program reaches '
+                                 f'it through its compute target (cx program run <program> --compute=<target> '
+                                 f'--use.target--<target>.device={h.get("machine") or "<its machine>"})')
         wireless = (h['desc'].get('access') or {}).get('wireless')
         if t == 'adb' and isinstance(wireless, dict) and wireless.get('auto_connect') and not h.get('_adb_connected'):
             r = self.connect_(ctx, h['alias'] + ',' + h['uid'])
@@ -8313,8 +9025,9 @@ class Category(InitCategory):
         atexit.register(lambda p=path: os.path.isfile(p) and os.remove(p))
         return {'return': 0, 'path': path}
 
-    def _cmd_stdin(self, ctx, h, script):
-        """Run a local script file on the host, through its shell's stdin ("bash -l -s < file")."""
+    def _cmd_stdin(self, ctx, h, script, account=None):
+        """Run a local script file on the host, through its shell's stdin ("bash -l -s < file"). account: the
+        script's reader runs as that account of an ssh host, which the login user becomes with sudo (--as)."""
         shell = self._shell(h)
         if h['type'] == 'adb':
             # Android has no bash and no login shell: toybox sh reads the script from adb's stdin
@@ -8373,6 +9086,11 @@ class Category(InitCategory):
                 script_shell = shlex.quote(shlex.split(shell)[0])
                 here_cmd = self._global_command_here(h, script_shell + ' ' + shlex.quote(script))
             return {'return': 0, 'cmd': here_cmd, 'here': True}
+
+        if account:
+            # (--as: _as_account let only a POSIX ssh host that is not this machine come here) sudo hands the script
+            # on its stdin to the reader, started from the account's home ("/" when it has none); it asks nothing
+            reader = f"sudo -n -H -u {account} sh -c 'cd 2>/dev/null || cd /; exec {reader}'"
 
         r = self._cmd_run(ctx, h, reader, raw=True, stdin=True)
         if r['return'] > 0: return r
@@ -8872,9 +9590,66 @@ class Category(InitCategory):
         h['state'] = state
         return {'return': 0, 'state': state}
 
+    def _probe_usb(self, ctx, h, timeout):
+        """
+        The probe of a USB device: what the USB listing of the machine it is plugged into says of it - its ids, serial
+        number and name - and where it was found (nothing runs on the device). A device that moves is looked for on
+        every candidate parent at once, as a status does.
+        """
+        usb, why = usb_access_of(h['desc'])
+        if usb is None:
+            return self.cm.error(f'host "{h["alias"]}": {why}')
+        if not usb['serial'] and not usb.get('no_serial'):
+            return self.cm.error(f'host "{h["alias"]}": no serial declared (access: usb: serial: - the serial number its '
+                                 f'parent lists, or none for a device that has none; "cx host status {h["alias"]}" shows '
+                                 f'the connected ones)')
+        if len(h.get('via_list') or []) > 1:
+            self._resolve_via(ctx, h, cmd_timeout=timeout)
+            if not h.get('via_seen'):
+                return self.cm.error(f'USB device {usb_declared_text(usb)} is not connected to any of '
+                                     f'{", ".join(h["via_list"])}')
+        parent = None
+        if h.get('via'):
+            r = self._get_host(ctx, h['via'])
+            if r['return'] > 0: return r
+            if not self._here(r['host']):
+                parent = r['host']
+        devices = h.pop('usb_devices', None)
+        if devices is None:
+            devices, reason = self._usb_devices(ctx, parent, timeout)
+            if devices is None:
+                return self.cm.error(f'probe failed: {reason}')
+        found = usb_found(devices, usb)
+        if not found:
+            return self.cm.error(f'USB device {usb_declared_text(usb)} is not connected to '
+                                 + (h['via'] if h.get('via') else 'this machine'))
+        if len(found) > 1 and usb.get('no_serial'):
+            return self.cm.error(f'{len(found)} USB devices {usb_declared_text(usb)} are connected to '
+                                 + (h['via'] if h.get('via') else 'this machine')
+                                 + ': without a serial number the probe cannot tell which one this host is')
+
+        d = found[0]
+        state = {'probed_at': datetime.datetime.now().astimezone().isoformat(timespec='seconds'),
+                 'probed_from': platform.node(),
+                 'probed_via': h.get('via') or ''}
+        for k in ('via_now', 'via_seen_at'):               # where a moving device was last seen survives a probe
+            if (h.get('state') or {}).get(k):
+                state[k] = h['state'][k]
+        state['usb'] = {'vendor': d['vendor'], 'product': d['product'], 'serial': d['serial'], 'name': d['name']}
+        if d.get('state'):
+            state['usb']['state'] = d['state']          # found by the other ids of an also: entry
+        state['repos'] = {}
+        r = self.cm.utils.files.safe_write_file(os.path.join(h['path'], STATE_FILE), state, atomic=True,
+                                                sort_keys=False, logger=self.logger)
+        if r['return'] > 0: return r
+        h['state'] = state
+        return {'return': 0, 'state': state}
+
     def _probe_one(self, ctx, h, timeout, verbose):
         if h['type'] == 'ios':
             return self._probe_ios(ctx, h, timeout, verbose)
+        if h['type'] == 'usb':
+            return self._probe_usb(ctx, h, timeout)
         shell = self._shell(h).strip()
         if h['type'] == 'adb':
             name = 'probe-android.sh'
@@ -11211,6 +11986,41 @@ class Category(InitCategory):
         if self.cm.catch_error(r): return r
         return {'return': 0}
 
+    def _posix_path_check(self, h, path, what):
+        """A path on a host that is not Windows never starts with a drive: such a path is a Windows one, most often
+        made by Git Bash out of a path that started with "/" (MSYS turns /home/u/x into C:/Program Files/Git/home/u/x)
+        - copied there it would land in a folder of that name under the login's home (2026-12-26, on a shared node)."""
+        system = str(h['desc'].get('os') or '').lower()
+        if system in ('', 'windows') or not re.match(r'^[A-Za-z]:[\\/]', str(path or '')):
+            return {'return': 0}
+        msys = ' - Git Bash turned a path that started with "/" into this one: MSYS_NO_PATHCONV=1 before the command keeps it' \
+            if re.match(r'^[A-Za-z]:[\\/]Program Files[\\/]Git[\\/]', str(path)) else ''
+        return self.cm.error(f'host "{h["alias"]}" is not a Windows host, and {what} is a Windows path: {path}{msys}')
+
+    def _rclone_ssh(self, h):
+        """The ssh rclone's sftp runs for a host (task rclone-to-ssh): target and options - and, for a host whose
+        connection is shared (access: share), ssh_command: the ssh of that connection (wsl.exe ... ssh, or ssh) with
+        its socket, the login given by -o User= and the target the address alone: a gateway's login names its
+        target after a colon (user:target@gateway), which sftp and rclone's remote would take for a path. rclone
+        puts "-s sftp" after the target, which OpenSSH takes and plink does not: a plink-shared connection carries
+        commands only (2026-12-26)."""
+        if not self._shared(h):
+            return self._ssh_parts(h)
+        w = self._share_way(h)
+        if w['return'] > 0: return w
+        if w['way'] == 'plink':
+            return self.cm.error(f'host "{h["alias"]}": its connection is shared by plink, which carries commands but '
+                                 f'not rclone\'s sftp - push, pull and sync need share: wsl (or ssh); "cx host run '
+                                 f'{h["alias"]} --script" goes through plink')
+        r = self._share_parts(h)
+        if r['return'] > 0: return r
+        acc = h['desc'].get('access') or {}
+        q = self.cm.utils.files.quote_path
+        user = acc.get('user')
+        options = r['options'] + (' -o ' + q(f'User={user}') if user else '')
+        return {'return': 0, 'target': str(acc.get('address') or h['alias']), 'options': options.strip(),
+                'ssh_command': ' '.join(w['exe']), 'share': w['way']}
+
     def _rclone(self, ctx, h, command, local, remote_path, whitelist=None, blacklist=None, extra=None,
                 con=True, verbose=False, workdir=None, unlock=False, from_remote=False, capture=False, accept=(0,),
                 progress=False, label='', _log=None, rules_first=None):
@@ -11219,7 +12029,7 @@ class Category(InitCategory):
         the return codes that are not an error (rclone check answers 1 when the sides differ); progress: rclone logs
         into a file whose statistics (every 10 s) are shown as one line each while it runs (_FollowRclone) - with
         capture, the log is the output; without, every line of it is shown as it comes."""
-        r = self._ssh_parts(h)
+        r = self._rclone_ssh(h)
         if r['return'] > 0: return r
 
         log = None
@@ -11243,6 +12053,7 @@ class Category(InitCategory):
             'category': self.cmeta['uses_categories']['task'],
             'command': 'run',
             'arg1': self.cmeta['uses_artifacts']['task::rclone-to-ssh'],
+            **({'ssh_command': r['ssh_command']} if r.get('ssh_command') else {}),
             'rclone_command': command,
             'local_dir': local,
             'remote': f'{r["target"]}:{self._sftp_path(remote_path)}',
@@ -11320,9 +12131,13 @@ class Category(InitCategory):
             return f'wsl {acc.get("distro", "?")}' + (f' via {h["via"]}' if h.get('via') else '')
         if t == 'docker':
             return f'{self._engine(h)} {acc.get("container") or h["alias"]}' + (f' via {h["via"]}' if h.get('via') else '')
-        if t == 'adb':
+        if t in ('adb', 'usb'):
             via_list = h.get('via_list') or []
-            text = f'adb {acc.get("serial", "?")}'
+            if t == 'adb':
+                text = f'adb {acc.get("serial", "?")}'
+            else:
+                usb, _ = usb_access_of(h['desc'])
+                text = f'usb {usb_declared_text(usb)}' if usb else 'usb ?'
             if len(via_list) <= 1:
                 return text + (f' via {h["via"]}' if h.get('via') else '')
             # a device that moves: where it is when a parent sees it; else only that it moves, and where it may be
@@ -11385,6 +12200,9 @@ class Category(InitCategory):
         row['projects'] = self._project_rows(h)
         # its ssh server is the portable one the task start-after-restart keeps (cx host autostart <host> on --ssh)
         row['ssh_kept'] = h['type'] == 'ssh' and str((h['desc'].get('access') or {}).get('server') or '') == KEEPER
+        # the other accounts its record declares (users: <name>: ...), by name: what --as=<account> may be given, and
+        # what a page offers beside the host's own login
+        row['accounts'] = self._accounts(h)
         if h.get('project'): row['project'] = h['project']
         # for programs that show the fleet (a web page): what the console prints in ADDRESS, and the artifact itself
         row['address'] = self._address_text(h)

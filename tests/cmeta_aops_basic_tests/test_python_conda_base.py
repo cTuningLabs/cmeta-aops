@@ -234,3 +234,42 @@ def test_update_paths_puts_the_activated_environment_first(py, tmp_path, monkeyp
     monkeypatch.setenv('VIRTUAL_ENV', os.path.dirname(os.path.dirname(sys.executable)))
     r = tool.update_paths({}, [])
     assert r['paths'].count('!' + sys.executable) == 1 and len([p for p in r['paths'] if p.startswith('!')]) == 1
+
+
+def test_an_activated_venv_on_the_base_of_cmetas_own_venv_comes_first(py, tmp_path, monkeypatch):
+    """cMeta as a uv tool runs in a venv of uv's Python, and a "uv venv" activated in the shell is made on the
+    same Python: on Linux and macOS both pythons are links to one file, which same_path() resolves, so the
+    activated venv was taken for cMeta's own environment and a plain request installed a program's packages into
+    the uv tool's env (2026-12-24). Two venvs are two environments, whatever their pythons resolve to."""
+    import sys
+    base = touch(tmp_path / 'uv-python' / BIN / PY)
+    own = touch(tmp_path / 'tools' / 'cmeta' / BIN / PY)
+    (tmp_path / 'tools' / 'cmeta' / 'pyvenv.cfg').write_text(f'home = {base.parent}\n')
+    shell = touch(tmp_path / 'work' / 'venv' / BIN / PY)
+    (tmp_path / 'work' / 'venv' / 'pyvenv.cfg').write_text(f'home = {base.parent}\n')
+
+    # a same_path that resolves both venv pythons (and the base) to one file, as realpath does with the links
+    links = {os.path.normcase(str(p)) for p in (base, own, shell)}
+    monkeypatch.setitem(py, 'same_path', lambda a, b: os.path.normcase(a) == os.path.normcase(b) or
+                        {os.path.normcase(a), os.path.normcase(b)} <= links)
+
+    assert not py['same_python'](str(own), str(shell))
+    assert py['same_python'](str(shell), str(shell))
+    assert py['same_python'](str(base), str(base)) and not py['same_python'](str(base), str(shell))
+
+    tool = object.__new__(py['CTool'])
+    tool.cm = types.SimpleNamespace(debug = False)
+    for var in ('VIRTUAL_ENV', 'CONDA_PREFIX'):
+        monkeypatch.delenv(var, raising = False)
+    monkeypatch.setattr(sys, 'executable', str(own))
+
+    # the activated venv first, cMeta's own environment after it, each once
+    monkeypatch.setenv('VIRTUAL_ENV', str(tmp_path / 'work' / 'venv'))
+    r = tool.update_paths({}, [str(shell), str(base)])
+    assert r['paths'][:2] == ['!' + str(shell), '!' + str(own)]
+    assert str(shell) not in r['paths'] and r['paths'].count('!' + str(own)) == 1
+
+    # activated: cMeta's own environment - once, as before
+    monkeypatch.setenv('VIRTUAL_ENV', str(tmp_path / 'tools' / 'cmeta'))
+    r = tool.update_paths({}, [])
+    assert [p for p in r['paths'] if p.startswith('!')] == ['!' + str(own)]

@@ -173,7 +173,9 @@ def test_the_tool_mirrors_pytorch():
     assert all(n.endswith("site-packages/torch/__init__.py") for n in torch_desc["names"]) and len(torch_desc["names"]) == 2
     assert "{{global.python.path_home|}}" in torch_desc["extra_paths"]["linux"] and "{{global.python.path_home|}}" in torch_desc["extra_paths"]["windows"]
     assert any(u.get("name", "").startswith("python,") for u in torch_desc["uses"])
-    assert torch_desc["default_version"] == "2.15.0"
+    # the pinned release is the one build-pytorch checks out by default
+    build_pytorch = (REPO_ROOT / "program" / "build-pytorch" / "_desc.yaml").read_text(encoding = "utf-8")
+    assert "checkout: '{{params.checkout|v%s}}'" % torch_desc["default_version"] in build_pytorch
     assert "pytorch/vision" in desc["cmd_get_versions"]
     build = desc["build_uses"]["all"][0]
     assert build["name"].startswith("build-pytorchvision,")

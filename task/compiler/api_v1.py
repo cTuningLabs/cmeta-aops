@@ -10,7 +10,7 @@ import platform
 import copy
 import re
 
-from task_c36be4b9314a45e0.api.ctask import InitCTask
+from task_c36be4b9314a45e0.api.ctask import InitCTask, targets, built_like
 
 
 def version_numbers(version):
@@ -95,6 +95,12 @@ class CTask(InitCTask):
             compute = ['cpu']
         elif type(compute) == str:
             compute = compute.split(',')
+
+        # a target whose programs are built like another target's (built_like in its _desc.yaml) asks for that
+        # target's compiler: no compiler tool has to list every target its programs may run on
+        found = targets(self.cm)
+        if any((found.get(str(c).strip()) or {}).get('built_like') for c in compute):
+            compute = built_like(found, compute)
 
         supports_compute = tool_constraints.setdefault('supports_compute', [])
         for c in compute:

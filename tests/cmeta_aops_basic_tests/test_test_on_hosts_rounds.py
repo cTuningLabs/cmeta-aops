@@ -245,6 +245,8 @@ def test_the_posix_launcher_takes_the_python_of_cx_without_a_system_python3(modu
     assert r['return'] == 0
     linux = t.cm.ran['lab-linux-host'][0]
     assert 'PY=$(command -v python3)' in linux and 'python path:' in linux and 'start failed: no python3' in linux
+    # cx's own Python first (the round's venv is made from it), the system python3 only when cx names none
+    assert linux.index('python path:') < linux.index('PY=$(command -v python3)')
     assert '"$PY" "$ROOT/runner.py"' in linux and 'nohup python3' not in linux
 
 
@@ -414,6 +416,7 @@ def test_a_round_is_an_entry_of_the_test_place_with_its_record(module, tmp_path,
     rec = json.loads((local / 'cmeta-test.json').read_text(encoding='utf-8'))
     assert rec['format'] == 'cmeta-test/1' and rec['id'] == t.entry and rec['type'] == 'test-on-hosts'
     assert rec['status'] == 'running' and rec['round']['commands'] == ['task run test-python -q']
+    assert rec['round']['venv'] is True          # each host's steps in a venv of the round (--venv=no: false)
     assert rec['for']['ai_run'] == {'project': 'work::x,0123456789abcdef', 'conversation': 'c1', 'run': 'r1'}
     assert json.loads((local / module.ROUND_FILE).read_text())['remote'] == remote
     assert f'ROOT="$HOME/{remote}"' in t.cm.ran['lab-linux-host'][0]

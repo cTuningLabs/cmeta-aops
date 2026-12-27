@@ -58,6 +58,13 @@ def test_the_archives_are_pinned(npu):
     assert all(npu["VERSION"] in p for p, _ in npu["TARBALLS"].values())
     assert "intel-fw-npu" not in npu["PACKAGES"]
 
+    # Every release kept is pinned for both Ubuntu builds; the default is the first, and TARBALLS is its own
+    assert npu["VERSION"] == list(npu["RELEASES"])[0] and npu["TARBALLS"] is npu["RELEASES"][npu["VERSION"]]["tarballs"]
+    for version, release in npu["RELEASES"].items():
+        assert set(release["tarballs"]) == set(release["mb"]) == {"24.04", "26.04"}, version
+        for path, sha in release["tarballs"].values():
+            assert f"/v{version}/" in path and re.fullmatch(r"[0-9a-f]{64}", sha), path
+
 
 def test_firmware_and_device_checks(npu, tmp_path):
     fw = tmp_path / "vpu"
@@ -170,7 +177,7 @@ def test_install_unpacks_the_driver_without_root(npu, server, tmp_path, monkeypa
 
     r = t.install(context(), {})
     assert r["return"] == 0, r
-    root = entry / "content" / "1.38.0"
+    root = entry / "content" / npu["VERSION"]
     lib = root / "usr" / "lib" / "x86_64-linux-gnu"
     assert os.path.normpath(r["found_path"]) == str(root / npu["DRIVER_LIB"])
     assert (lib / "libze_intel_npu.so.1").read_bytes() == b"\x7fELF npu"
@@ -179,7 +186,7 @@ def test_install_unpacks_the_driver_without_root(npu, server, tmp_path, monkeypa
     assert not (root / "lib" / "firmware").exists()           # the firmware needs root: left out
     assert not (entry / "downloads").exists()
     marker = json.loads((root / npu["MARKER"]).read_text())
-    assert marker["version"] == "1.38.0" and marker["release"] == "24.04" and marker["tbb"] is True
+    assert marker["version"] == npu["VERSION"] and marker["release"] == "24.04" and marker["tbb"] is True
     assert len(marker["sha256"]) == 5                          # the tarball, its 2 packages, libze1, libtbb12
 
     # what detect() and finish_dynamic_result() make of it
@@ -187,6 +194,29 @@ def test_install_unpacks_the_driver_without_root(npu, server, tmp_path, monkeypa
     assert e["features"]["kind"] == "cmeta" and [os.path.normpath(d) for d in e["features"]["lib_dirs"]] == [str(lib)]
     out = t.finish_dynamic_result(context(), dict(e), {})
     assert [os.path.normpath(d) for d in out["result"]["_aggregate"]["env"]["+LD_LIBRARY_PATH"]] == [str(lib)]
+
+
+def test_install_takes_a_release_asked_for(npu, server, tmp_path, monkeypatch):
+    """--version=<a release kept in RELEASES> takes that release's archives and folder; a version not pinned is an
+    error that names the ones that are, never another release in its place."""
+    older = [v for v in npu["RELEASES"] if v != npu["VERSION"]]
+    assert older, "no release besides the default"
+    entry = tmp_path / "cache-entry"
+    entry.mkdir()
+    monkeypatch.chdir(entry)
+    monkeypatch.setattr(npu["platform"], "libc_ver", lambda *a, **k: ("glibc", "2.39"))
+    # the older release's 24.04 archive is the fake server's one
+    monkeypatch.setitem(npu["RELEASES"][older[0]]["tarballs"], "24.04", npu["TARBALLS"]["24.04"])
+    t = npu["CTool"].__new__(npu["CTool"])
+    t.cm = FakeCM(server)
+
+    r = t.install(context(), {"version": older[0]})
+    assert r["return"] == 0, r
+    root = entry / "content" / older[0]
+    assert json.loads((root / npu["MARKER"]).read_text())["version"] == older[0]
+
+    r = t.install(context(), {"version": "0.0.1"})
+    assert r["return"] > 0 and all(v in r["error"] for v in npu["RELEASES"])
 
 
 def test_install_checks_the_sha256(npu, server, tmp_path, monkeypatch):

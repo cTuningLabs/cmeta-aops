@@ -12,7 +12,7 @@ downloaded with the download-file task, its SHA-256 verified against the per-ass
 publishes, then run silently into content/miniforge3 of the cache entry - user-level, no administrator
 rights, nothing registered with the OS, nothing put on the PATH or into the shell's profile.
 
-The version is conda's own (26.9.4); Miniforge tags it with an installer build number (26.9.4-0),
+The version is conda's own (26.11.0); Miniforge tags it with an installer build number (26.11.0-0),
 0 unless BUILDS says otherwise. Linux and macOS run the .sh installer with -b -p <prefix>, Windows
 the .exe with /S /D=<prefix>.
 """
@@ -24,8 +24,8 @@ import stat
 from tool_c393ba5c6fa14f66.api.ctool import InitCTool
 from tool_c393ba5c6fa14f66.api.common_release import _fetch_one
 
-DEFAULT_VERSION = '26.9.4'                # when _desc.yaml names no default_version (that one is read first)
-BUILDS = {'26.7.2': '0', '26.9.4': '0'}   # conda version -> Miniforge installer build (0 when not listed)
+DEFAULT_VERSION = '26.11.0'               # when _desc.yaml names no default_version (that one is read first)
+BUILDS = {'26.7.2': '0', '26.9.4': '0', '26.11.0': '0'}   # conda version -> Miniforge installer build (0 when not listed)
 
 URL = 'https://github.com/conda-forge/miniforge/releases/download/{tag}/Miniforge3-{tag}-{os}-{arch}{suffix}'
 OS = {'linux': 'Linux', 'darwin': 'MacOSX', 'windows': 'Windows'}

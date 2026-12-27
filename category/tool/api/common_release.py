@@ -443,6 +443,8 @@ def install_rarlab(tool, ctx, params, binary, release, version):
 
         urls:   ['https://www.rarlab.com/rar/{file}']
         files:  {<os>-<uarch>: 'rarlinux-x64-{rar_version}.tar.gz', ...}   ({rar_version} = 7.23 -> 723)
+        files_by_version: {<version>: {<os>-<uarch>: <file> or None}}   (optional: the files of a version that
+                names one otherwise - RAR 7.30: rarmacos-arm64-730.tar.gz - or has none for a system: None)
         sha256: {<version>: {<os>-<uarch>: <SHA-256>}}
 
     Linux / macOS: the .tar.gz holds rar/rar and rar/unrar (unpacked whole, with the licence). Windows: the WinRAR
@@ -453,11 +455,19 @@ def install_rarlab(tool, ctx, params, binary, release, version):
 
     host = ctx['tasks']['global']['host']['os']
     kind = f"{host['uname']}-{host['uarch']}"
-    files = release.get('files') or {}
+    files = dict(release.get('files') or {})
+
+    # A version whose file of a system has another name, or that has none for it (None)
+    for k, name in ((release.get('files_by_version') or {}).get(version) or {}).items():
+        if name:
+            files[k] = name
+        else:
+            files.pop(k, None)
 
     if kind not in files:
         return {'return': 16, 'install_cmd': None,
-                'error': f'RARLAB publishes no command-line {binary} package for {kind} (it does for: {", ".join(sorted(files))})'}
+                'error': f'RARLAB publishes no command-line {binary} package {version} for {kind} '
+                         f'(it does for: {", ".join(sorted(files))})'}
 
     pinned = dict(release, files = {kind: files[kind].replace('{rar_version}', version.replace('.', ''))})
     r = fetch_pinned(tool, ctx, params, pinned, kind, version)

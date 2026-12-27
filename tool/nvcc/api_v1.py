@@ -285,9 +285,13 @@ class CTool(InitCTool):
             rx = self.cm.access(ii)
             if self.cm.catch_error(rx): return rx
 
-            returncode = rx['returncode']                                            
+            returncode = rx['returncode']
 
-            if returncode>0:
+            # an nvcc before CUDA 11.0 (CUDA 10.2 of Jetson Linux R32) has no --list-gpu-arch: its --help says the same
+            stdout = rx['stdout'] if returncode == 0 else \
+                self._listed_from_help(ctx, path_nvcc, env, timeout, con, quiet, verbose)
+
+            if not (stdout or '').strip():
                 # If can't detect capabilities - skip
                 continue
 
@@ -295,7 +299,7 @@ class CTool(InitCTool):
                 farch = []
                 fcode = []
 
-                for s in rx['stdout'].strip().splitlines():
+                for s in stdout.strip().splitlines():
                     ss = s.split(',')
                     if len(ss) == 2:
                         sa = ss[0]
@@ -432,6 +436,17 @@ class CTool(InitCTool):
             new_paths.append(p)
 
         return {'return':0, 'paths':new_paths}
+
+    ############################################################
+    def _listed_from_help(self, ctx, path_nvcc, env, timeout, con, quiet, verbose):
+        """The architectures of an nvcc without --list-gpu-arch, from its --help (redist.listed_from_help); '' when
+        that says none either."""
+        rx = self.cm.access({'category': 'task,c36be4b9314a45e0', 'command': 'run', 'ctx': ctx, 'arg1': 'cmd,c9ba0a88df394d7f',
+                             'cmd': self.cm.q(path_nvcc) + ' --help', 'env': env, 'timeout': timeout, 'con': con, 'quiet': quiet,
+                             'verbose': verbose, 'text_cmd': 'RUN:', 'capture_output': True, 'fail_if_nonzero_return_code': False})
+        if rx.get('return', 1) > 0 or rx.get('returncode'):
+            return ''
+        return redist.listed_from_help(rx.get('stdout'))
 
     ############################################################
     def finish_dynamic_result(self,

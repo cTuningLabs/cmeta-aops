@@ -49,6 +49,11 @@ probe:
           - any:
               - {glob: '/etc/vulkan/icd.d/nvidia_icd*.json'}
               - {glob: '/usr/share/vulkan/icd.d/nvidia_icd*.json'}
+      # a Jetson: its GPU is no PCI device (no drm vendor); Jetson Linux puts NVIDIA's Vulkan driver in /etc/vulkan
+      # (seen on a Jetson Nano with R32.5.1, 2026-12-25)
+      - all:
+          - {glob: /etc/nv_tegra_release}
+          - {glob: '/etc/vulkan/icd.d/nvidia_icd*.json'}
       - all:
           - {drm_vendor: '0x8086', drivers: [i915, xe]}
           - {glob: '/usr/share/vulkan/icd.d/intel_icd*.json'}

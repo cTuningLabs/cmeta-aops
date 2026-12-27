@@ -3,3 +3,5 @@ copyright: 2025-2026 Grigori Fursin and cTuning Labs. See the COPYRIGHT and LICE
 uses:
   - task: runner,1e48cc0c5f6041a5
 
+# cx task run cmd --cmd_prepare | --cmd_resume | --cmd_shell: the step is this task itself
+decoupled_step: cmd

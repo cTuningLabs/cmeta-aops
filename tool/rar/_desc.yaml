@@ -19,9 +19,9 @@ extra_paths:
     - "C:\\Program Files (x86)\\WinRAR"
 
 # The version installed when none is asked for (a bump is this line + the SHA-256 pins below)
-default_version: '7.23'
+default_version: '7.30'
 
-# The newest release named on RARLAB's download page ("RAR for Linux x64 7.23")
+# The newest release named on RARLAB's download page ("RAR for Linux x64 7.30")
 cmd_get_versions: '{{global.curl.qpath}} -sL https://www.rarlab.com/download.htm'
 cmd_get_versions_uses:
   - task: setup,a2f9b61079ce4333
@@ -30,7 +30,8 @@ cmd_get_versions_regex: 'RAR for Linux x64 (\d+\.\d+)<'
 
 # RARLAB's packages - they hold rar AND unrar (the Windows one: WinRAR's, of which only UnRAR.exe, Rar.exe and
 # License.txt are taken by 7-Zip; the package is never run). RARLAB publishes no checksums: the SHA-256 of each
-# file was recorded when it was pinned (2026-11-28) and is checked at every install. No package for Linux arm64.
+# file was recorded when it was pinned (2026-11-28; 7.30: 2026-12-24, the same on two machines) and is checked at every
+# install. No package for Linux arm64.
 release:
   urls:
     - 'https://www.rarlab.com/rar/{file}'
@@ -39,7 +40,17 @@ release:
     darwin-arm64: 'rarmacos-arm-{rar_version}.tar.gz'
     darwin-amd64: 'rarmacos-x64-{rar_version}.tar.gz'
     windows-amd64: 'winrar-x64-{rar_version}.exe'
+  # A release that names a file otherwise, or has no package for a system (null): RAR 7.30 for macOS is ARM64 only,
+  # rarmacos-arm64-730.tar.gz (a Mac with an Intel CPU keeps 7.23: --version=7.23)
+  files_by_version:
+    '7.30':
+      darwin-arm64: 'rarmacos-arm64-{rar_version}.tar.gz'
+      darwin-amd64: null
   sha256:
+    '7.30':
+      linux-amd64: 34831e28e6171ec02c2c099d84062740160835db0b81c9a4935d472163bfa3da
+      darwin-arm64: c13cb0b0c28c20c2665183641cb98e603208f4ed0bce25eadaffa757ef4c2a49
+      windows-amd64: fd96b506f92e06f5875734f7804ac8352058b892e547f6809f5c9946b83730b5
     '7.23':
       linux-amd64: 759b4b6aa0d9f77131882162951193f3a0e54bf60e1d8dc4255aa308accab588
       darwin-arm64: 68b393c000758d477fde43c955ff7542f12f76f3f5e87cdda923152fc791bd4d

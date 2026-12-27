@@ -64,6 +64,22 @@ def unpack(path, dest):
             if os.name != 'nt' and mode:
                 os.chmod(target, mode)
 
+def truthy(value):
+    return value is True or str(value).strip().lower() in ('true', '1', 'yes', 'on', 'accepted')
+
+
+def own_sdk(path_home, path_entry):
+    """True when the SDK root is inside the tool's cache entry: the SDK cMeta unpacked itself (content/), not one the
+    machine had (Android Studio's, an earlier install of the user) that setup only found and recorded."""
+    if not path_home or not path_entry:
+        return False
+    home, entry = os.path.realpath(path_home), os.path.realpath(path_entry)
+    try:
+        return os.path.commonpath([home, entry]) == entry
+    except ValueError:                      # other drives on Windows
+        return False
+
+
 def sdkmanager_java_cmd(ctx, path_bin):
     """The Java command of sdkmanager on Windows (java -classpath lib/sdkmanager-classpath.jar ...), or None."""
     _global = ctx['tasks']['global']
@@ -178,6 +194,59 @@ class CTool(InitCTool):
         return {'return': 0, 'install_cmd': None, 'found_path': sdkmanager}
 
     ############################################################
+    def _accept_licenses(self, ctx, params, result, path_home, sdkmanager):
+        """
+        sdkmanager --licenses of cMeta's own SDK, every question answered yes (the user's --with.accept_eula=yes);
+        nothing when its licences/android-sdk-license is there already. An SDK cMeta did not unpack is an error: its
+        licences are accepted with its own sdkmanager.
+        """
+
+        accepted = os.path.join(path_home, 'licenses', 'android-sdk-license')
+        if os.path.isfile(accepted):
+            return {'return': 0}
+
+        entry = result.get('path_cmeta_cache') or ''
+        if not own_sdk(path_home, entry):
+            return self.cm.error(f'the Android SDK in {path_home} is not cMeta\'s own (it was found on this machine): '
+                                 f'cMeta does not change it - accept its licences with its own "sdkmanager --licenses", '
+                                 f'or let cMeta download an SDK of its own '
+                                 f'(--version={self.cdesc.get("default_version")} when this one is another release)')
+
+        # the run's console (the params of a tool's hooks carry no control of their own): the acceptance is said
+        con = (ctx.get('control') or {}).get('con', False) or (params.get('control') or {}).get('con', False)
+        answers = os.path.join(entry, 'cmeta-accept-licenses.txt')
+        with open(answers, 'w', encoding = 'utf-8', newline = '\n') as f:
+            f.write('y\n' * 64)
+
+        # sdkmanager's script finds Java through JAVA_HOME (the Java entry point of Windows names it itself)
+        env = {}
+        jdk_bin = (ctx['tasks']['global'].get('openjdk') or {}).get('path_bin')
+        if jdk_bin:
+            env['JAVA_HOME'] = os.path.dirname(jdk_bin)
+
+        if con:
+            print ('')
+            print (f'INFO: accepting the licences of the Android SDK in {path_home} (your --with.accept_eula=yes; '
+                   f'the texts: https://developer.android.com/studio/terms)')
+
+        try:
+            r = self.cm.utils.sys.run(f'{sdkmanager} --licenses "--sdk_root={path_home}" < "{answers}"', env = env,
+                                      capture_output = True, con = False, timeout = 600)
+        finally:
+            try:
+                os.remove(answers)
+            except OSError:
+                pass
+
+        if not os.path.isfile(accepted):
+            out = ((r.get('stdout') or '') + (r.get('stderr') or '')).strip()[-600:]
+            return self.cm.error(f'sdkmanager --licenses did not accept the licences in {path_home}: {out}')
+
+        if con:
+            print (f'INFO: the licences are accepted: {os.path.dirname(accepted)}')
+        return {'return': 0}
+
+    ############################################################
     def finish_dynamic_result(self,
                               ctx: dict,
                               result: dict = {},
@@ -205,6 +274,15 @@ class CTool(InitCTool):
         cmd = sdkmanager_java_cmd(ctx, path_bin)
         if cmd:
             result['cmd'] = cmd
+
+        # --with.accept_eula=yes: the user accepts the licences of the Android SDK in cMeta's own SDK, so that Gradle
+        # (task android-gradle-app) installs into it the platform, build-tools and CMake a project asks for - it
+        # refuses to install into an SDK whose licences were not accepted. Only the user's word does it; an SDK of the
+        # machine is the user's own and is left as it is
+        if truthy(_with.get('accept_eula')):
+            r = self._accept_licenses(ctx, params, result, path_home, cmd or result.get('qpath'))
+            if r['return'] > 0:
+                return r
 
         if _with.get('add_env', True):
             _aggregate = result.setdefault('_aggregate', {})

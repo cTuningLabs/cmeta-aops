@@ -409,6 +409,48 @@ category once its `_desc.yaml` is loaded. `program/test-sglang` and `program/tes
 run in a container, on Linux here, as before. Tests: `test_run_on.py` (the route), `test_program_on_block.py` (the
 hand-over).
 
+## A step run by hand: `--cmd_prepare`, `--cmd_resume`, `--cmd_shell` (since 2026-12-26)
+
+Any task, tool, program or benchmark that runs its commands through the task `cmd` can stop at one of them, let a
+person run it by hand (changed, under a profiler or a debugger, on the same machine without cMeta), and then go on as
+if cMeta had run it: the outputs collected, the checks, the summary, the records. Three control words of the task
+category, read by the outermost task of a call; they never enter a cache's identity, so nothing is rebuilt:
+
+| Word | What happens at the step |
+|---|---|
+| `--cmd_prepare[=<step>]` | The step's folder gets `_run_before.bat\|sh` (its folder, its variables quoted for the shell, its commands, stopping at the first that fails, the return code into `_run_rc.txt`), `_run_after.bat\|sh` (the same command line with `--cmd_resume`, from the folder it was typed in) and `_run_state.json`. Nothing of the step runs, and nothing after it: the call ends with what to run. |
+| `--cmd_resume[=<step>]` | The same call again. The steps before come from their caches; the step takes `_run_rc.txt` (and `_run_stdout.txt` / `_run_stderr.txt` of a step whose output is read) instead of running; the outputs the run by hand made are kept; the rest runs as usual. A step that was not prepared, a `_run_before` that did not finish, or another command than the one prepared is refused with the reason. |
+| `--cmd_shell[=<step>\|all]` | A shell INSTEAD of the step's command(s), in its folder with its variables, its prompt marked `(cmeta)` and `CMETA_SHELL=cmeta` set; the commands and `_run_before` are printed. When the shell exits the call goes on: the return code is `_run_rc.txt` when `_run_before` ran in the shell, else the shell's exit code (`exit 3` says it failed). `all`: a shell at every cmd step. It does not go with `-q`. |
+
+**Which step.** `<step>` is the storage key of a cmd step (`-v` shows the TASK lines of a run). Without one, the step
+the outermost task names with `decoupled_step:` in its `_desc.yaml`: `compile-and-run-program` names `run-program` (the
+program's run command; `--cmd_shell=compile-program` gives the compiler's), the task `cmd` itself names `cmd`. A task
+that names none asks for the word. A step that never ran in the call is said at the end (prepare, resume: an error -
+the call ran whole).
+
+```bash
+cx program run test-nmm-c-cpu cpu --cmd_prepare      # compiles, writes the run step into its folder, stops
+<folder>/_run_before.sh                              # the run, by hand (or nsys profile ... the command in it)
+<folder>/_run_after.sh                               # = the same line with --cmd_resume: outputs, stats, summary
+cx program run test-nmm-c-cpu cpu --cmd_shell        # a shell instead of the run; exit goes on
+```
+
+**What it is made of.** The category keeps the mode in `ctx['tasks']['decoupled']` and gives each task's code its
+storage key (`ctx['tasks']['run_control']['storage_key']`). The task `cmd` acts at its step (`decoupled_run`); when it
+prepared one it marks the call stopped: `use_` runs no later entry, a task runs no more code (an error its code returns
+after the stop is a consequence, not a failure), an attempt in a cache entry ends as `failed` (never served as a result,
+resumed in the same folder by the same request), and the outermost task says what to run. `compile-and-run-program`
+returns at once after a pipeline that stopped (it keeps no `_repro_ctx_*` file for it); `setup-run` keeps the outputs
+of a run made by hand. The engine's `utils.sys.run` writes the variables quoted (`set "K=V"`, `%` doubled; `export
+K='V'`) and opens the shell (`open_shell_instead`, `shell_prompt`; cMeta after 0.49.0 - an older engine refuses
+`--cmd_shell` with a message and writes the older quoting).
+
+**Limits.** A step a task runs with `utils.sys.run` or `subprocess` itself, not through the task `cmd`, is not met.
+Variables that carry a secret are not written into `_run_before`; its first lines name them, to set by hand. A library
+built on the way by its own `compile-and-run-program` compiles only (`skip_run`), so `run-program` is the program's own.
+`cx cbench measure --out=<folder> --cmd_prepare -- <command>` writes the harness with the command the same way, and
+`--cmd_resume` records the run made by hand.
+
 ## Data repositories: models and datasets apart from the tools
 
 A data task says where its entries belong with `cache_repo_key` in its `_desc.yaml` (`get-hf-model` and

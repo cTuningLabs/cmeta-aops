@@ -67,6 +67,16 @@ def test_apple_silicon_and_the_cpu(mod):
     mac = {'system': 'darwin', 'kernel': '25.0', 'machine': 'arm64', 'chip': 'Apple M4'}
     assert mod['probe']({'any': [{'machine': ['arm64']}]}, mac, {})['devices'] == ['Apple M4']
     assert not mod['probe']({'any': [{'machine': ['arm64']}]}, HOST, {})['present']
+
+
+def test_a_machine_is_named_in_the_systems_or_in_cmetas_words(mod):
+    # Linux says x86_64 / aarch64, Windows AMD64, macOS arm64; cMeta says amd64 / arm64 - a probe may use either
+    arm_linux = {'system': 'linux', 'kernel': '6.8.0', 'machine': 'aarch64'}
+    assert mod['probe']({'any': [{'machine': ['arm64']}]}, arm_linux, {})['present']
+    assert mod['probe']({'any': [{'machine': ['aarch64']}]}, arm_linux, {})['present']
+    assert mod['probe']({'any': [{'machine': ['amd64']}]}, HOST, {})['present']
+    assert mod['probe']({'any': [{'machine': ['x86_64']}]}, {'system': 'windows', 'kernel': '11', 'machine': 'AMD64'}, {})['present']
+    assert not mod['probe']({'any': [{'machine': ['amd64']}]}, arm_linux, {})['present']
     assert mod['probe']({'any': [{'always': True}]}, HOST, {})['present']
 
 
@@ -230,6 +240,28 @@ def test_auto_takes_a_portable_interface_second_and_another_device_never(mod):
     # an attached tablet is never the choice: the CPU of this machine
     assert choose(here, ['cpu', 'android-cpu'], how) == ('cpu', [])
     assert choose(here, ['android-cpu'], how) == (None, [])
+
+
+def test_an_emulator_says_it_is_never_taken_by_itself(mod):
+    auto_of, auto_note = mod['auto_of'], mod['auto_note']
+
+    tablet = {'support': {'kind': 'cpu', 'device_os': 'android'}}
+    emulator = {'support': {'kind': 'dsp', 'host_os': ['linux']}, 'auto': 'never'}
+    portable = {'support': {'kind': 'gpu'}, 'auto': 'portable'}
+    accelerator = {'support': {'kind': 'gpu'}}
+
+    assert [auto_of(d) for d in (tablet, emulator, portable, accelerator, {})] == ['never', 'never', 'portable', None, None]
+    # another device stays one, whatever else it says
+    assert auto_of(dict(tablet, auto = 'portable')) == 'never'
+
+    assert auto_note(tablet, 'never') == '  (another device)'
+    assert auto_note(emulator, 'never') == '  (never taken by --compute=auto)'
+    assert auto_note(portable, 'portable') == '  (a portable interface)' and auto_note(accelerator, None) == ''
+
+    # the choice: an emulator the program supports is listed, never taken; the CPU when the program has it
+    how = {'acme-emu': auto_of(emulator)}
+    assert mod['choose'](['acme-emu', 'cpu'], ['acme-emu'], how) == (None, [])
+    assert mod['choose'](['acme-emu', 'cpu'], ['cpu', 'acme-emu'], how) == ('cpu', [])
 
 
 def test_a_target_probed_for_the_first_time_is_no_change_of_the_machine(mod):

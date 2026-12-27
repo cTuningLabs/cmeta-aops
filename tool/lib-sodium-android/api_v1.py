@@ -393,7 +393,7 @@ class CTool(InitCTool):
         version = params.get('version_simple') or str(self.cdesc.get('default_version') or '')
 
         if not version:
-            return self.cm.error('lib-sodium-android needs an exact version (--version=1.0.22): its _desc.yaml pins the '
+            return self.cm.error('lib-sodium-android needs an exact version (--version=1.0.23): its _desc.yaml pins the '
                                  'default one (default_version) and the SHA-256 of each release it can build')
 
         abi = ctx['tasks']['local'].get('target_abi')

@@ -187,6 +187,7 @@ class CTask(InitCTask):
             id: str = None,               # the name of the round (default at launch: the time; then required)
             files: str = None,            # collect: only these files of a host's work folder ("*.jsonl,steps.txt" or --files+=)
             to: str = None,               # collect: the folder the results go into (default: <round folder>/collected)
+            venv: bool = True,            # launch: each host's steps run in an activated venv of the round (no: in the shell's Python as it is)
     ):
         """
         launch: the tree packed once, pushed with runner.py to ~/cmeta-tests/<id>/ of each host (cx host push -q)
@@ -264,7 +265,7 @@ class CTask(InitCTask):
                 except OSError as e:
                     return self.cm.error(f'test-on-hosts --cmds_file: {e}')
                 cmds = [l for l in lines if l and not l.startswith('#')] + [c.strip() for c in str(cmds or '').split(';') if c.strip()]
-            return self.launch(con, rid, local, remote, host_list, cmds, tree)
+            return self.launch(con, rid, local, remote, host_list, cmds, tree, venv = venv)
 
         if action == 'peek':
             return self.peek(con, rid, local, remote, host_list)
@@ -339,7 +340,7 @@ class CTask(InitCTask):
         return {'return': 0, 'id': rid, 'asked': asked}
 
     ############################################################
-    def launch(self, con, rid, local, remote, host_list, cmds, tree):
+    def launch(self, con, rid, local, remote, host_list, cmds, tree, venv = True):
         commands = list(cmds) if isinstance(cmds, list) else [c.strip() for c in str(cmds or '').split(';') if c.strip()]
         if not commands:
             return self.cm.error('test-on-hosts: nothing to run (--cmds="task run explore-tool-versions yq;...", or --cmds_file=<a file, one command per line>)')
@@ -365,7 +366,7 @@ class CTask(InitCTask):
                'why': 'the commands of the round: ' + '; '.join(commands)[:400], 'status': 'running',
                'started': now.isoformat(timespec = 'seconds'), 'for': {'ai_run': ai_run()} if ai_run() else {},
                'validated': [], 'went_wrong': [], 'keep': False,
-               'round': {'id': rid, 'launched_from': platform.node(), 'commands': commands}}
+               'round': {'id': rid, 'launched_from': platform.node(), 'commands': commands, 'venv': bool(venv)}}
         with open(test_record, 'w', encoding = 'utf-8', newline = '\n') as f:
             json.dump(rec, f, indent = 2, ensure_ascii = False)
 
@@ -390,10 +391,11 @@ class CTask(InitCTask):
                         f'# test-on-hosts round {rid}: the runner started detached from the launching session\n\n'
                         f'ROOT="$HOME/{remote}"\n'
                         'cd "$ROOT" || { echo "start failed: no $ROOT on this host"; exit 1; }\n\n'
-                        '# the Python: the system python3, else the one the host\'s cx runs on - a bare container has no\n'
-                        '# system Python and cx runs on uv\'s (2026-10-30)\n'
-                        'PY=$(command -v python3)\n'
-                        '[ -n "$PY" ] || PY=$(cx --version 2>/dev/null | sed -n "s/.*python path: *//p" | head -1)\n'
+                        '# the Python: the one the host\'s cx runs on - the round\'s venv is made from it, so that what a step\n'
+                        '# installs fits the Python of cMeta (2026-12-25: a Jetson Nano\'s system python3 is 3.6; a bare\n'
+                        '# container has none, 2026-10-30) - else the system python3 (an older cx names no python path)\n'
+                        'PY=$(cx --version 2>/dev/null | sed -n "s/.*python path: *//p" | head -1)\n'
+                        '{ [ -n "$PY" ] && [ -x "$PY" ]; } || PY=$(command -v python3)\n'
                         '[ -n "$PY" ] || { echo "start failed: no python3, and cx --version names no python"; exit 1; }\n\n')
                 if wsl:
                     f.write(f'setsid -f {words} > "$ROOT/run.out" 2>&1 < /dev/null\n'

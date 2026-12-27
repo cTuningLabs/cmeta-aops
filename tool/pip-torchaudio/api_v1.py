@@ -60,5 +60,7 @@ class CTool(InitCTool):
             ctx, 
             params, 
             skip_extras = True,
-            cuda_vers = ['13.0', '12.9', '12.8', '12.6', '12.4', '12.1', '11.8'],
+            # the lines of torch (tool pip-torch): torchaudio 2.11.1 is built for cu132 and cu134 too; a list that
+            # stopped at 13.0 took cu130 - and a cu130 torch with it - when torchaudio came alone (2026-12-25)
+            cuda_vers = ['13.4', '13.2', '13.0', '12.9', '12.8', '12.6', '12.4', '12.1', '11.8'],
         )

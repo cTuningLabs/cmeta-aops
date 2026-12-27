@@ -34,7 +34,7 @@ class CTool(InitCTool):
         version = params.get('version_simple') or (None if params.get('version') else str(self.cdesc['default_version']))
         if not version:
             return self.cm.error(f'Strawberry Perl needs an exact version (got "{params.get("version")}")')
-        build = (release.get('builds') or {}).get(version) or version     # perl 5.42.3 -> Strawberry's 5.42.3.1
+        build = (release.get('builds') or {}).get(version) or version     # perl 5.42.3 -> Strawberry's 5.42.3.2
         tag = (release.get('tags') or {}).get(build)
         if not tag:
             return self.cm.error(f'no release tag is known for Strawberry Perl {build}: add it to "release: builds:" and '

@@ -24,17 +24,35 @@ from tool_c393ba5c6fa14f66.api.common_deb import extract_deb, sha256_of
 
 GITHUB = 'https://github.com'
 UBUNTU = 'https://archive.ubuntu.com/ubuntu'
-VERSION = '1.38.0'
-
 # Intel's archive of the driver packages for each Ubuntu release, with GitHub's sha256 digest,
-# and its download size (MB); unpacked, the driver and its compiler take about 135 MB
-TARBALLS = {
-    '24.04': ('intel/linux-npu-driver/releases/download/v1.38.0/linux-npu-driver-v1.38.0.20260910-34487311128-ubuntu2404.tar.gz',
-              '1efcd4b60c22abee751d8f2705962cbcc2a569de45c7e0e670cf08afbfcdc1d2'),
-    '26.04': ('intel/linux-npu-driver/releases/download/v1.38.0/linux-npu-driver-v1.38.0.20260910-34487311128-ubuntu2604.tar.gz',
-              '83685e6d92f4db1ca65e442846d487c7feb1335634b33994292ceb38f933bcc7'),
+# and its download size (MB); unpacked, the driver and its compiler take about 135 MB. The first
+# release is the default; another one is taken with --version=<version>
+RELEASES = {
+    '1.39.1': {
+        'tarballs': {
+            '24.04': ('intel/linux-npu-driver/releases/download/v1.39.1/linux-npu-driver-v1.39.1.20261119-44517102376-ubuntu2404.tar.gz',
+                      '884a461b152281f259cd6759a8ae17a77968712b939543607360ec562d4741fc'),
+            '26.04': ('intel/linux-npu-driver/releases/download/v1.39.1/linux-npu-driver-v1.39.1.20261119-44517102376-ubuntu2604.tar.gz',
+                      '8003e3edc70ba5e4015df3c526a263fc950ee451d05d10c32813debad8957e96'),
+        },
+        'mb': {'24.04': 65, '26.04': 67},
+    },
+    # (the default until 2026-12-24)
+    '1.38.0': {
+        'tarballs': {
+            '24.04': ('intel/linux-npu-driver/releases/download/v1.38.0/linux-npu-driver-v1.38.0.20260910-34487311128-ubuntu2404.tar.gz',
+                      '1efcd4b60c22abee751d8f2705962cbcc2a569de45c7e0e670cf08afbfcdc1d2'),
+            '26.04': ('intel/linux-npu-driver/releases/download/v1.38.0/linux-npu-driver-v1.38.0.20260910-34487311128-ubuntu2604.tar.gz',
+                      '83685e6d92f4db1ca65e442846d487c7feb1335634b33994292ceb38f933bcc7'),
+        },
+        'mb': {'24.04': 56, '26.04': 58},
+    },
 }
-TARBALL_MB = {'24.04': 56, '26.04': 58}
+VERSION = next(iter(RELEASES))
+
+# The default release's archives (the same dicts as in RELEASES)
+TARBALLS = RELEASES[VERSION]['tarballs']
+TARBALL_MB = RELEASES[VERSION]['mb']
 
 # The packages unpacked from it: the Level Zero driver of the NPU and the compiler in driver.
 # (intel-fw-npu goes to /lib/firmware, which needs root; the distributions ship NPU firmware.)
@@ -240,17 +258,24 @@ class CTool(InitCTool):
             version_id = m.group(1) if m else None
         release = release_for(version_id)
 
+        # The release asked for (--version=<version>, one of RELEASES), else the default
+        asked = str(params.get('version') or '').strip()
+        if asked and re.fullmatch(r'[0-9.]+', asked) and asked not in RELEASES:
+            return self.cm.error(f'the Intel NPU driver {asked} is not pinned here: known are {", ".join(RELEASES)}')
+        version = asked if asked in RELEASES else VERSION
+        tarballs = RELEASES[version]['tarballs']
+
         tbb_needed = not system_lib('libtbb.so.12')
 
         if con:
             print ('')
-            print (f'{space}INFO: Intel NPU driver {VERSION} (the Ubuntu {release} build: a {TARBALL_MB[release]} MB download, '
+            print (f'{space}INFO: Intel NPU driver {version} (the Ubuntu {release} build: a {RELEASES[version]["mb"][release]} MB download, '
                    f'about 135 MB unpacked) from {GITHUB}/intel/linux-npu-driver'
                    + (', with oneTBB from Ubuntu' if tbb_needed else ''))
 
         work = os.getcwd()
         downloads = os.path.join(work, 'downloads')
-        root = os.path.join(work, 'content', VERSION)
+        root = os.path.join(work, 'content', version)
 
         def fetch(url, sha):
             name = url.rsplit('/', 1)[-1]
@@ -265,7 +290,7 @@ class CTool(InitCTool):
                 return self.cm.error(f'{name}: sha256 {digest} is not the published {sha}')
             return {'return': 0, 'path': path, 'sha256': digest}
 
-        tar_path, tar_sha = TARBALLS[release]
+        tar_path, tar_sha = tarballs[release]
         r = fetch(f'{GITHUB}/{tar_path}', tar_sha)
         if self.cm.catch_error(r): return r
         try:
@@ -305,10 +330,10 @@ class CTool(InitCTool):
 
         lib = os.path.join(root, DRIVER_LIB)
         if not os.path.isfile(lib) or not os.path.isfile(os.path.join(root, COMPILER_LIB)):
-            return self.cm.error(f'the Intel NPU driver {VERSION} was unpacked but {root} lacks its driver or compiler')
+            return self.cm.error(f'the Intel NPU driver {version} was unpacked but {root} lacks its driver or compiler')
 
         with open(os.path.join(root, MARKER), 'w', encoding = 'utf-8') as f:
-            json.dump({'version': VERSION, 'release': release, 'sha256': unpacked, 'tbb': tbb_needed}, f, indent = 2)
+            json.dump({'version': version, 'release': release, 'sha256': unpacked, 'tbb': tbb_needed}, f, indent = 2)
 
         shutil.rmtree(downloads, ignore_errors = True)
         return {'return': 0, 'install_cmd': None, 'found_path': lib}

@@ -34,7 +34,7 @@ import subprocess
 import tempfile
 import time
 
-from task_c36be4b9314a45e0.api.ctask import InitCTask, MAX_PROMPT_ARG_CHARS, prompt_via_file, prompt_via_file_done, drop_provider_variables
+from task_c36be4b9314a45e0.api.ctask import InitCTask, MAX_PROMPT_ARG_CHARS, prompt_via_file, prompt_via_file_done, drop_provider_variables, duration_text
 
 OUTPUT_FILE_SUFFIX = '-output.txt'
 DEFAULT_OUTPUT_FILE = 'run-vibe-output.txt'
@@ -315,7 +315,7 @@ class CTask(InitCTask):
                 print('')
                 if returncode != 0:
                     print(f'{space}INFO: vibe exited with return code {returncode}')
-                print(f'{space}Duration: {duration:.1f} sec')
+                print(f'{space}Duration: {duration_text(duration)}')
             return {'return': 0, 'output': '', 'output_file': '', 'prompt': full_prompt, 'long_prompt_file': pr['file'],
                     'returncode': returncode, 'duration': duration, 'interactive': True, 'stats_file': ''}
 
@@ -392,7 +392,7 @@ class CTask(InitCTask):
                 print(f'{space}{x}')
         if con:
             print('')
-            print(f'{space}Duration: {duration:.1f} sec')
+            print(f'{space}Duration: {duration_text(duration)}')
 
         if returncode != 0:
             low = output.lower()

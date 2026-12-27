@@ -26,13 +26,18 @@ LIMITS_12_9 = {'clang-cpp': {'version': '<20'}, 'gcc-cpp': {'version': '<15'}}  
 
 
 @pytest.fixture(scope = 'module')
-def compiler(cm):
+def compiler_class(ctask_helpers):
     path = REPO_ROOT / 'task' / 'compiler' / 'api_v1.py'
-    src = path.read_text(encoding = 'utf-8').replace('from task_c36be4b9314a45e0.api.ctask import InitCTask',
+    src = path.read_text(encoding = 'utf-8').replace('from task_c36be4b9314a45e0.api.ctask import InitCTask, targets, built_like',
                                                      'class InitCTask: pass')
-    ns = {'__name__': 'task_compiler', '__file__': str(path)}
+    ns = {'__name__': 'task_compiler', '__file__': str(path), **ctask_helpers('targets', 'built_like')}
     exec(compile(src, str(path), 'exec'), ns)
-    task = object.__new__(ns['CTask'])
+    return ns['CTask']
+
+
+@pytest.fixture(scope = 'module')
+def compiler(cm, compiler_class):
+    task = object.__new__(compiler_class)
     task.cm = cm
     task.cmeta = {'uses_categories': {'tool': TOOL, 'utils': 'utils,234ce5e3262e4d52'}}
     return task
@@ -50,6 +55,33 @@ def ctx(uname = 'linux', use = None, con = False):
 
 def chosen(r, key = 'artifacts'):
     return [a['cmeta']['params']['name'] + ' ' + a['cmeta']['params']['version'] for a in r[key]]
+
+
+class Targets:
+    """Answers the targets' question of the compiler task (find task::target--* with its _desc)."""
+
+    def __init__(self, found):
+        self.found = found
+
+    def access(self, request):
+        assert request['command'] == 'find' and request['arg1'] == 'target--*'
+        return {'return': 0, 'artifacts': [{'cmeta_ref_parts': {'artifact_alias': 'target--' + n},
+                                            'loaded_files': {'_desc': {'data': d}}} for n, d in self.found.items()]}
+
+
+def test_a_target_built_like_another_asks_for_that_targets_compiler(compiler_class):
+    task = object.__new__(compiler_class)
+    task.cm = Targets({'android-cpu': {}, 'acme-dsp': {'built_like': 'android-cpu'}, 'cuda': {}})
+
+    # a DSP of an Android device: the compiler that builds Android programs, with the OS of this machine
+    tags, match = task._tool_query({'lang': 'c', 'compute': 'acme-dsp'}, 'windows')
+    assert tags == ['lang-c'] and match['constraints'] == {'supports_os': ['windows'], 'supports_compute': ['android-cpu']}
+    tags, match = task._tool_query({'lang': 'c', 'compute': ['acme-dsp', 'android-cpu']}, 'linux')
+    assert match['constraints']['supports_compute'] == ['android-cpu']
+
+    # the other targets are asked for as they are, as before
+    assert task._tool_query({'lang': 'cpp', 'compute': 'cuda'}, 'linux')[1]['constraints']['supports_compute'] == ['cuda']
+    assert task._tool_query({'lang': 'c'}, 'linux')[1]['constraints']['supports_compute'] == ['cpu']
 
 
 def test_the_toolkits_limit_drops_a_compiler_it_rejects(compiler):

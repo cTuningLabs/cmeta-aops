@@ -80,3 +80,6 @@ features:
       file_ext_lib2: .a
       file_ext_dlib: .so
       file_ext_obj: .o
+
+# Why there is no default_version (cx tool check-updates says it)
+unpinned: 'the HIP compiler of the machine''s ROCm (tool rocm): its version is that ROCm''s'

@@ -36,12 +36,15 @@ release:
   urls:
     - 'https://github.com/StrawberryPerl/Perl-Dist-Strawberry/releases/download/{tag}/{file}'
   builds:
-    '5.42.3': '5.42.3.1'
+    '5.42.3': '5.42.3.2'
   tags:
+    '5.42.3.2': 'SP_54232_64bit'
     '5.42.3.1': 'SP_54231_64bit'
   files:
     portable: 'strawberry-perl-{version}-64bit-portable.zip'
   sha256:
+    '5.42.3.2':
+      portable: '102f1c85d0b12e3e03931e07bf755a12d556726fac2f1a5f18f64f09f74f1cca'
     '5.42.3.1':
       portable: '6a081a811781c30aca51dbc036afd93092af91e3297901f02c17043795a10690'
 

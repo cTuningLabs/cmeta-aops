@@ -16,3 +16,6 @@ install_help_text: |
   iOS platform (or: sudo xcodebuild -license accept; xcodebuild -downloadPlatform iOS), then select it:
     sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
   and retry "cx tool setup apple.xcode".
+
+# Why there is no default_version (cx tool check-updates says it)
+unpinned: 'Apple''s Xcode, installed and updated through the App Store or Apple''s developer downloads: the version is that of the Xcode found'

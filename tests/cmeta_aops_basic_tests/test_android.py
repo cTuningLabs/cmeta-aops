@@ -8,6 +8,8 @@ Offline tests of running llama.cpp on an Android device (--compute=android-cpu):
 
 * task/setup-run/android.py - the stamp that decides whether a folder is pushed again;
 * tool/llama-cpp - the Android release asset, and its build recorded for detect_versions;
+* tool/llama-cpp - the binary at the top of a release or in its bin/ (the Snapdragon build), and the backend
+  in the cache entry a request may take;
 * category/program/api/common_llama_cpp.py - what a run keeps on the device, and its paths;
 * task/setup-run - no "rm -rf /data/local/tmp/" for a program without a binary of its own.
 """
@@ -144,3 +146,98 @@ def llama_target_backends():
 
     desc = pathlib.Path(__file__).resolve().parents[2] / 'tool' / 'llama-cpp' / '_desc.yaml'
     return yaml.safe_load(desc.read_text(encoding = 'utf-8'))['target_backends']
+
+
+def test_release_binary_at_the_top_or_in_bin(tool, tmp_path):
+    find = tool["release_binary"]
+    assert find(str(tmp_path), "llama-cli") is None
+
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "llama-cli").write_bytes(b"x")
+    assert find(str(tmp_path), "llama-cli") == os.path.normpath(str(tmp_path / "bin" / "llama-cli")), "the Snapdragon layout"
+
+    (tmp_path / "llama-cli").write_bytes(b"x")
+    assert find(str(tmp_path), "llama-cli") == os.path.normpath(str(tmp_path / "llama-cli")), "the top first"
+
+
+def test_a_plain_android_request_takes_no_snapdragon_entry(tool):
+    not_taken = tool["backend_not_taken"]
+    assert not_taken(["android-cpu"], None) == "snapdragon"
+    assert not_taken(["android-cpu"], "snapdragon") is None, "a backend named is matched as it is"
+    assert not_taken(["android-cpu"], "cpu") is None
+    assert not_taken(["cuda"], None) is None, "other targets: as before"
+    assert set(tool["ANDROID_BACKENDS"]) == {"cpu", "snapdragon"}
+
+
+def test_cache_match_keeps_the_backends_apart():
+    """The keys of _desc.yaml as the engine matches them: entries of a CPU release, a Snapdragon release, a source
+    build (no backend recorded) and a CUDA release."""
+    import yaml
+    from cmeta.utils.common import matches_query
+
+    desc = yaml.safe_load((REPO_ROOT / "tool" / "llama-cpp" / "_desc.yaml").read_text(encoding = "utf-8"))
+    with_keys = desc["cache_meta_const"]["params"]["with"]
+    assert with_keys["backend"] == "{{params.with.backend|$None}}"
+    assert with_keys["backend-"] == "{{local.backend_not|$None}}"
+
+    android = ["android-cpu"]
+    entries = {
+        "cpu": {"with": {"compute": android, "static": False, "backend": "cpu"}},
+        "snapdragon": {"with": {"compute": android, "static": False, "backend": "snapdragon"}},
+        "source": {"with": {"compute": android, "static": False}},
+        "cuda": {"with": {"compute": ["cuda"], "static": False, "backend": "cuda", "cuda_build": "13.4"}},
+    }
+
+    def taken(query):
+        return sorted(k for k, e in entries.items() if matches_query(e, {"with": query}))
+
+    assert taken({"compute": android, "static": False, "backend-": "snapdragon"}) == ["cpu", "source"], "plain: as before"
+    assert taken({"compute": android, "static": False, "backend": "snapdragon"}) == ["snapdragon"]
+    assert taken({"compute": android, "static": False, "backend": "cpu"}) == ["cpu"]
+    assert taken({"compute": ["cuda"], "static": False}) == ["cuda"], "other targets: as before"
+
+
+def test_android_run_takes_the_snapdragon_libraries(common, tmp_path):
+    """The Snapdragon release: bin/ with the binaries, lib/ with the libraries and the Hexagon ones."""
+    bin_dir, lib_dir = tmp_path / "content" / "bin", tmp_path / "content" / "lib"
+    bin_dir.mkdir(parents = True)
+    lib_dir.mkdir()
+    for name in ("llama-completion", "llama-bench"):
+        (bin_dir / name).write_bytes(b"x")
+    for name in ("libllama.so", "libggml-opencl.so", "libggml-hexagon.so", "libggml-htp-v73.so"):
+        (lib_dir / name).write_bytes(b"x")
+    model = tmp_path / "m.gguf"
+    model.write_bytes(b"m")
+
+    a = common["android_run"](str(bin_dir), "llama-completion", "release-b11324-snapdragon", str(model))
+    device_dir = "cmeta-llama-cpp/release-b11324-snapdragon"
+    files = [os.path.basename(f) for f in a["setup_run"]["android_push_folders"][device_dir]]
+    assert files == ["llama-completion", "libggml-hexagon.so", "libggml-htp-v73.so", "libggml-opencl.so", "libllama.so"]
+    assert a["setup_run"]["android_ld_library_path"] == [device_dir]
+    assert a["env"] == {"ADSP_LIBRARY_PATH": "/data/local/tmp/" + device_dir}
+
+    class CM:
+        @staticmethod
+        def q(p):
+            return p
+
+    ctx = {"tasks": {"local": {"model": {"path": str(model)}, "run_time_env": {"KEEP": "1"}},
+                     "global": {"target": {"compute": ["android-cpu"]}}}}
+    assert common["target_run"](CM, ctx, str(bin_dir / "llama-completion"), "release-b11324-snapdragon") is True
+    assert ctx["tasks"]["local"]["run_time_env"] == {"KEEP": "1", "ADSP_LIBRARY_PATH": "/data/local/tmp/" + device_dir}
+
+
+def test_release_variant_names_the_backend_of_the_entry(common):
+    """Each release has its own folder on the device: the backend from the entry's params (_update_params)."""
+    variant = common["release_variant"]
+    assert variant({"version": "11324", "_params": {"with": {"backend": "snapdragon"}}}) == "release-b11324-snapdragon"
+    assert variant({"version": "11324", "_params": {"with": {"backend": "cpu"}}}) == "release-b11324-cpu"
+    assert variant({"version": "11324", "features": {"with": {"backend": "snapdragon"}}}) == "release-b11324-snapdragon"
+    assert variant({"version": "11324"}) == "release-b11324-cpu", "a result without a backend: the CPU folder, as before"
+
+
+def test_android_run_of_the_cpu_release_sets_no_dsp_path(common, tmp_path):
+    for name in ("llama-completion", "libllama.so"):
+        (tmp_path / name).write_bytes(b"x")
+    a = common["android_run"](str(tmp_path), "llama-completion", "release-b11324-cpu", str(tmp_path / "m.gguf"))
+    assert a["env"] == {}

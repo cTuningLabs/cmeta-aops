@@ -48,7 +48,7 @@ import subprocess
 import threading
 import time
 
-from task_c36be4b9314a45e0.api.ctask import InitCTask, MAX_PROMPT_ARG_CHARS, PROVIDERS, GATEWAY_TASK, NO_GATEWAYS, GENERATOR_VIA_KEY, prompt_via_file, prompt_via_file_done, drop_provider_variables, gateway_into_environment, gateways_here, gateway_asked, main_screen_asked, generator_via, ai_run_record
+from task_c36be4b9314a45e0.api.ctask import InitCTask, MAX_PROMPT_ARG_CHARS, PROVIDERS, GATEWAY_TASK, NO_GATEWAYS, GENERATOR_VIA_KEY, prompt_via_file, prompt_via_file_done, drop_provider_variables, gateway_into_environment, gateways_here, gateway_asked, main_screen_asked, generator_via, ai_run_record, duration_text
 
 OUTPUT_FILE_SUFFIX = '-output.txt'
 DEFAULT_OUTPUT_FILE = 'run-pi-output.txt'
@@ -873,7 +873,7 @@ class CTask(InitCTask):
                 print('')
                 if returncode != 0:
                     print(f'{space}INFO: pi exited with return code {returncode}')
-                print(f'{space}Duration: {duration:.1f} sec')
+                print(f'{space}Duration: {duration_text(duration)}')
             return {'return': 0, 'output': '', 'output_file': '', 'prompt': full_prompt, 'long_prompt_file': pr['file'],
                     'returncode': returncode, 'duration': duration, 'interactive': True, 'stats_file': '', 'gateway': gwc['gateway']}
 
@@ -968,7 +968,7 @@ class CTask(InitCTask):
                 print(f'{space}{x}')
         if con:
             print('')
-            print(f'{space}Duration: {duration:.1f} sec')
+            print(f'{space}Duration: {duration_text(duration)}')
 
         # a text run exits with 1 when it failed; a JSON run exits with 0 whatever happened: its last answer says how
         # it ended

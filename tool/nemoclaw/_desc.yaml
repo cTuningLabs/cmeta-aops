@@ -4,11 +4,15 @@ authors: Grigori Fursin
 # or LangChain Deep Agents Code inside NVIDIA OpenShell sandboxes, with guided onboarding, managed inference and
 # network policies. Its CLI "nemoclaw" is a Node.js program (Node 22.19 or newer).
 #
-# Installed (api_v1.py) as upstream's installer builds it, without that installer's system changes: the pinned release
+# Installed (api_v1.py) by its version:
+#   0.1.0 and later (a new program, December 2026): NVIDIA's built archive of this system (Linux amd64 / arm64, macOS
+#   arm64, Windows amd64), checked against the release's SHA256SUMS and kept whole in the cache entry - the CLI with
+#   its OpenTofu, OpenShell CLI and providers; nothing is built.
+#   0.0.x: as upstream's installer builds it, without that installer's system changes: the pinned release
 # tag cloned into the cache entry, its dependencies installed and built with cMeta's Node.js (tool/node-js) and npm's
 # cache inside the entry, then a launcher content/bin/nemoclaw that runs bin/nemoclaw.js with that Node and points
 # NemoClaw at cMeta's OpenShell CLI (NEMOCLAW_OPENSHELL_BIN, tool/openshell). The npm package "nemoclaw" is a
-# placeholder (222 bytes, not NVIDIA's), so npm is not the source. Linux and macOS; Windows through WSL2 (--on=wsl).
+# placeholder (222 bytes, not NVIDIA's), so npm is not the source. 0.0.x: Linux and macOS; Windows through WSL2 (--on=wsl).
 #
 #   cx tool setup nemoclaw                  # detect, else build the pinned tag
 #   cx tool run nemoclaw -- --version
@@ -17,7 +21,7 @@ authors: Grigori Fursin
 names:
   - nemoclaw
 
-default_version: '0.0.145'
+default_version: '0.1.2'
 
 match_version:
   - regex: '(\d+\.\d+\.\d+)'
@@ -39,9 +43,10 @@ extra_paths:
     - '{{user_home}}/.local/bin'
     - '/opt/homebrew/bin'
 
-# The build needs git and Node.js, set up by api_v1.py itself
+# The build of 0.0.x needs git and Node.js, set up by api_v1.py itself
 skip_common_install_uses: True
 
 install_help_text: |
-  Could not set up NVIDIA NemoClaw here. It runs on Linux and macOS with Docker (Windows: in WSL2, --on=wsl) and needs
-  Node.js 22.19 or newer. Upstream's installer: curl -fsSL https://www.nvidia.com/nemoclaw.sh | bash
+  Could not set up NVIDIA NemoClaw here. 0.1.0 and later: NVIDIA's archives for Linux (amd64, arm64), macOS (arm64)
+  and Windows (amd64); 0.0.x runs on Linux and macOS with Docker (Windows: in WSL2, --on=wsl) and needs Node.js 22.19
+  or newer. Upstream's installer: curl -fsSL https://www.nvidia.com/nemoclaw.sh | bash

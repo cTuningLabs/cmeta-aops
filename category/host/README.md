@@ -17,6 +17,11 @@ platform tools on first use). `status` shows the device `up ... via <parent> (mo
 split the probed state and put something that changes into an alias; when the route matters for a
 measurement, it is provenance of that run, not a second identity.
 
+**A USB device** (`type: usb`: a development board, a debug probe, an accelerator stick) is a host too, so that
+`cx host status` and `cx host ls` say which machine it is plugged into, the way they do for a phone. It runs no
+command of its own: `run`, `ssh` and `restart` say so, and a program reaches it through its compute target. See
+"USB devices" below.
+
 Declared by hand in `_desc.yaml`; observed by `cx host probe` in `state.yaml` (never edited by hand).
 
 ## Naming
@@ -48,7 +53,7 @@ cx host ls [--tags=ubuntu] [--machine=my-pc] [--type=ssh] [--status|--active] [-
                                       columns: HOST TYPE MACHINE (STATUS) OS SUDO DOCKER PODMAN CMETA AOPS PROBED
                                       (DOCKER/PODMAN: the client version the probe saw, "-" = not installed,
                                       "(daemon down)" = a Docker client without a running daemon)
-cx host status [host] [-d] [--timeout=3] [--cmd_timeout=20]
+cx host status [host] [-d] [--timeout=3] [--cmd_timeout=20] [--public_timeout=10]
                                       one line per host: HOST TYPE OS STATUS ADDRESS; -d (--details) adds TIME and, under a
                                       moving device, what each parent answered and how long it took
                                       here | up | stopped (a WSL distro between uses: wsl.exe starts it for the next command, so probe, sync, upgrade and restart take it) | down | missing | via <parent> down | timeout (...)
@@ -64,6 +69,8 @@ cx host run --tags=ubuntu "<command>" the same on a selection (--machine, --type
 cx host run <host> --script=<file>    a local script on the host's shell stdin ("bash -l -s < file"; PowerShell: base64 lines on stdin, decoded as UTF-8 and run by an -EncodedCommand reader - never "-Command -")
 cx host run <host> "<command>" --interactive   a terminal for the command (ssh -t / docker exec -it): it can ask its questions; needs a terminal here (not with --capture or --script)
 cx host ssh <host> [--screen[=<name>]] [--x11] [--forward=1455,8080:80] [--dry_run]   interactive shell (also: shell, login)
+cx host ssh <host> --as=<account>     the shell of ANOTHER account of the host (below: "Another account of a host")
+cx host run <host> "<command>" --as=<account>   the command, or the --script, as that account
 cx host screens <host|selection> [--quit=<name>]   the GNU Screen sessions there: name, pid, state, start time, window titles (read only; --quit ends one first)
                                       a host without cMeta (a testbed's frontend): its own GNU Screen lists them; neither there: said
 cx host wait <host> --until="<shell condition>" [--every=30] [--timeout=3600]   wait on the host until the condition
@@ -100,6 +107,30 @@ cx host upgrade [host|selection] [--version=0.33.0] [--sync] [--restart [--yes] 
 cx host upgrade <host> [--engine-] --system [--firmware] [--check]   the OS packages (and firmware) too: "cx task run upgrade-os" on the host
 cx host upgrade <host> --engine- --system --full                       apt's dist-upgrade: also what a plain upgrade keeps back (a new kernel)
 ```
+
+## Another account of a host
+
+A host's record names ONE login (`access: user:`). A machine often has more accounts than that one - the account
+that runs a site, with no password, no sudo and no key of its own: nobody signs in to it from outside, and its
+administrator becomes it with `sudo`. `--as=<account>` does that step:
+
+```console
+cx host ssh my-server --as=site-runner                 # a login shell of that account, as "sudo -iu site-runner" gives
+cx host run my-server "id -un" --as=site-runner        # a command as that account, from its home
+cx host run my-server --script=check.sh --as=site-runner
+```
+
+- **An ssh host:** the login user of the record becomes the account with `sudo`, so that user must be allowed to. A
+  command and a script run in the host's shell as the account, from its home (`/` when it has none), and `sudo` asks
+  nothing (`sudo -n`): where it would want a password the command fails and says so. `cx host ssh` and `cx host run
+  ... --interactive` have a terminal: there `sudo` may ask.
+- **A WSL distro and a container** take an account themselves (`wsl.exe --user`, `exec -u`): no `sudo` is involved.
+- **Not for** a Windows host, a phone, or this machine when it runs Windows; not together with `--screen`,
+  `--project` or `--raw`. The name is checked before anything runs (letters, digits, `_`, `.`, `-`).
+- Nothing is written into the host's record, and without the flag every command line is what it was.
+- A record may name the other accounts of its machine - `users:`, a mapping by name (what each entry holds is read
+  by whatever sets the machine up). `cx host ls -j` lists their names for every host (`accounts`): a page offers them
+  beside the host's own login. `--as` takes any account of the host, declared or not.
 
 ## Persistent terminals with GNU Screen
 
@@ -164,7 +195,7 @@ does not automatically retire a machine that may still have other active hosts.
 `status` (and `ls --status`) checks every host at once: an ssh host is a TCP connect to its port and sshd's
 identification line (`--timeout`, 3 s): `up` when the line comes, `refused` when the port accepts and closes
 without it (a wedged sshd, a source penalised by OpenSSH 9.8+), `no banner` when it stays silent - the last two
-cannot run a command, whatever the port says; a WSL distro `wsl -l -v`; a container `docker inspect`; an adb device `adb devices` on
+cannot run a command, whatever the port says; a WSL distro `wsl -l -v`; a container `docker inspect`; an adb device `adb devices` (a USB device the USB listing) on
 its parent, through the parent's ssh when the parent is another machine - and a device that moves asks all
 its candidate parents at once. Every check that runs a command is killed at `--cmd_timeout` (20 s) and
 reported as `timeout (...)`: a hung adb server or ssh never holds the table. The table appears when the
@@ -178,7 +209,8 @@ the probed one. (The global `-v` is not the switch: `CMETA_VERBOSE=true` sits in
 
 A host named outright that is down is an error; in a selection it is skipped and reported.
 `restart` asks y/N unless `--yes` or `-q`, reboots (`sudo -n shutdown -r now`; Windows `shutdown /r /t 5`;
-WSL `wsl -t` + start; `docker restart`; `adb reboot`; or the host's `commands: restart`), waits until the
+WSL `wsl -t` + start; `docker restart`; `adb reboot`; or the host's `commands: restart` - a USB device has no
+restart of its own, so it says so), waits until the
 host answers again, then runs its `commands: after_restart` on it (the servers to bring up).
 
 A host with `projects` is then waited for (since 2026-10-29): every project's server URL is checked on the host
@@ -217,10 +249,10 @@ upgrade ok; a reboot is required` - then `--restart --yes`, or `cx host restart`
 
 ```yaml
 machine: machine,fc0812696c6a4145::lab-laptop,bca369ecc0aa4b0e
-type: ssh                      # ssh | wsl | docker | adb
+type: ssh                      # ssh | wsl | docker | adb | ios | usb
 os: ubuntu
-via: host,...::my-pc-win,...     # wsl / docker / adb only: the host that runs wsl.exe / docker / adb
-via:                                     # or a LIST of candidate parents for a device that moves (adb):
+via: host,...::my-pc-win,...     # wsl / docker / adb / ios / usb only: the host that runs wsl.exe / docker / adb, the Mac, the machine a USB device is plugged into
+via:                                     # or a LIST of candidate parents for a device that moves (adb, usb):
   - host,...::lab-thinkpad-ubuntu,...   #   tried after the one in state.yaml via_now, first that sees the serial wins
   - host,...::my-pc-win,...
 
@@ -240,6 +272,15 @@ access:
                                # status, run and probe (Grid'5000, 2026-12-06); push and sync build their ssh from
                                # the same parts, not yet tried through a jump. One level (a jump host has no jump of
                                # its own), and no path with spaces in the jump's command
+  share: auto                  # ONE approved connection for every command (2026-12-26), optional: a gateway that asks for
+                               # an approval at every login (a link to open in a browser) - "cx host connect <host>" in a
+                               # window of its own opens it (approve there, keep the window open; --check, --stop), then
+                               # every ssh of cMeta to the host goes through it and none logs in by itself (it stops at
+                               # once while the connection is not open). auto: the system ssh's sharing on Linux / macOS;
+                               # on Windows the ssh of a WSL distro (wsl, wsl:<distro>), else PuTTY's plink -share (plink)
+                               # - Windows' own ssh cannot share a connection, Git's cannot pass a command through one.
+                               # push / pull / sync go through it too (rclone's sftp: share wsl or ssh - plink carries
+                               # commands only). Not with jump
   gate:                        # in a JUMP host's record, optional: cMeta's own pace of the new connections through it,
     gap: 1                     # shared by every cx process of this machine (files/gate.py runs before the jump's ssh in
     per_minute: 20             # the ProxyCommand, the starts in state::local:host-gate): gap seconds apart, at most
@@ -252,6 +293,7 @@ access:
   distro: ubuntu-24.04-on-usb-x        # wsl
   container: cmeta-ubuntu24-amd64            # docker (+ image, keepalive, run_args for the first "up"; engine: podman for a podman container)
   serial: R52Y80BXRAK                  # adb
+  usb: {vendor: '0483', serial: '...'} # usb (see "USB devices")
 
 cmeta:
   home: /home/user/CMETA
@@ -419,6 +461,12 @@ by `status`, one line each under the project: `works` (HTTP 2xx or 3xx; a redire
 page answers 303), `http <code>`, `timeout`, `unreachable`. A `server.url` that is not a loopback, private or
 link-local address is checked from here the same way (the static sites). The host page of the cserver shows them
 as links.
+
+Those checks run at the same time as the checks of the hosts and wait `--public_timeout` (10 s) for an answer -
+longer than a host's TCP probe, since a busy site, or a front server waiting for a stuck backend, answers in
+seconds; `timeout` then says the seconds waited (`no answer within 10 s`). Each result keeps the `seconds` its
+check took, and one that `works` but took more than 3 s is `slow` (`slow: 4.2 s` beside its line): the site
+answers, late. The status words stay the ones above for every reader of them.
 
 A site whose public address answers otherwise when all is well says which answers are the right ones:
 `server.public_expected_status`, one status or a list, as `expected_status` is for the check on the host. A site
@@ -828,6 +876,54 @@ locked parts with `--identity=<person key>` when it is not who I am there - the 
     cx task run untar <host>-<chain>+<when>.tar.zst --chain --directory=restore            # the chain up to that part
     cx task run untar <host>-<chain>.tar.zst --chain --until=20261120 --directory=restore   # up to a day
     for a in <host>-<chain>.tar.zst <host>-<chain>+*.tar.zst; do zstd -dc $a | ssh <host> "sudo tar -xpf - --listed-incremental=/dev/null --numeric-owner -C /"; done
+
+## USB devices
+
+A board on a machine's USB is declared by what that machine's USB listing shows of it - its vendor id and its
+serial number, the product id when only one product of the vendor is meant - and is reached through that machine
+(`via:`: one parent, or a list of candidates for a board that moves between machines):
+
+```yaml
+machine: machine,...::lab-board-1,...
+type: usb
+os: none                       # bare metal: the OS column says so
+via:                           # the machines it may be plugged into, asked all at once
+  - host,...::lab-laptop-win,...
+  - host,...::lab-pc-ubuntu,...
+access:
+  usb:
+    vendor: '0483'             # 4 hex digits, QUOTED: YAML reads a bare 0x0483 or 1155 as a number (refused)
+    product: '374b'            # optional
+    serial: 'ABCD00001111222233334444'   # as the parent lists it; compared without regard to case
+```
+
+`status` lists the USB devices present on each candidate parent - Windows `Get-PnpDevice -PresentOnly`
+(`USB\VID_xxxx&PID_yyyy\<serial>`), Linux the `idVendor`, `idProduct`, `serial` and `product` files of
+`/sys/bus/usb/devices/*`, macOS `ioreg -p IOUSB -l` - once per parent for the whole table. The board is `up` where
+its serial is listed (`usb 0483:<serial> via <parent> (moves)`), else `down`, and the parent that saw it is kept in
+`state.yaml` (`via_now`, `via_seen_at`) as for a phone. Which listing a parent gives comes from its shell
+(PowerShell or cmd: Windows), then the kernel its last probe recorded, then its declared `os:`; a parent that none of
+these describes is reported, not guessed. A host without a serial says `no serial declared (connected: <vendor>:<product>
+<serial>, ...)` - any board of that vendor would do, so it is never `up`.
+
+A device that reports **no serial number** (an accelerator stick) declares `serial: none` with its product id; it is
+`up` when one device with these ids is plugged in, and two of them cannot be told apart (`several connected, no
+serial tells them apart (...)`, and the probe refuses). A device that shows **other ids in another state** - a boot
+loader before its firmware is loaded - lists them under `also:`; it is found by either, and the probe records by which
+(`usb: state:`):
+
+```yaml
+access:
+  usb:
+    vendor: 'aa01'             # the ids it shows when it runs
+    product: '0002'
+    serial: none               # it has none: the ids alone say which device it is
+    also:                      # the ids it shows before its firmware is loaded
+      - {vendor: 'bb03', product: '0004', state: firmware not loaded}
+``` `probe` records what the listing says
+of it (`usb:` vendor, product, serial, name, and `probed_via`). `run`, `ssh` and `restart` refuse it: flashing,
+resetting and running a program on a board belong to its compute target, which knows the board's tools
+(`cx program run <program> --compute=<target> --use.target--<target>.device=<machine>`).
 
 ## Drivers
 

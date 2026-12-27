@@ -127,8 +127,10 @@ def test_java_and_javac_keep_the_default(tmp_path):
 
 def test_compiler_tool_with():
     path = REPO_ROOT / "task" / "compiler" / "api_v1.py"
-    src = path.read_text(encoding = "utf-8").replace(
-        "from task_c36be4b9314a45e0.api.ctask import InitCTask", "class InitCTask:\n    pass")
+    # the whole import line: the compiler task imports more than InitCTask (targets, built_like)
+    src = "\n".join("class InitCTask:\n    pass\ntargets = built_like = None"
+                    if line.startswith("from task_c36be4b9314a45e0.api.ctask import ") else line
+                    for line in path.read_text(encoding = "utf-8").splitlines())
     ns = {"__name__": "compiler", "__file__": str(path)}
     exec(compile(src, str(path), "exec"), ns)
     t = ns["CTask"].__new__(ns["CTask"])

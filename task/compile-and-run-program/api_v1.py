@@ -27,6 +27,12 @@ from task_c36be4b9314a45e0.api import provenance
 # ("summary"): what ran, on which targets with which tools, the input, the command, how long it
 # took, what it produced and where, the checks. A program's hooks add to it (customize_summary).
 
+def decoupled_stopped(ctx):
+    """True when --cmd_prepare stopped this call at a cmd step (the task category, "THE DECOUPLED RUN")."""
+    d = (ctx.get('tasks') or {}).get('decoupled')
+    return isinstance(d, dict) and bool(d.get('stopped'))
+
+
 def size_text(n):
     """A size in bytes as text, 1000-based."""
     if not isinstance(n, (int, float)):
@@ -1510,6 +1516,10 @@ class CTask(InitCTask):
 
             r = self.cm.access(p)
 
+            # --cmd_prepare stopped the call at a step of this pipeline: nothing more runs here, nothing is kept as done
+            if decoupled_stopped(ctx):
+                return {'return': 0}
+
             rx = self.cm.utils.files.write_file(path_repro_all, self.kept_state(ctx, r), safe_dump = True)
             if self.cm.catch_error(rx): return rx
 
@@ -1802,6 +1812,10 @@ class CTask(InitCTask):
                             if not ctx['tasks']['build_stamps']:
                                 del ctx['tasks']['build_stamps']
 
+                    # --cmd_prepare stopped the call at a step of this pipeline: nothing more runs here, nothing is kept as done
+                    if decoupled_stopped(ctx):
+                        return {'return': 0}
+
                     _impact = r.setdefault('_impact', {})
                     _impact['self_time_compile'] = ctx['tasks']['local'].get('compile-program', {}).get('_impact',{}).get('self_time')
                     _impact['self_time_compile_with_cmeta'] = time.monotonic() - self_time_compile_with_cmeta
@@ -1944,6 +1958,10 @@ class CTask(InitCTask):
                         }
 
                     r = self.cm.access(p)
+
+                    # --cmd_prepare stopped the call at a step of this pipeline: nothing more runs here, nothing is kept as done
+                    if decoupled_stopped(ctx):
+                        return {'return': 0}
 
                     rx = self.cm.utils.files.write_file(path_repro_run, self.kept_state(ctx, r), safe_dump = True)
                     if self.cm.catch_error(rx): return rx

@@ -39,13 +39,15 @@ from tool_c393ba5c6fa14f66.api.common_static_lib import download, safe_members, 
 HEADERS = {'url': 'https://github.com/KhronosGroup/OpenCL-Headers/archive/refs/tags/v{version}.tar.gz',
            'file': 'OpenCL-Headers-{version}.tar.gz',
            'dir': 'OpenCL-Headers-{version}',
-           'sha256': {'2026.05.29': 'd9e6c48357de5002da11ce45de600e0c3ffe6ab4f628a3b9fe2b38603161658a'}}
+           'sha256': {'2026.05.29': 'd9e6c48357de5002da11ce45de600e0c3ffe6ab4f628a3b9fe2b38603161658a',
+                      '2026.12.21': 'b9772a73e67dec655af06ba7f19c6b34f6f6b67f379728b5a44cf07e39eb2184'}}
 
 LOADER = {'url': 'https://github.com/KhronosGroup/OpenCL-ICD-Loader/archive/refs/tags/v{version}.tar.gz',
           'file': 'OpenCL-ICD-Loader-{version}.tar.gz',
           'dir': 'OpenCL-ICD-Loader-{version}',
           'def': 'loader/windows/OpenCL.def',
-          'sha256': {'2026.05.29': '48fd0c5181db7cd046f4f731d5955694892e10998d49d09ee0d997e7e04fd939'}}
+          'sha256': {'2026.05.29': '48fd0c5181db7cd046f4f731d5955694892e10998d49d09ee0d997e7e04fd939',
+                     '2026.12.21': '0fa722b38637df38b38bb7298bdc3b23c24c78adcf7d0db2112f77d1675c84c1'}}
 
 # Where a Linux system keeps its ICD loader (the development name first: a link takes either)
 LINUX_LOADER_NAMES = ['libOpenCL.so', 'libOpenCL.so.1']

@@ -39,6 +39,29 @@ def is_venv_python(path):
     return any(os.path.isfile(os.path.join(f, 'pyvenv.cfg')) for f in (folder, os.path.dirname(folder)))
 
 
+def venv_root(path):
+    """The folder of the virtual environment an interpreter belongs to (the one with its pyvenv.cfg), or None."""
+    folder = os.path.dirname(os.path.abspath(path))
+    for f in (folder, os.path.dirname(folder)):
+        if os.path.isfile(os.path.join(f, 'pyvenv.cfg')):
+            return f
+    return None
+
+
+def same_python(path1, path2):
+    """
+    Whether two interpreters are one environment. A venv's python on Linux and macOS is a link to its base
+    interpreter, and two venvs made on one base (uv's: cMeta as a uv tool, and a "uv venv" activated in the shell)
+    resolve to the same file: same_path() calls them one, and a plain request took cMeta's own environment instead
+    of the activated venv - a program's packages went into the uv tool's env (2026-12-24). A venv is compared by
+    its folder; anything else as before.
+    """
+    root1, root2 = venv_root(path1), venv_root(path2)
+    if root1 or root2:
+        return bool(root1 and root2) and same_path(root1, root2)
+    return same_path(path1, path2)
+
+
 def venv_home(path):
     """The folder of the base interpreter a venv was made on (the "home" line of its pyvenv.cfg), or None."""
     folder = os.path.dirname(os.path.abspath(path))
@@ -217,6 +240,14 @@ class CTool(InitCTool):
 
         if _venv_path:
             _venv_path = os.path.abspath(_venv_path)
+
+            # venv_path is the folder that holds the venv (<venv_path>/.venv): a venv named there itself would get a
+            # new venv inside it - a second Python with its packages, gigabytes for PyTorch (2026-12-26: a venv of
+            # another program, given to share its PyTorch, got a .venv of its own inside)
+            if os.path.isfile(os.path.join(_venv_path, 'pyvenv.cfg')) and not os.path.isdir(os.path.join(_venv_path, '.venv')):
+                return self.cm.error(f'venv_path={_venv_path} is a venv itself: venv_path is the folder that holds one '
+                                     f'(its .venv)' + (f' - venv_path={os.path.dirname(_venv_path)}'
+                                                       if os.path.basename(_venv_path) == '.venv' else ''))
             params['venv_path'] = _venv_path
 
             # Detect only the venv in venv_path: a venv found elsewhere (on PATH, activated, or the one
@@ -366,8 +397,8 @@ class CTool(InitCTool):
         # request ran the program on it, without the activated environment's packages. A conda base is left where
         # the PATH puts it (see activated_environment_python).
         activated = activated_environment_python()
-        if activated and not same_path(activated, self_python_path):
-            paths[:] = [p for p in paths if not same_path(p[1:] if p.startswith('!') else p, activated)]
+        if activated and not same_python(activated, self_python_path):
+            paths[:] = [p for p in paths if not same_python(p[1:] if p.startswith('!') else p, activated)]
             paths.insert(0, '!' + activated)
 
 #        # Check if .venv in the current directory

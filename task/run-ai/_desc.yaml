@@ -63,6 +63,8 @@ cli_params:
   prompt_cache_minutes: {type: int, hint: 'minutes; Claude Code takes 5 or 60'}
   main_screen: bool
   autocompact: {type: str, hint: 'auto, or tokens: 400k'}
+  send: {type: str, bare: 'the prompt (the words after the flags) is the message'}
+  as_typed: bool
 
 uses:
   - task: runner,1e48cc0c5f6041a5

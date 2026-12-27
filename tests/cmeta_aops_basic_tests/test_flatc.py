@@ -116,12 +116,17 @@ def tool(flatc, server):
     return t
 
 
+def pinned():
+    """The version installed by default (_desc.yaml): a bump of the pin keeps these tests as they are."""
+    return str(yaml.safe_load((REPO_ROOT / "tool" / "flatc" / "_desc.yaml").read_text(encoding = "utf-8"))["default_version"])
+
+
 def test_install_checks_the_pinned_digest(flatc, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     asset = zipped("flatc", b"\x7fELF flatc")
-    url = flatc["RELEASES"].format(version = "25.12.19") + "Linux.flatc.binary.g++-13.zip"
-    spec = dict(flatc["SPEC"], checksum = {"sha256": {"25.12.19": {"Linux.flatc.binary.g++-13.zip":
-                                                                   hashlib.sha256(asset).hexdigest()}}})
+    url = flatc["RELEASES"].format(version = pinned()) + "Linux.flatc.binary.g++-13.zip"
+    spec = dict(flatc["SPEC"], checksum = {"sha256": {pinned(): {"Linux.flatc.binary.g++-13.zip":
+                                                                 hashlib.sha256(asset).hexdigest()}}})
     monkeypatch.setitem(flatc, "SPEC", spec)
     r = tool(flatc, {url: asset}).install(context("linux", "amd64"), {"control": {}})
     assert r["return"] == 0 and r["install_cmd"] is None
@@ -131,7 +136,8 @@ def test_install_checks_the_pinned_digest(flatc, tmp_path, monkeypatch):
 
 def test_install_refuses_another_digest(flatc, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    url = flatc["RELEASES"].format(version = "25.12.19") + "Windows.flatc.binary.zip"
+    assert pinned() in flatc["SPEC"]["checksum"]["sha256"]      # the pinned version has its digests in the tool
+    url = flatc["RELEASES"].format(version = pinned()) + "Windows.flatc.binary.zip"
     r = tool(flatc, {url: zipped("flatc.exe", b"MZ not the release")}).install(context("windows", "amd64"), {"control": {}})
     assert r["return"] == 1 and "SHA-256 mismatch" in r["error"]
 

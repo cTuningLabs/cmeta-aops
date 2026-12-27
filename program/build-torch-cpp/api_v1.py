@@ -214,6 +214,13 @@ class CProgram(InitCProgram):
         if 'cuda' in compute:
             if 'CMAKE_CUDA_COMPILER' not in d:
                 d['CMAKE_CUDA_COMPILER'] = _global['nvcc']['qpath']
+
+            # The toolkit of that nvcc for every part that looks for one (FindCUDAToolkit: Kineto's CUPTI; PyTorch's
+            # FindCUDA), never another toolkit of the system (/usr/local/cuda)
+            home = (((_global['nvcc'].get('features') or {}).get('paths') or {}).get('home') or '')
+            if home and os.path.isdir(home):
+                d.setdefault('CUDAToolkit_ROOT', self.cm.q(home))
+                d.setdefault('CUDA_TOOLKIT_ROOT_DIR', self.cm.q(home))
             if 'USE_CUDA' not in d:
                 d['USE_CUDA'] = 'ON'
             if 'USE_CUDNN' not in d:

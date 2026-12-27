@@ -40,7 +40,7 @@ names:
   - pi
   - pi.cmd
 
-default_version: '1.6.1'
+default_version: '1.11.0'
 
 # The npm package that publishes a version: the project moved from its author's scope to its organisation's with 0.74.0
 packages:

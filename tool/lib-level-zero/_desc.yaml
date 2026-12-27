@@ -17,7 +17,7 @@ skip_detect: True
 names:
   - ze_api.h
 
-default_version: '1.36.0'
+default_version: '1.37.0'
 
 cmd_get_versions: '{{global.git.qpath}} ls-remote --tags https://github.com/oneapi-src/level-zero'
 cmd_get_versions_uses:

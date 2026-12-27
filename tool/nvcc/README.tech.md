@@ -24,7 +24,8 @@ when the programs it builds could not run here:
 
 - **the GPU is older than the toolkit's oldest architecture.** CUDA 12 dropped Kepler (sm_35,
   sm_37), and CUDA 13 dropped Maxwell, Pascal and Volta (sm_50 to sm_70). The check uses
-  `nvcc --list-gpu-arch`;
+  `nvcc --list-gpu-arch`, and for an nvcc before CUDA 11.0, which has no such option (CUDA 10.2 of Jetson Linux
+  R32), the allowed values of `--gpu-architecture` in its `--help`;
 - **the driver is for an older major CUDA version** (a CUDA 13 toolkit with a driver for CUDA 12);
 - **a Linux glibc that the toolkit's headers contradict:** glibc 2.41 and newer declare the C23 functions
   `cospi` and `sinpi` (2.42 also `rsqrt`) noexcept, CUDA 12 and older without it, so nvcc stops on every
@@ -81,6 +82,10 @@ JetPack 6) and the newer ones its upgrade package runs. A toolkit newer than the
 `cuda_compat` (a newer driver library in `compat/`), and `lib-cuda` puts `compat/` first in the library path of
 what is built and run with it. Without `--version`, a Jetson with JetPack 5 gets CUDA 12.2 this way. The GPU's
 device files are `root:video`: `cx task run detect-targets` says when they refuse the user.
+
+Jetson Linux R32 (JetPack 4.6.x: the original Jetson Nano, TX1, TX2, Xavier) has CUDA 10.2 from JetPack's apt
+repository and no upgrade package: its `tegra:` row names no newer CUDA, NVIDIA's archives have none as old, and
+the CUDA 10.2 of `/usr/local/cuda-10.2` is the one found (seen on a Jetson Nano with R32.5.1, 2026-12-25).
 
 ## The host compiler
 

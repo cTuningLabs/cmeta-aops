@@ -393,12 +393,13 @@ def _version_matches(spec, version):
 
 
 @pytest.mark.parametrize('built, asked, version, outside', [
-    ('2.15.0', '', '2026.1', False),            # nothing asked: the release Intel names for 2.15
+    ('2.16.0', '', '2026.2', False),            # nothing asked: the release Intel names for 2.16
+    ('2.15.0', '', '2026.1', False),            # ... and for 2.15
     ('2.14.1', '', '2026.1', False),
     ('2.13.0', '', '2026.0', False),
     ('2.12.0', '', '2025.3', False),
     ('2.11.0', '', None, False),                # a version no rule names asks nothing
-    ('2.16.0', '', None, False),
+    ('2.17.0', '', None, False),
     ('', '', None, False),                      # a branch: no version to look up
     ('2.15.0', '2026.0', None, False),          # asked, and inside what is seen to work
     ('2.15.0', '2026.2.0', None, False),
@@ -411,13 +412,13 @@ def test_the_toolkit_release_a_pytorch_version_is_built_with(build, pytorch, bui
     rules = pytorch['toolkits']['xpu']['oneapi']
     r = build.toolkit_request(rules, built, asked, _version_matches)
     assert (r['version'], r['outside']) == (version, outside)
-    assert (r['rule'] is None) == (built in ('', '2.11.0', '2.16.0'))
+    assert (r['rule'] is None) == (built in ('', '2.11.0', '2.17.0'))
 
 
 def test_build_pytorch_declares_the_oneapi_release_of_each_pytorch_and_asks_it_before_the_compiler(pytorch):
     rules = pytorch['toolkits']['xpu']['oneapi']
     assert {r['program_version']: r['version'] for r in rules} == {
-        '>=2.15,<2.16': '2026.1', '>=2.14,<2.15': '2026.1', '>=2.13,<2.14': '2026.0', '>=2.12,<2.13': '2025.3'}
+        '>=2.16,<2.17': '2026.2', '>=2.15,<2.16': '2026.1', '>=2.14,<2.15': '2026.1', '>=2.13,<2.14': '2026.0', '>=2.12,<2.13': '2025.3'}
     assert all(r['source'].startswith('https://www.intel.com/') for r in rules)
 
     # every named line is a release the oneapi tool can install, on both systems
@@ -452,6 +453,8 @@ def test_every_build_asks_the_cmake_its_cmakelists_asks_for(build, pytorch, buil
 @pytest.mark.parametrize('built, versions, older', [
     ('2.15.0', ['32.0.101.8804'], ['32.0.101.8804']),                       # older than the one Intel names
     ('2.15.0', ['32.0.101.9033'], []),                                      # the named one itself
+    ('2.16.0', ['32.0.101.9033'], ['32.0.101.9033']),                       # 2.16 names a newer one
+    ('2.16.0', ['32.0.101.9175'], []),
     ('2.15.0', ['32.0.102.1', '32.0.101.8804'], ['32.0.101.8804']),         # two adapters, one of them older
     ('2.15.0', ['unknown', ''], []),                                        # what cannot be compared is not judged
     ('2.14.0', ['32.0.101.8804'], []),                                      # a version no rule names
@@ -461,7 +464,7 @@ def test_a_driver_older_than_the_one_its_vendor_names_is_said(build, pytorch, bu
     rules = pytorch['drivers']['xpu']['windows']
     rule, found = build.drivers_older_than_named(rules, built, versions, _version_matches)
     assert found == older
-    assert (rule is not None) == (built == '2.15.0')
+    assert (rule is not None) == (built in ('2.15.0', '2.16.0'))
     assert 'linux' not in pytorch['drivers']['xpu']        # Intel's page names no driver version for Linux
 
 

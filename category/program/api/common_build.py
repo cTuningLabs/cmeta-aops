@@ -18,6 +18,13 @@ The optional parts of such a build - resolve_components(): a program declares it
 of them ("variations") in its _desc.yaml; a request turns parts on or off (--compile.components.<name>, <name>-) or
 names a set (--compile.variation=<name>); the function says, for this system and these targets, which parts are on,
 why, the build variables that follow and the submodules that need not be fetched with everything under them.
+
+The flags a Python records for itself - python_flags_for_compiler(): setuptools adds them to every C extension it
+compiles, and an older compiler may refuse one that the Python's own compiler knew (uv's Pythons and gcc 7); the
+function gives that Python a copy of its settings without them, in a folder of the build.
+
+Fixes of a source its own build gets wrong somewhere - apply_source_fixes(): the rules a program declares as data
+(source_fixes: in its _desc.yaml), applied to a file only while it still holds the text.
 """
 
 import os
@@ -540,3 +547,207 @@ def resolve_components(components, variations = None, variation = None, asked = 
     return {'return': 0, 'parts': parts, 'flags': flags, 'not_recursive': not_recursive, 'not_in_source': not_in_source,
             'lines': lines, 'variation': variation or ''}
 
+
+
+# ------------------------------------------------------------------------------------------------------------------
+# The flags a Python records for itself and a C compiler refuses
+#
+# setuptools compiles a C extension with the compiler of the build (CC) and ALWAYS adds the flags the Python records
+# for itself (its sysconfig CFLAGS, CCSHARED, LDSHARED); a variable of the environment can add flags, never take one
+# away. A Python built elsewhere records the flags of its own compiler: the standalone Pythons that uv installs are
+# built with a recent clang and record -fstack-clash-protection, which gcc knows only from version 8. A Jetson Nano
+# (Ubuntu 18.04, gcc 7.5, the newest gcc its CUDA 10.2 takes is 8) then built all of PyTorch's C++ and CUDA and
+# failed at its last step, the three small C files of torch._C (2026-12-26).
+#
+# python_flags_for_compiler() asks the Python for its recorded settings, tries their flags with the compiler and, when
+# the compiler refuses some, writes a copy of the settings without them into a folder of the build; the variables it
+# returns make that Python (and only that installation) read the copy - the standard _PYTHON_SYSCONFIGDATA_NAME of
+# sysconfig, the module found through PYTHONPATH. A compiler that accepts every flag changes nothing.
+
+SYSCONFIG_COPY = '_sysconfigdata_cmeta_build'
+
+# the options of a compiler whose value is the next word
+_FLAGS_WITH_A_VALUE = ('-arch', '-isysroot', '-isystem', '-include', '-imacros', '-iquote', '-idirafter', '-target',
+                       '-Xlinker', '-Xclang', '-Xpreprocessor', '-framework', '-MF', '-MT', '-MQ', '-x')
+
+_PYTHON_SETTINGS = r'''
+import json, sys, sysconfig
+name, values = '', {}
+if hasattr(sysconfig, '_get_sysconfigdata_name'):
+    name = sysconfig._get_sysconfigdata_name()
+    try:
+        values = __import__(name, globals(), locals(), ['build_time_vars'], 0).build_time_vars
+    except ImportError:
+        name, values = '', {}
+print(json.dumps({'name': name, 'implementation': sys.implementation.name, 'version': list(sys.version_info[:2]),
+                  'base_prefix': sys.base_prefix, 'values': values}))
+'''
+
+
+def flag_groups(text):
+    """The flags of a compiler line as groups: one word, or an option and its value ('-arch arm64')"""
+    import shlex
+    try:
+        words = shlex.split(text or '')
+    except ValueError:
+        words = (text or '').split()
+    groups = []
+    i = 0
+    while i < len(words):
+        if words[i] in _FLAGS_WITH_A_VALUE and i + 1 < len(words):
+            groups.append(words[i:i + 2])
+            i += 2
+        else:
+            groups.append([words[i]])
+            i += 1
+    return [g for g in groups if g[0].startswith('-')]
+
+
+def compiler_refuses(cc, groups, folder, run = subprocess.run):
+    """The groups of flags that the C compiler cc (a path, or a command line such as "cc -pthread") refuses: the whole
+    set is tried first, each group alone only when the set is refused"""
+    import shlex
+    os.makedirs(folder, exist_ok = True)
+    src = os.path.join(folder, 'cmeta_flag_check.c')
+    obj = os.path.join(folder, 'cmeta_flag_check.o')
+    with open(src, 'w', newline = '\n') as f:
+        f.write('int cmeta_flag_check;\n')
+    words = shlex.split(cc) if os.name != 'nt' else [cc]
+
+    def accepted(flags):
+        try:
+            r = run(words + flags + ['-x', 'c', '-c', src, '-o', obj], stdin = subprocess.DEVNULL,
+                    stdout = subprocess.PIPE, stderr = subprocess.PIPE, timeout = 60)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return r.returncode == 0
+
+    try:
+        whole = accepted([w for g in groups for w in g])
+        if whole is None:
+            return None
+        if whole:
+            return []
+        # a compiler that fails without any flag says nothing about the flags
+        if not accepted([]):
+            return None
+        return [g for g in groups if accepted(g) is False]
+    finally:
+        for p in (src, obj):
+            if os.path.isfile(p):
+                os.remove(p)
+
+
+def without_flags(values, refused):
+    """The recorded settings with each refused group of flags taken out of every text, as whole words"""
+    out = {}
+    for k, v in values.items():
+        if isinstance(v, str):
+            for g in refused:
+                pattern = r'(?<![^\s\'"])' + r'\s+'.join(re.escape(w) for w in g) + r'(?![^\s\'"])'
+                v = re.sub(pattern, '', v)
+            if v != values[k]:
+                v = re.sub(r'(?<=\S) {2,}(?=\S)', ' ', v)
+        out[k] = v
+    return out
+
+
+def python_flags_for_compiler(python, cc, folder, run = subprocess.run, environ = None):
+    """The variables that make the Python `python` give setuptools its recorded settings without the flags the C
+    compiler `cc` refuses (see above).
+
+    Returns {'return': 0, 'refused': [flags], 'env': {...}, 'file': <the copy>}: 'refused' and 'env' are empty when the
+    compiler accepts every flag; 'note' says why nothing was checked (a Python that does not tell its settings)."""
+    import json
+    environ = dict(os.environ if environ is None else environ)
+    # the settings of the installation itself, not of a copy named by the caller's environment
+    environ.pop('_PYTHON_SYSCONFIGDATA_NAME', None)
+    try:
+        r = run([python, '-I', '-c', _PYTHON_SETTINGS], stdin = subprocess.DEVNULL, stdout = subprocess.PIPE,
+                stderr = subprocess.PIPE, env = environ, timeout = 120)
+        facts = json.loads(r.stdout) if r.returncode == 0 else {}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        facts = {}
+    values = facts.get('values') or {}
+    if not facts.get('name') or not values:
+        return {'return': 0, 'refused': [], 'env': {}, 'note': f'{python} does not tell its recorded settings'}
+
+    groups = []
+    for key in ('CFLAGS', 'CCSHARED'):
+        for g in flag_groups(values.get(key)):
+            if g not in groups:
+                groups.append(g)
+    refused = compiler_refuses(cc, groups, folder, run = run)
+    if refused is None:
+        return {'return': 0, 'refused': [], 'env': {}, 'note': f'the compiler {cc} did not start'}
+    if not refused:
+        return {'return': 0, 'refused': [], 'env': {}}
+
+    import pprint
+    same = (facts['implementation'], facts['version'], facts['base_prefix'])
+    text = (f'# Written by cMeta (category/program/api/common_build.py, python_flags_for_compiler): the settings that\n'
+            f'# {python} records for itself, without the flags its C compiler refuses:\n'
+            f'#   compiler: {cc}\n'
+            f'#   refused:  {" ".join(" ".join(g) for g in refused)}\n'
+            f'# Read through _PYTHON_SYSCONFIGDATA_NAME={SYSCONFIG_COPY}; another Python reads its own settings.\n'
+            f'\n'
+            f'import sys\n'
+            f'\n'
+            f'if (sys.implementation.name, list(sys.version_info[:2]), sys.base_prefix) == {same!r}:\n'
+            f'    build_time_vars = {pprint.pformat(without_flags(values, refused), width = 116, indent = 4)}\n'
+            f'else:\n'
+            f'    build_time_vars = __import__("_sysconfigdata_%s_%s_%s" % (sys.abiflags, sys.platform,\n'
+            f'                                 getattr(sys.implementation, "_multiarch", "")),\n'
+            f'                                 globals(), locals(), ["build_time_vars"], 0).build_time_vars\n')
+    os.makedirs(folder, exist_ok = True)
+    path = os.path.join(folder, SYSCONFIG_COPY + '.py')
+    with open(path + '.new', 'w', encoding = 'utf-8', newline = '\n') as f:
+        f.write(text)
+    os.replace(path + '.new', path)
+    return {'return': 0, 'refused': [' '.join(g) for g in refused], 'file': path,
+            'env': {'_PYTHON_SYSCONFIGDATA_NAME': SYSCONFIG_COPY, '+PYTHONPATH': [folder]}}
+
+
+# ------------------------------------------------------------------------------------------------------------------
+# Fixes of a source tree, as data of the program (source_fixes: in its _desc.yaml)
+#
+# A source that its own build gets wrong on some system is fixed before the build by the rules the program declares:
+# each fix names its files and rules (a regular expression of Python and its replacement). A file is changed only while
+# it holds the text (decided by what is there: a later version is left as it is, and a second run changes nothing), it
+# is written beside itself and replaced in one step, and the caller says each fix that changed something.
+
+def apply_source_fixes(root, fixes, facts = None):
+    """Applies the fixes to the source tree `root`. A fix may name the systems it is for (`uarch: [arm64]`,
+    `system: [linux]`, the names of host.os): with `facts` ({'uarch': ..., 'system': ...}) a fix for others is passed
+    over. Returns {'return': 0, 'applied': [{'name', 'file', 'changes'}], 'checked': <files looked at>,
+    'not_here': [<names>]} or an error (a rule that is not a regular expression)."""
+    applied = []
+    checked = 0
+    not_here = []
+    for fix in fixes or []:
+        if any(fix.get(k) and (facts or {}).get(k) and (facts or {})[k] not in fix[k] for k in ('uarch', 'system')):
+            not_here.append(fix.get('name', ''))
+            continue
+        rules = []
+        for rule in fix.get('rules') or []:
+            try:
+                rules.append((re.compile(rule['regex']), rule.get('replace', '')))
+            except (KeyError, re.error) as e:
+                return {'return': 1, 'error': f'source fix "{fix.get("name")}": a rule is not a regular expression ({e})'}
+        for rel in fix.get('files') or []:
+            path = os.path.join(root, *rel.split('/'))
+            if not os.path.isfile(path):
+                continue
+            checked += 1
+            with open(path, encoding = 'utf-8', newline = '') as f:
+                text = f.read()
+            changes = 0
+            for pattern, replace in rules:
+                text, n = pattern.subn(replace, text)
+                changes += n
+            if changes:
+                with open(path + '.new', 'w', encoding = 'utf-8', newline = '') as f:
+                    f.write(text)
+                os.replace(path + '.new', path)
+                applied.append({'name': fix.get('name', ''), 'file': rel, 'changes': changes})
+    return {'return': 0, 'applied': applied, 'checked': checked, 'not_here': not_here}

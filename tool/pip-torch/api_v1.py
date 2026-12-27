@@ -34,7 +34,7 @@ class CTool(InitCTool):
             ctx,
             params,
             skip_extras = True,
-            cuda_vers = ['13.2', '13.0', '12.9', '12.8', '12.6', '12.4', '12.1', '11.8'],
+            cuda_vers = ['13.4', '13.2', '13.0', '12.9', '12.8', '12.6', '12.4', '12.1', '11.8'],
         )
         if r.get('return', 1) > 0 or own_index:
             return r
@@ -54,14 +54,19 @@ class CTool(InitCTool):
         if not tegra:
             return None
         rd = self.cm.utils.files.safe_read_yaml_or_json(os.path.join(self.module_path, '_desc'))
-        rows = ((rd.get('data') or {}) if rd.get('return', 1) == 0 else {}).get('jetson') or {}
-        row = rows.get(str(tegra.get('major')))
+        data = (rd.get('data') or {}) if rd.get('return', 1) == 0 else {}
+        row = (data.get('jetson') or {}).get(str(tegra.get('major')))
+        gpu = (data.get('soc_gpu') or {}).get(tegra.get('soc') or '')
         text = (f'torch with CUDA on a Jetson (Jetson Linux {tegra.get("release")}, {tegra.get("soc") or "a Tegra"}): '
                 f'PyTorch\'s wheels for Linux aarch64 are built for servers (SBSA) and do not use a Jetson\'s GPU. ')
         if row:
             text += (f'NVIDIA\'s for JetPack {row.get("jetpack")}: torch {row.get("torch")}, Python {row.get("python")}, '
                      f'{row.get("needs")}' + ('' if row.get('distributed') else ', without torch.distributed') +
                      f' - {row.get("wheels")}. ')
+            if row.get('archs') and gpu and gpu not in row['archs']:
+                text += (f'That wheel has GPU code for {" ".join(row["archs"])} only, not this Jetson\'s {gpu}: '
+                         'PyTorch\'s own kernels fail there' +
+                         (f'; NVIDIA\'s container {row["container"]} carries it' if row.get('container') else '') + '. ')
         else:
             text += f'This tool\'s jetson: data names no wheels for R{tegra.get("major")} (NVIDIA\'s pages say them). '
         text += ('Other ways: PyTorch built on the Jetson (cx program run build-pytorch), torch for its CPU (--compute=cpu), '

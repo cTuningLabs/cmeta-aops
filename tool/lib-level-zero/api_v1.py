@@ -16,10 +16,12 @@ from tool_c393ba5c6fa14f66.api.common_release import _sha256, default_version
 from tool_c393ba5c6fa14f66.api.common_static_lib import download
 
 # Intel's SDK of a release for Windows (a zip: include/level_zero/*.h, lib/ze_loader.lib); Intel publishes a signature
-# of it, no digest: the SHA-256 of the releases the tool knows is pinned here (computed 2026-11-26)
+# of it, no digest: the SHA-256 of the releases the tool knows is pinned here (computed 2026-11-26; 1.37.0: GitHub's digest
+# of the file, checked against the download, 2026-12-24)
 SDK = {'url': 'https://github.com/oneapi-src/level-zero/releases/download/v{version}/level-zero-win-sdk-{version}.zip',
        'file': 'level-zero-win-sdk-{version}.zip',
-       'sha256': {'1.36.0': 'd1eb590f20f075d3921a5cac4e620d0ab20527bb6e07b168e36354f6126753c5'}}
+       'sha256': {'1.36.0': 'd1eb590f20f075d3921a5cac4e620d0ab20527bb6e07b168e36354f6126753c5',
+                  '1.37.0': '2a8c1b8c1de476c61954f688a39cbe6c97fb71a5f569721993b45300f1e70752'}}
 
 
 def unpack(archive, dest):

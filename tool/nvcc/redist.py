@@ -72,6 +72,21 @@ def major_minor(version):
     return key(version)[:2]
 
 
+def listed_from_help(text):
+    """
+    What "nvcc --list-gpu-arch --list-gpu-code" prints ("arch=compute_53,code=sm_53", a line per architecture), read
+    from "nvcc --help" for an nvcc that has no --list-gpu-arch (before CUDA 11.0: CUDA 10.2 of Jetson Linux R32): the
+    allowed values of --gpu-architecture, each virtual architecture with its real one. '' when the help names none.
+    """
+    section = re.search(r'^--gpu-architecture\b(.*?)(?=^--|\Z)', text or '', re.S | re.M)
+    if not section or 'Allowed values for this option:' not in section.group(1):
+        return ''
+    values = re.findall(r'\b(compute|sm)_(\d+)\b', section.group(1).split('Allowed values for this option:', 1)[1])
+    computes = {int(n) for kind, n in values if kind == 'compute'}
+    sms = {int(n) for kind, n in values if kind == 'sm'}
+    return '\n'.join('arch=compute_%d,code=sm_%d' % (n, n) for n in sorted(computes & sms))
+
+
 def platform_of(uname, uarch, tegra = False):
     """NVIDIA's name of this platform (linux-x86_64, linux-sbsa, windows-x86_64; linux-aarch64 for a Jetson), or None."""
     if tegra and (uname, uarch) == ('linux', 'arm64'):

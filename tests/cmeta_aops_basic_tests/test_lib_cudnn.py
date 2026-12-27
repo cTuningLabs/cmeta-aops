@@ -307,8 +307,33 @@ def test_finish_checks_the_gpu(ns):
     assert tool.finish_dynamic_result(old, dict(result, features = {'paths': {'dynamic_lib': '/x'}}), {'version_check': True})['return'] == 0
 
 
+def test_install_refuses_an_old_gpu_before_the_download(ns, tmp_path):
+    # A GPU too old for the cuDNN asked: the install says so before it downloads (about 1 GB), as the detection does
+    ctx = ctx_for('linux', 'amd64', '12.9.86')
+    ctx['tasks']['global']['cuda'] = {'features': {'compute_cap_int_min': 50}}
+    tool = make_tool(ns, tmp_path)
+    r = tool.install(ctx, {'control': {}}, None)
+    assert r['return'] == 1 and 'this GPU is 5.0' in r['error'] and '--version=9.10.2' in r['error']
+    assert tool.downloads == []
+
+    # --with.any_gpu (a build for other machines) and a release that still runs on it go on to the download
+    tool = make_tool(ns, tmp_path)
+    r = tool.install(ctx, {'control': {}, 'with': {'any_gpu': True}}, None)
+    assert tool.downloads == [ns['REDIST'] + ns['ASSETS']['linux-x86_64'][12][0]] and 'no download' in r['error']
+    tool = make_tool(ns, tmp_path)
+    r = tool.install(ctx, {'control': {}, 'version': '9.10.2', 'version_simple': '9.10.2'}, None)
+    assert tool.downloads == [ns['REDIST'] + ns['index_name']('9.10.2')]
+
+    # a GPU it runs on, or no GPU known: no verdict, the download as before
+    for features in ({'compute_cap_int_min': 86}, {}):
+        ctx['tasks']['global']['cuda'] = {'features': features}
+        tool = make_tool(ns, tmp_path)
+        tool.install(ctx, {'control': {}}, None)
+        assert tool.downloads == [ns['REDIST'] + ns['ASSETS']['linux-x86_64'][12][0]]
+
 def test_install_pinned_version_asked_in_detected_form(ns, tmp_path, monkeypatch):
-    """--version=9.27.0 (what cudnn_version.h reports) is the pinned release: no index download."""
+    """--version=<the pin in the form cudnn_version.h reports> is the pinned release: no index download."""
+    pinned = ns['detected_version'](ns['VERSION'])        # the pin, read from the tool: a bump keeps the test as it is
     archive, root = fake_archive(tmp_path, 'cudnn-linux-x86_64-9.27.0.42_cuda13-archive.tar.xz', 'linux-x86_64')
     sha = hashlib.sha256(archive.read_bytes()).hexdigest()
     monkeypatch.setitem(ns['ASSETS']['linux-x86_64'], 13, (ns['ASSETS']['linux-x86_64'][13][0], sha))
@@ -316,5 +341,5 @@ def test_install_pinned_version_asked_in_detected_form(ns, tmp_path, monkeypatch
     work.mkdir()
     monkeypatch.chdir(work)
     tool = make_tool(ns, tmp_path, archive)
-    r = tool.install(ctx_for('linux', 'amd64', '13.3.73'), {'control': {}, 'version': '9.27.0', 'version_simple': '9.27.0'}, None)
+    r = tool.install(ctx_for('linux', 'amd64', '13.3.73'), {'control': {}, 'version': pinned, 'version_simple': pinned}, None)
     assert r['return'] == 0 and len(tool.downloads) == 1 and tool.downloads[0].endswith('_cuda13-archive.tar.xz')

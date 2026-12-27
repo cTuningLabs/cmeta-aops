@@ -134,10 +134,11 @@ class Category(InitCategory):
             return self.cm.error(f'--compute=auto: this machine has several targets {program or "the program"} supports - '
                                  f'choose one:\n{lines}')
         if r.get('attached'):
-            # another device (an Android tablet) is never taken by itself: which one, and how to ask for it
+            # another device (an Android tablet) or an emulator is never taken by itself: which one, and how to ask for it
             lines = '\n'.join(f'  cx program run {program} --compute={c}' for c in r['attached'])
             return self.cm.error(f'--compute=auto takes a target of this machine itself, and {program or "the program"} '
-                                 f'supports none of them; it can run on a device attached to it - ask for it by name:\n{lines}')
+                                 f'supports none of them; it can run on a target never taken by itself (a device attached '
+                                 f'to it, an emulator) - ask for it by name:\n{lines}')
         return self.cm.error(f'--compute=auto: no target of this machine ({", ".join(r.get("present") or [])}) is one that '
                              f'{program or "the program"} supports ({", ".join(supported) or "none declared"})')
 

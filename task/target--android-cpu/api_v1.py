@@ -13,6 +13,75 @@ from task_c36be4b9314a45e0.api.ctask import InitCTask
 
 # TO BE UPDATED WITH "cmd" or running tool "adb" (with timeout, env, etc) !!!
 
+# Each core's capacity (the scheduler's measure of a core: 1024 for the most capable) and frequency range, read on the
+# device in one call as "<file>:<value>" lines. Given to adb as one argument, so no shell of this machine reads it
+CORE_FACTS_SCRIPT = ('grep -H . /sys/devices/system/cpu/cpu[0-9]*/cpu_capacity '
+                     '/sys/devices/system/cpu/cpu[0-9]*/cpufreq/cpuinfo_max_freq '
+                     '/sys/devices/system/cpu/cpu[0-9]*/cpufreq/cpuinfo_min_freq 2>/dev/null')
+
+_CORE_FACT = re.compile(r'^/sys/devices/system/cpu/cpu(\d+)/(?:cpufreq/)?(cpu_capacity|cpuinfo_max_freq|cpuinfo_min_freq):'
+                        r'\s*(\d+)\s*$')
+
+_CORE_FACT_KEYS = {'cpu_capacity': 'capacity', 'cpuinfo_max_freq': 'max_freq_khz', 'cpuinfo_min_freq': 'min_freq_khz'}
+
+
+def parse_core_facts(text):
+    """{cpu: {'capacity', 'max_freq_khz', 'min_freq_khz'}} from the output of CORE_FACTS_SCRIPT (what a core has)."""
+    cores = {}
+    for line in (text or '').splitlines():
+        m = _CORE_FACT.match(line.strip())
+        if m:
+            cores.setdefault(int(m.group(1)), {})[_CORE_FACT_KEYS[m.group(2)]] = int(m.group(3))
+    return cores
+
+
+def parse_cpu_parts(cpuinfo_raw):
+    """{cpu: '<CPU implementer>:<CPU part>'} from the processor blocks of /proc/cpuinfo (ARM)."""
+    parts, implementers = {}, {}
+    cpu = None
+    for line in (cpuinfo_raw or '').splitlines():
+        if ':' not in line:
+            continue
+        k, v = (x.strip() for x in line.split(':', 1))
+        k = k.lower()
+        if k == 'processor':
+            cpu = int(v) if v.isdigit() else None
+        elif cpu is not None and k == 'cpu implementer':
+            implementers[cpu] = v
+        elif cpu is not None and k == 'cpu part':
+            parts[cpu] = f'{implementers.get(cpu, "")}:{v}'
+    return parts
+
+
+def core_clusters(cores, parts = None):
+    """
+    The clusters of a device's cores, the most capable first (perflevel0, as macOS numbers its levels): the cores
+    with the same capacity and frequency range are one cluster; without capacities (older kernels) the frequencies
+    alone group them. Each: perflevel, logicalcpu, physicalcpu, cpus, capacity, max_freq_khz, min_freq_khz (those
+    the cores have) and cpu_parts. [] when no core says anything: the target keeps one level then, as before.
+    """
+    parts = parts or {}
+    groups = {}
+    for cpu, facts in sorted(cores.items()):
+        if facts:
+            key = (facts.get('capacity'), facts.get('max_freq_khz'), facts.get('min_freq_khz'))
+            groups.setdefault(key, []).append(cpu)
+
+    def rank(key):
+        return tuple(-1 if x is None else x for x in key)
+
+    levels = []
+    for i, key in enumerate(sorted(groups, key = rank, reverse = True)):
+        cpus = sorted(groups[key])
+        row = {'perflevel': i, 'logicalcpu': len(cpus), 'physicalcpu': len(cpus), 'cpus': cpus}
+        for name, value in zip(('capacity', 'max_freq_khz', 'min_freq_khz'), key):
+            if value is not None:
+                row[name] = value
+        row['cpu_parts'] = sorted({parts[c] for c in cpus if c in parts})
+        levels.append(row)
+    return levels
+
+
 class CTask(InitCTask):
     """
     """
@@ -242,6 +311,18 @@ class CTask(InitCTask):
             cmd = f'{adb_path} -s {serial} shell {shell_cmd}'
             return _run_cmd(cmd)
 
+        def _run_adb_script(serial: str, script: str):
+            """A script for the device's shell as one argument of adb: globs, $ and > are read there alone."""
+            exe = ctx_tasks['global']['adb'].get('path') or adb_path.strip('"')
+            if con and verbose:
+                print (f'{space}RUN: {exe} -s {serial} shell "{script}"')
+            try:
+                p = subprocess.run([exe, '-s', serial, 'shell', script], stdin = subprocess.DEVNULL,
+                                   stdout = subprocess.PIPE, stderr = subprocess.PIPE, timeout = 60)
+            except (OSError, subprocess.SubprocessError) as e:
+                return {'return': 1, 'error': f'adb shell on {serial}: {e}'}
+            return {'return': 0, 'returncode': p.returncode, 'stdout': p.stdout.decode('utf-8', 'replace')}
+
         def _adb_getprop(serial: str, key: str):
             rx = _run_adb_shell(serial, f'getprop {key}')
             if self.cm.catch_error(rx):
@@ -465,6 +546,15 @@ class CTask(InitCTask):
             'perflevel': 0,
         }
 
+        # The clusters (big, middle, little cores), the most capable first, from each core's capacity and frequency
+        # range; a device that says nothing of them keeps one level with every core, as before
+        levels = []
+        rx = _run_adb_script(serial, CORE_FACTS_SCRIPT)
+        if rx['return'] == 0:
+            levels = core_clusters(parse_core_facts(rx['stdout']), parse_cpu_parts(cpuinfo_raw))
+        if not levels:
+            levels = [perflevel0]
+
         features = {
             'adb_device_serial_number': serial,
             'adb_device_state': state,
@@ -478,13 +568,11 @@ class CTask(InitCTask):
             'logical_cpu_count_sysctl': logical_cpu_count,
             'usable_logical_cpu_count': usable_logical_cpu_count,
             'physical_core_count': physical_core_count,
-            'nperflevels': 1,
-            'performance_levels': [perflevel0],
+            'nperflevels': len(levels),
+            'performance_levels': levels,
             'core_classes': {
                 'kind': 'perflevel',
-                'groups': {
-                    'perflevel0': perflevel0,
-                },
+                'groups': {f'perflevel{level["perflevel"]}': level for level in levels},
             },
             'cpu_signature': {
                 'brand': brand,

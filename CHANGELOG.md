@@ -2,6 +2,281 @@
 
 All notable changes to cMeta AOps are documented here, newest first.
 
+## 0.93.0
+- **The test of `run-ai --send` on Windows reads the process of the run from the run's own marker.** In a virtual
+  environment on Windows the python that a test starts is a launcher and the run is its child: the test compared
+  the answer with the launcher and failed there, while the message reached the run. `tests/cmeta_aops_basic_tests/
+  test_run_ai_send.py`; nothing of the task changes.
+- **Three tests mended for macOS** (the code was right in each): `test_android_gradle_app.py` compares the APK folder
+  as the same folder (a volume that does not tell capitals apart finds `Vulkan` for `vulkan`); `test_upgrade_os.py`
+  runs the Jetson script's sed line with GNU sed (`sed` when it is GNU's, else `gsed`, else skipped: BSD sed reads
+  `-i -E` otherwise); `test_screens_without_cx.py` lists "neither cMeta nor GNU Screen" with a PATH of the empty
+  folder alone (`/usr/bin` of macOS has a Screen).
+- **One approved connection for every command: `access: share`** - for a host behind a gateway that asks for an
+  approval at every login (a link to open in a browser). `cx host connect <host>` opens the connection in a window of
+  its own (approve there, keep the window open; `--check`, `--stop`); every ssh of cMeta to the host then goes through
+  it - `run`, `run --script`, `status`, `push`, `pull`, `sync` - and none logs in by itself: a command stops at once
+  with what to do while the connection is not open. `share: auto` takes the system ssh's sharing on Linux and macOS,
+  on Windows the ssh of a WSL distro (`wsl`, `wsl:<distro>`), else PuTTY's `plink -share` (`plink`; commands only -
+  rclone's sftp for push / pull / sync needs `wsl` or `ssh`). Windows' own ssh cannot share a connection. The task
+  `rclone-to-ssh` takes `--ssh_command` (the ssh of such a connection). Not with `access: jump`.
+  Tests: `test_share.py`.
+- **A Windows path given for a host that is not Windows is refused** (`cx host push --to=`, `cx host pull`): Git Bash
+  turns a path that starts with `/` into `C:/Program Files/Git/...`, which would be made as a folder of that name in
+  the login's home; the message says `MSYS_NO_PATHCONV=1`.
+- **tool/python: a `venv_path` that is a venv itself is refused** (`venv_path` is the folder that holds `.venv`): such a
+  request would make a second venv inside the first, gigabytes with PyTorch.
+- **A step run by hand: `--cmd_prepare`, `--cmd_resume`, `--cmd_shell`** for every task, tool, program and benchmark
+  that runs its commands through the task `cmd`. `--cmd_prepare` writes `_run_before` (the step with its folder, its
+  variables and its commands - it runs without cMeta, its return code into `_run_rc.txt`), `_run_after` (the same
+  command line with `--cmd_resume`) and `_run_state.json` into the step's folder and stops the call there;
+  `--cmd_resume` takes what the run by hand left and the call goes on (outputs, checks, summary, records);
+  `--cmd_shell` opens a shell instead of the step and goes on when it exits. The step: `--cmd_<word>=<storage key>`,
+  else `decoupled_step:` of the outermost task (`compile-and-run-program`: `run-program`). Control words: no cache
+  identity changes, nothing is rebuilt. `setup-run` keeps the outputs of a run made by hand; the test helper
+  `task_namespace` loads a task that imports a module of the task category API whole. Docs: `task-engine.md`, "A step
+  run by hand". Tests: `test_cmd_decoupled_run.py`; `test_task_isolation` counts the third place that marks the pins of
+  a run as not judged (a step that is prepared).
+- **A USB host without a serial number, or with other ids before its firmware is loaded** (an accelerator stick):
+  `access: usb: serial: none` with its product id - `up` when one device with these ids is plugged in, two cannot
+  be told apart - and `also:` with the other ids of the same device (`{vendor, product, state}`); the probe records
+  by which ids it found it. A declaration with a serial number works as before. Tests: `test_host_usb_device.py`.
+- **The line `Duration:` at the end of a run of an AI harness says days, hours and minutes** (`6d05h07m11s`,
+  `2h34m20s`, `45s`) in place of bare seconds - for Claude Code, agy, Gemini CLI, Hermes, OpenClaw, OpenCode, Pi
+  and Vibe as Codex said it already, and with days for all nine (`duration_text` of the task category).
+  Tests: `test_duration_text.py`.
+- **build-pytorch with an older system compiler (gcc 7 of a Jetson with Jetson Linux R32).**
+  - setuptools compiles the C files of `torch._C` with `CC` and always adds the flags the venv's Python recorded for
+    itself; uv's Pythons are built with clang and record `-fstack-clash-protection`, which gcc knows from version 8, so
+    the build failed at its last step. `common_build.python_flags_for_compiler` tries those flags with the build's C
+    compiler and, when it refuses some, gives that Python a copy of its settings without them
+    (`<build folder>/python-settings`, read through `_PYTHON_SYSCONFIGDATA_NAME`); a compiler that takes every flag
+    changes nothing.
+  - Fixes of a source as data: `source_fixes:` in the program's `_desc.yaml` (files, rules as regular expressions,
+    `uarch` / `system` it is for), applied by `common_build.apply_source_fixes` only while a file still holds the text.
+    The first: `neon-x2-operand-sizes` - the `vld1*_x2` / `vst1*_x2` that PyTorch brings for a gcc without them named
+    one element as the memory their assembly moves, and gcc 7.5 at -O3 kept zeros in the other lanes of a store, so
+    the CPU's float sums lost values; each operand is now the pair of vectors moved. Tests:
+    `test_python_flags_for_compiler.py`, `test_build_source_fixes.py`.
+- **A USB device is a host: `type: usb`** (a development board, a debug probe, an accelerator stick), declared by
+  `access: usb: {vendor, serial, product}` and reached through the machine it is plugged into - one `via:` or a list
+  of candidates for a board that moves, asked all at once as for a phone. `status` and `probe` read the parent's USB
+  listing (Windows `Get-PnpDevice -PresentOnly`, Linux `/sys/bus/usb/devices`, macOS `ioreg -p IOUSB`), once per
+  parent for a whole table: `up ... via <parent> (moves)`, `down`, or `no serial declared (connected: ...)`. The
+  listing of a parent follows its shell, its probed kernel, its declared `os:` - never a guess; an id must be written
+  quoted. `run`, `ssh` and `restart` refuse it: a program reaches the board through its compute target. Tests:
+  `test_host_usb_device.py`.
+- **pip-torch on a Jetson says when NVIDIA's wheel has no GPU code for the board.** NVIDIA's torch 1.11 wheel for
+  JetPack 4.6.1 (the row of R32) is built for sm_62 and sm_72 only: on a Jetson Nano or TX1 (sm_53) a matrix product
+  runs through cuBLAS and PyTorch's own kernels fail ("no kernel image is available"). The row says its `archs:` and the
+  container that carries sm_53 (NVIDIA's `l4t-pytorch` of R32.7.1), `soc_gpu:` the GPU of each Tegra, and the message
+  of a Jetson whose GPU the wheel lacks says it. Tests: `test_jetson_cuda.py`.
+- **A Jetson with Jetson Linux R32 (JetPack 4.6.x: the original Jetson Nano, TX1, TX2, Xavier).**
+  - nvcc before CUDA 11.0 has no `--list-gpu-arch`, so the CUDA 10.2 of Jetson Linux R32 was skipped and setup went on
+    to install another toolkit. Such an nvcc is read from its `--help` now (the allowed values of
+    `--gpu-architecture`; `redist.listed_from_help`).
+  - `tegra:` of tool/nvcc has R32 (CUDA 10.2, no CUDA upgrade package - NVIDIA's App Note starts it with JetPack 5),
+    and `jetson:` of tool/pip-torch has NVIDIA's last wheel for it (torch 1.11, Python 3.6, without torch.distributed).
+  - `upgrade-os --release` on Jetson Linux follows NVIDIA's way instead of `do-release-upgrade` (which NVIDIA
+    disables there): the newest release of the same major that NVIDIA's apt server publishes (r32.7 for R32), written
+    into `nvidia-l4t-apt-source.list`, then apt with NVIDIA's configuration files for NVIDIA's packages
+    (`jetson-upgrade.sh`, detached and followed), and a reboot. A newer major is a new image, never apt.
+  - target--vulkan finds a Jetson: its GPU is no PCI device, so the probe of NVIDIA's driver (a drm vendor) missed it;
+    Jetson Linux and `/etc/vulkan/icd.d/nvidia_icd.json` say it now.
+  - Tests: `test_jetson_cuda.py`, `test_upgrade_os.py` (the release tests no longer read a real Jetson's file).
+- **A storage key reused in one run warns only of another version.** A plain version the first result has is no
+  conflict, whatever the first request of that key asked: gcc 7.5.0 asked after `<9` (the first result 7.5.0) was said
+  as "was already chosen ... though this request asks version=7.5.0" (`request_differences`, `test_task_isolation.py`).
+- **test-on-hosts: the runner and the round's venv on the Python the host's cx runs on**, the system `python3` only when
+  cx names none. On a Jetson with Ubuntu 18.04 the system `python3` is 3.6: the round's venv was 3.6, and a step that
+  imported cMeta failed. Tests: `test_test_on_hosts_rounds.py`.
+- **pip: a PyTorch package set up alone takes the words of its helpers; torchaudio takes torch's CUDA lines.**
+  - `cx tool setup pip --with.package=torch --with.compute=cuda` was refused (`unknown input parameter "compute"`):
+    the pip tool checked `--with.` against 11 words, and the helpers of PyTorch, JAX, MLX, ONNX Runtime and vLLM read
+    12 more (`compute`, `ver`, `url_extra`, `any_arch`, `any_intel_gpu`, `rocm_channel`, `rocm_lines`, `rocm_source`,
+    `rocm_build`, `jax_extras`, `mlx_extras`, `ort_package`); a program run reached them only through
+    `--use.pip-<package>.with.<word>`. The check takes them all now.
+  - pip-torchaudio's CUDA list stopped at 13.0: torchaudio set up alone (or before torch) took cu130 - and a cu130
+    torch with it - on a driver of CUDA 13.4. It is torch's list now (13.4 first); torchaudio 2.11.1 has cu132 and
+    cu134 builds. The CUDA 13.5 line is not added: PyTorch's cu135 index has torch only, no torchvision or torchaudio.
+  - Tests: `test_pip_torch_wheel_line.py` (the four lists stay equal; every word a helper reads is taken).
+- **Tool versions: each pip package has its own list of versions.** A range of a pip package (`pillow<12`) was
+  matched in the list of versions of the package asked before it (numpy's: `2.0.2`), because the lookup kept one
+  list per tool and every pip package is the tool `pip`. The list is now kept per tool and per `--with.<x>` word its
+  version commands use (`versions_key` of `task/setup/upgrade.py`), in memory and in `tmp::tool-versions`. Tests:
+  `test_tool_versions.py`.
+- **Targets: `built_like` and `auto: never`** (read by the compiler task and detect-targets; `task/target/README.tech.md`).
+  - `built_like: <target>` in a target's `_desc.yaml`: its programs are built like that target's, so the compiler of
+    that target is chosen (a DSP of an Android device: Android programs that call it). No compiler tool has to list the
+    new target. The helper is `built_like(found, compute)` of the task category.
+  - `auto: never`: `--compute=auto` never takes the target by itself (an emulator: it runs anywhere, and slowly). It is
+    listed with its command line, as another device is.
+  - Tests: `test_targets_from_the_graph.py`, `test_detect_targets.py`, `test_compiler_host_selection.py`.
+- **select-program: `updates` and `updates_cmd` of a program that inherits nothing.** Before, they were read only after
+  an inheritance, so `--cmd=launch` of such a program (an Android app of its own) ran its default command. Tests:
+  `test_android_gradle_app.py`.
+- **android-gradle-app: a refused install says how to go on.** An app on the device signed with another key
+  (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`) is kept with its data, and the error names it: start the installed one
+  (`--cmd=launch`), or uninstall it and deploy again (the `adb uninstall` command).
+- **android-gradle-app: native build files outside the source tree, the application of the receipt.**
+  - `--native_dir=file-cache` (or a folder) puts the CMake / ndk-build files of every Android project into
+    `<file cache>/android-native/<12 hex of the workspace>` through the init script. In the project's own `.cxx` the
+    object paths of sources outside the project grew too long for Ninja on Windows.
+  - A Windows build that fails with a `.cxx` folder in the project names `--native_dir`.
+  - A deploy without `--package` launches the application ID the build's receipt names.
+  - A failed build or sdkmanager run in an SDK without accepted licences names the word below.
+- **google.android-sdk.command-line-tools: the SDK's licences accepted on the user's word.**
+  - `--with.accept_eula=yes` (for a program run: `--use.google-android-sdk-command-line-tools.with.accept_eula=yes`)
+    runs `sdkmanager --licenses` once in cMeta's own SDK, whose missing licences stop Gradle from fetching the platform,
+    build-tools and CMake.
+  - An SDK of the machine is never changed: the word is refused there.
+  - Tests: `test_android_command_line_tools_download.py`.
+- **PyTorch's CUDA 13.4 line (tool pip, pip-torch, pip-torchvision).** `13.4` heads the CUDA lists, so a driver of
+  CUDA 13.4 takes the cu134 wheels. A version asked for takes the newest line of PyTorch's index that has it (torch
+  2.14.1 is on cu132 at most); an index that cannot be read keeps the list's line. Tests: `test_pip_torch_wheel_line.py`.
+- **detect-targets: a `machine` check takes cMeta's names and the system's own.** `amd64` / `arm64` and `x86_64` /
+  `aarch64` / `AMD64` name the same machines; before, `{machine: [arm64]}` missed Linux on ARM. Tests:
+  `test_detect_targets.py`.
+- **tests: test_nvcc.py passes alone** (a stand-in for the task category's helpers when no other test loaded them).
+- **android-gradle-app: a root project, a product flavor, an NDK of cMeta's, a user home of its own** (for Khronos's
+  hello_xr).
+  - `--module=:` builds a project whose root is the application.
+  - `--flavor=<name>` builds a product flavor of the variant (`assembleVulkanDebug`). The flavor is part of the
+    workspace's identity only when given.
+  - `--ndk=<version>` sets up that NDK through tool google.android-ndk (Google's zip, no sdkmanager) and gives it to
+    every Android project as `android.ndkPath` through the init script.
+  - `--user_home=<folder>` keeps Gradle's caches (`GRADLE_USER_HOME`) and the Android tools' settings and debug key
+    (`ANDROID_USER_HOME`) there; without it they stay in the user's own folders, as before.
+  - A launch the device did not report asks the device whether the app's process runs: when it does (a headset
+    places a 2D app's window later), the start is taken, said as not confirmed; when it does not (a dialog of the device
+    holding launches back), the error says so; the app is installed.
+  - Tests: `test_android_gradle_app.py`.
+- **PyTorch's CUDA line follows the GPU (tool pip: pip-torch, -torchvision, -torchaudio, -flash-attn).**
+  - A line whose CUDA builds for newer GPUs than the machine's oldest is passed over (CUDA 13 builds for sm_75 and
+    newer). When the driver runs such lines, the line is read from PyTorch's index: the line of the newest version for
+    this GPU, driver and Python. A version that no line has for the GPU is an error that names the newest one and the
+    CPU.
+  - Before, a GeForce 940MX (sm_50) with a driver of CUDA 13.0 got the cu130 wheels, without kernels for it. A GPU
+    that every line the driver runs builds for reads no index, as before. `--with.any_arch` leaves the GPU out.
+  - An installed torch of a line without kernels for the GPU no longer decides the line.
+  - Tests: `test_pip_torch_wheel_line.py`.
+- **lib-cudnn: a GPU too old for the cuDNN asked is refused before the download** (about 1 GB), not after it.
+  Tests: `test_lib_cudnn.py`.
+- **build-torch-cpp: the CUDA libraries PyTorch links, and the toolkit named to CMake.** LibTorch from source asks
+  lib-cuda for the same libraries as build-pytorch (CUPTI for Kineto among them; before: cuBLAS and cuDNN only, and
+  the configure stopped at "CUPTI was not found"), and names nvcc's toolkit as `CUDAToolkit_ROOT` and
+  `CUDA_TOOLKIT_ROOT_DIR`. Tests: `test_build_torch_cpp_cuda.py`.
+- **target--android-cpu: the core clusters of the device.** Each core's capacity and frequency range (sysfs) and
+  its CPU part (`/proc/cpuinfo`) give `nperflevels`, `performance_levels` and `core_classes` (kind `perflevel`), the
+  most capable cluster first, each with its `cpus`, `capacity`, `max_freq_khz`, `min_freq_khz` and `cpu_parts`.
+  Before, every device had one level with every core; a device that tells nothing of its cores still has that. The
+  facts are read on the device by one script given to adb as one argument, so no shell of this machine reads it.
+  Tests: `test_android_cpu_clusters.py`.
+- **llama-cpp: llama.cpp's Snapdragon release for Android** (`--compute=android-cpu
+  --use.llama-cpp.with.backend=snapdragon`).
+  - Its binaries are in `bin/` and its libraries in `lib/`: the tool finds `llama-cli` at the top of a release or
+    in its `bin/`. Before, the install stopped ("couldn't find check file").
+  - A run pushes the libraries of `lib/` with the binary, into a device folder of its own
+    (`release-b<N>-snapdragon`), and sets `ADSP_LIBRARY_PATH` there for the Hexagon libraries.
+  - A backend named is part of the cache entry a request may take. Before, a request for the Snapdragon build
+    silently reused the CPU release's entry. A request that names no backend takes the CPU release or a source
+    build, as before, and never the Snapdragon one.
+  - The device folder of a release now comes from the backend in its entry's params: before, every release went into
+    the folder of the CPU one.
+  - Tests: `test_android.py`.
+- **test-on-hosts: every round runs its steps in an activated venv of its own** (`<root>/venv`).
+  - A program that installs Python packages without a venv of its own (test-pytorch-with-vision and others) installs
+    them there, never into the Python the host's cx runs on.
+  - It is made with the runner's Python, else with uv. It is kept only when cx answers with it active, and is said
+    in `steps.txt`.
+  - `--venv=no` leaves it out.
+- **intel-npu-runtime: Intel's Linux NPU driver 1.39.1 is the default.** 1.38.0 stays, taken with
+  `--version=1.38.0`; a version that is not pinned is an error that names the ones that are. The releases are a
+  table, each with the SHA-256 of its two Ubuntu archives (GitHub's digests).
+- **Newer default versions, after `explore-tool-versions` on Linux, macOS and Windows (where each tool is set up)** -
+  each newer version worked wherever the one before did: aiperf 0.15.0, aks-flex-node 0.6.0, ansible 2.21.7, cmeta
+  0.49.0, conda 26.11.0 (Miniforge), docker 29.10.2, docker-compose 5.8.1, elasticsearch 9.6.0, executorch-android
+  1.7.0, flux 2.10.2, golangci-lint 2.16.0, grafana 13.4.1, grafana-alloy 1.23.0, helm 4.3.3, kubectl 1.38.0,
+  kubelogin 0.2.23, lima 2.3.2, obsidian 1.16.2 (the pin is its Linux AppImage's; Windows and macOS follow the
+  system's channel), openshell 0.1.14, opentofu 1.13.13, paperclip 2026.1221.0, pi 1.11.0, prometheus 3.17.0, ray
+  2.61.0, rclone 1.76.1, sccache 0.23.0, temporal 1.11.0, tensorboard 2.22.0, terraform 1.17.3, yq 4.55.1, and
+  llama-cpp 13368 - its stable release 1.2.0 - with build-llama-cpp's default checkout b13368 (the releases the tool
+  knows by name gain 1.1.1 = 12977 and 1.2.0 = 13368).
+- **New versions pinned by their SHA-256** - the publisher's own digest where it publishes one, checked against
+  downloads on two systems, else the digest of those downloads, which agree: cloudflared 2026.12.2 (its five files),
+  flatc 26.12.11 (the four archives), lib-sodium and lib-sodium-android 1.0.23 (the source; the MSVC build for
+  Windows), lib-level-zero 1.37.0 (Intel's SDK for Windows), lib-opencl 2026.12.21 (the Khronos headers and ICD
+  loader), rar 7.30. They are the defaults now, as is lib-openssl-android 4.1.1 (built and run on an Android phone).
+  The tests of flatc read the pinned version from `_desc.yaml` and check that it has digests, instead of naming a
+  version.
+- **rar: a release may name its own files (`release.files_by_version`).** RARLAB renamed the macOS package of 7.30
+  (`rarmacos-arm64-<version>.tar.gz`) and publishes it for ARM64 only. `files_by_version.<version>` in `_desc.yaml`
+  names a file of that version, or says with null that it has none for a system; `install_rarlab` of
+  `category/tool/api/common_release.py` reads it, and a missing package names the version. A Mac with an Intel CPU
+  keeps 7.23 (`--version=7.23`). Tests: `test_tool_rar_unrar.py`.
+- **nemoclaw 0.1: NVIDIA's release archives.** NemoClaw 0.1 is a new program, published as an archive per system
+  with a SHA256SUMS file: 0.1.x is installed from it (`install_release`, each archive checked against that list) on
+  Linux (amd64, arm64), macOS (arm64) and Windows (amd64); 0.0.x is still built from its tag with Node.js on Linux
+  and macOS (`--version=0.0.145`), and Windows is told to take 0.1. The default is 0.1.2. Tests:
+  `test_openshell_nemoclaw.py`.
+- **perl on Windows: Strawberry Perl 5.42.3.2**, the newer build of perl 5.42.3, pinned by its SHA-256 (`builds:`
+  of `tool/perl/_desc.yaml`).
+- **Tools that install into the system, tried in throwaway Ubuntu 26.04 containers** (one per tool and version):
+  az 2.94.1 (Microsoft's Linux repository no longer serves 2.93.0; on Windows both install), certbot 5.12.1,
+  nvidia-container-toolkit 1.20.3, ollama 0.40.25, vulkan-sdk 1.4.370.0 (also on Windows, into its cache entry).
+  macOS was not tried for them (Homebrew installs into the system).
+- **LibTorch 2.16.0 prebuilt** (`torch-cpp-prebuilt`, and the prebuilt default of `torch-cpp`; its source build keeps
+  the tag v2.15.0): the archives of Linux (cpu, cu132, cu134, cu135, rocm10.1, rocm10.2), Windows x64 (cpu, cu132,
+  cu134, cu135), Windows ARM64 (cpu) and macOS (arm64) pinned by their SHA-256, the GPU architectures of each CUDA
+  build read with `cuobjdump --list-elf` (those of 2.15.0). 2.15.0 stays pinned (`--version=2.15.0`); 2.16.0 has no
+  rocm7.14 / rocm10.0 build.
+- **PyTorch 2.16.0 from source by default:** `tool/pytorch` and the default checkout of `build-pytorch` (v2.16.0),
+  after a lean CPU build of build-pytorch at that tag on Linux. Its CMake rule (3.27) is that of 2.15. The test of
+  tool/pytorch checks that its pin is the release build-pytorch checks out, instead of naming a version.
+- **`cx tool check-updates --all` sees the accelerator stacks.**
+  - The pip-<package> tools (pip-torch, pip-jax, pip-mlx ...), which are never set up by themselves, are asked
+    as `setup pip <package>`: before, they answered with their own error.
+  - `intel-gpu-runtime`, `intel-npu-runtime` and `torch-cpp-prebuilt` list their released versions from their
+    upstream tags (`cmd_get_versions`).
+  - The tools that follow the machine say why they have no pin (`unpinned`): cuda (the driver's), lib-cuda and
+    ncu (the toolkit's), hipcc and rocm (ROCm's), opencl and vulkan (the system's), apple.xcode and
+    apple.xcode.clang (Xcode's).
+- **Intel GPU runtime 26.44.40734.8** is the default line for Gen12 and later GPUs: compute-runtime 26.44.40734.8,
+  graphics compiler 2.43.9, gmmlib 22.10.2, the Level Zero loader 1.34.0.
+  - Each package is pinned by its SHA-256 (Intel's checksum list, and GitHub's digests for the compiler).
+  - 26.35.39758.10 stays (`--version=26.35.39758.10`).
+  - The test of the lines checks the default and the legacy line, and lets a line before the default stay.
+- **cuDNN 9.29.0.40** is what an install takes: NVIDIA's archives pinned by the SHA-256 of its
+  `redistrib_9.29.0.json`. 9.27.0 remains available with `--version=9.27.0`. `--status` and check-updates name the
+  newest release NVIDIA lists (a `latest_version` hook).
+- **PyTorch 2.16 on Intel GPUs:** `build-pytorch` names Deep Learning Essentials 2026.2 and a Windows graphics driver
+  of at least 32.0.101.9175 for PyTorch 2.16 (Intel's page "PyTorch Prerequisites for Intel GPUs", 2.16).
+  `tool/oneapi`'s default line follows the PyTorch that build-pytorch builds by default: 2026.2 (2026.1 before).
+- **test-openvino:** the error a device may make follows the precision it computed in: 1e-2 of the largest output,
+  or twice what rounding a dot product of n terms to that precision gives (2 sqrt(n) units of its last place) when
+  that is more. An ARM CPU that computes in f16 by default failed the fixed 1e-2 before.
+- **LibTorch 2.16 with CUDA on Windows starts again** (`torch-cpp-prebuilt`, and `torch-cpp --with.build=prebuilt`).
+  - From 2.16, PyTorch's Windows archives of a CUDA build hold LibTorch's own DLLs only: no cuBLAS, cuFFT,
+    cuSOLVER, cuSPARSE, nvrtc, CUPTI or cuDNN. 2.15 held them. A program stopped at its start with STATUS_DLL_NOT_FOUND.
+  - The setup now takes the CUDA toolkit of the build's own CUDA version (cu134 gives 13.4) from tool nvcc, with
+    those libraries, in a run of its own, so the compiler a program builds with stays as chosen. It takes cuDNN
+    from tool lib-cudnn.
+  - It adds the folders of the DLLs that LibTorch imports to the run time library paths. It reads those names from
+    the DLLs' import tables, and it names a missing one before the program runs.
+  - The DLL names carry the CUDA minor version: CUPTI's DLL of 13.4 is not the one of 13.3. Another toolkit
+    therefore does not do.
+  - `cuda_libs_apart` in its `_desc.yaml` says from which release on, per system. The Linux archives still carry
+    the libraries.
+- **`setup-run`: the dynamic library folders of a program's tools are added to the run's PATH, not replaced.**
+  Before, when the run had any dynamic library of its own (setup-dynamic-libs), the folders of
+  `global_keys_with_dynamic_libs` (torch-cpp's) were dropped on Windows.
+- **tool python: an activated venv is taken again when cMeta itself runs in a venv of the same Python.**
+  - cMeta as a uv tool and a `uv venv` activated in the shell are both venvs of uv's Python. On Linux and macOS
+    their pythons are links to one file.
+  - The two were compared by that file, so the activated venv counted as cMeta's own environment. A plain
+    request then installed a program's packages (torch, numpy ...) into the uv tool's environment.
+  - A venv is now compared by its folder.
+
 ## 0.92.0
 - **run-website: a new repository of a state names the person who prepares it.** The first preparation of a
   website state creates its source and input repositories; their `_cmr.yaml` carried one fixed author's name,

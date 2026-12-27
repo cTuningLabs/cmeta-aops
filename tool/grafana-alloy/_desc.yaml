@@ -17,7 +17,7 @@ authors: Grigori Fursin
 names:
   - alloy{{global.host.vars.file_ext_exe}}
 
-default_version: '1.22.0'
+default_version: '1.23.0'
 
 # "alloy, version v1.22.0 (branch: HEAD, revision: ...)"
 match_version:

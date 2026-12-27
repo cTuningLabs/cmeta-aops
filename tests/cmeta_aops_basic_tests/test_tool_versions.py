@@ -78,6 +78,47 @@ def test_one_version_to_install_for_a_range(up):
     assert chosen is None and 'GitHub tags' in where
 
 
+def test_the_versions_of_one_package_are_never_those_of_another(up, tmp_path):
+    # seen 2026-12-25: pip's lookups were kept under the tool's name - pillow "<12" took 2.0.2, the newest numpy for
+    # Python 3.9, from numpy's list. The name of a lookup holds the values of params.with its commands name
+    pip = {'cmd_get_versions': '{{global.pip.cmd}} index versions {{params.with.package}}'}
+    read = {'artifact_au': 'pip,0123456789abcdef', 'desc': pip, 'artifact_print_name': 'pip'}
+    assert up.versions_key(pip, read, {'with': {'package': 'numpy'}}) == 'pip,0123456789abcdef--numpy'
+    assert up.versions_key(pip, read, {'with': {'package': 'a/b c'}}) == 'pip,0123456789abcdef--a_b_c'
+    assert up.versions_key(pip, read, {}) == 'pip,0123456789abcdef'
+    cmake = {'cmd_get_versions': 'git ls-remote --tags https://example.org/cmake'}
+    assert up.versions_key(cmake, dict(read, artifact_au = 'cmake,1'), {'with': {'package': 'x'}}) == 'cmake,1'
+
+    lists = {'numpy': ['1.26.4', '2.0.2'], 'pillow': ['10.4.0', '11.3.0']}
+    asked = []
+
+    class Setup:
+        def versions_folder(self, ctx):
+            return str(tmp_path)
+
+        def describe_channels(self, ctx, desc, tool_read, params):
+            return {'primary': up.CHANNEL_RELEASE}
+
+        def find_latest(self, ctx, desc, tool_read, params, channels, query_channel = None, never_install = True):
+            return {'return': 0, 'upstream_version': lists[params['with']['package']][-1], 'upstream_source': 'made-up'}
+
+        def list_versions(self, ctx, desc, params, never_install = False):
+            asked.append(params['with']['package'])
+            return {'return': 0, 'versions': lists[params['with']['package']]}
+
+    ctx = {'tasks': {'global': {}}, 'control': {}}
+    numpy = up.lookup_versions(Setup(), ctx, pip, read, {'with': {'package': 'numpy'}}, list_all = True)
+    pillow = up.lookup_versions(Setup(), ctx, pip, read, {'with': {'package': 'pillow'}}, list_all = True)
+    assert numpy['versions'] == lists['numpy'] and pillow['versions'] == lists['pillow'] and pillow['latest'] == '11.3.0'
+    assert asked == ['numpy', 'pillow']
+    assert sorted(os.listdir(tmp_path)) == ['pip,0123456789abcdef--numpy.json', 'pip,0123456789abcdef--pillow.json']
+
+    # a new run: each package's own file
+    again = up.lookup_versions(Setup(), {'tasks': {'global': {}}, 'control': {}}, pip, read, {'with': {'package': 'pillow'}},
+                               list_all = True)
+    assert again['from_cache'] and again['versions'] == lists['pillow'] and asked == ['numpy', 'pillow']
+
+
 def test_ttl_and_age(up):
     assert up.ttl_hours(None) == 24 and up.ttl_hours("12") == 12.0 and up.ttl_hours("x") == 24 and up.ttl_hours(0) == 0.0
     now = datetime.datetime(2026, 10, 14, 12, 0, tzinfo=datetime.timezone.utc)

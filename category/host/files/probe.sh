@@ -49,16 +49,21 @@ else echo "sudo=password"; fi
 TO=""
 if command -v timeout >/dev/null 2>&1; then TO="timeout 30"; fi
 
-# The basic tools
-echo "python=$(python3 --version 2>&1 | head -1)"
-echo "uv=$(uv --version 2>&1 | head -1)"
-echo "git=$(git --version 2>&1 | head -1)"
+# The basic tools ("-" when one is not installed, never the shell's "command not found": a Jetson Nano without uv
+# was probed as "uv=bash: uv: command not found", 2026-12-25)
+ver() { if command -v "$1" >/dev/null 2>&1; then "$1" --version 2>&1 | head -1; else echo "-"; fi; }
+echo "python=$(ver python3)"
+echo "uv=$(ver uv)"
+echo "git=$(ver git)"
 
 # Container engines: the client version, and whether the Docker daemon answers ("(daemon down)" when the
-# client is there but Docker Desktop / dockerd is not running); "-" when not installed
+# client is there but Docker Desktop / dockerd is not running; "(no access)" when the daemon's socket is there and
+# this login may not use it - not in the group docker, as on a Jetson, 2026-12-25); "-" when not installed
 if command -v docker >/dev/null 2>&1; then
   DV=$(docker --version 2>/dev/null | head -1 | sed 's/^Docker version //; s/,.*//')
-  if $TO docker info --format '{{.ServerVersion}}' >/dev/null 2>&1; then echo "docker=$DV"; else echo "docker=$DV (daemon down)"; fi
+  if $TO docker info --format '{{.ServerVersion}}' >/dev/null 2>&1; then echo "docker=$DV"
+  elif [ -S /var/run/docker.sock ] && [ ! -w /var/run/docker.sock ]; then echo "docker=$DV (no access)"
+  else echo "docker=$DV (daemon down)"; fi
 else
   echo "docker=-"
 fi

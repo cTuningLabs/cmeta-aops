@@ -5,6 +5,7 @@ See the COPYRIGHT and LICENSE files in the project root for details.
 "cx host status" checks a project's public URLs from this machine (projects: <name>: server: public), beside the
 server check that runs on the host: works (HTTP 2xx or 3xx, a redirect not followed), http <code>, timeout,
 unreachable; a server.url that is not a local address counts as public. Local HTTP servers stand in for the sites.
+Since 2026-12-18 each result keeps the seconds it took: slow beside works, the limit beside timeout.
 """
 
 import http.server
@@ -12,6 +13,7 @@ import importlib.util
 import pathlib
 import socket
 import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -34,10 +36,11 @@ def host(module):
     return c
 
 
-def serve(code, location=None):
-    """A local HTTP server answering `code` to every request; returns (url, shutdown)."""
+def serve(code, location=None, delay=0):
+    """A local HTTP server answering `code` to every request, `delay` seconds late; returns (url, shutdown)."""
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
+            time.sleep(delay)
             self.send_response(code)
             if location:
                 self.send_header('Location', location)
@@ -48,7 +51,8 @@ def serve(code, location=None):
         def log_message(self, *args):
             pass
 
-    srv = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+    srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)   # a late answer never holds the shutdown
+    srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return f'http://127.0.0.1:{srv.server_port}/healthz', srv.shutdown
 
@@ -92,6 +96,73 @@ def test_public_status_of_every_kind(host):
     lines = [r for r in details if r.get('type') == 'web']
     assert len(lines) == 4 and lines[0]['alias'].startswith('      127.0.0.1:') and lines[0]['status'] == 'works'
     assert lines[2]['status'] == 'http 503' and lines[2]['extra'] == '(HTTP 503)'
+
+
+def test_a_late_answer_works_and_says_it_is_slow(host):
+    """A site that answers, but late (a busy server, a front server waiting for a stuck backend), still works - and
+    says how late: the page shows it yellow, not red, and the table says the seconds."""
+    fast, stop_fast = serve(200)
+    late, stop_late = serve(200, delay=1.0)
+    h = {'alias': 'vm', 'type': 'ssh', 'desc': {'projects': {'site': {'server': {'public': [fast, late]}}}}, 'state': {}}
+    try:
+        host._public_status_all([h], timeout=5, slow=0.5)
+    finally:
+        stop_fast(); stop_late()
+    results = {r['url']: r for r in h['public_status']['site']}
+    assert results[fast]['status'] == 'works' and 'slow' not in results[fast] and results[fast]['seconds'] < 0.5
+    assert results[late]['status'] == 'works' and results[late]['slow'] is True and results[late]['seconds'] >= 1.0
+    assert 'limit' not in results[late]
+    lines = [r for r in host._project_details([h], ['HOST', 'TYPE', 'OS', 'STATUS', 'ADDRESS'])['vm'] if r.get('type') == 'web']
+    assert lines[0]['extra'] == '(HTTP 200)'
+    assert lines[1]['status'] == 'works' and lines[1]['extra'] == '(HTTP 200, slow: %s s)' % results[late]['seconds']
+
+
+def test_no_answer_within_the_limit_says_the_limit(host):
+    """A timeout says how long it waited, so a red line on the page reads "no answer within 1 s", not a bare word."""
+    silent, stop_silent = serve(200, delay=3)
+    h = {'alias': 'vm', 'type': 'ssh', 'desc': {'projects': {'site': {'server': {'public': [silent]}}}}, 'state': {}}
+    try:
+        host._public_status_all([h], timeout=1)
+    finally:
+        stop_silent()
+    result = h['public_status']['site'][0]
+    assert result['status'] == 'timeout' and result['limit'] == 1 and 'slow' not in result
+    assert 1.0 <= result['seconds'] < 3
+    lines = [r for r in host._project_details([h], ['HOST', 'TYPE', 'OS', 'STATUS', 'ADDRESS'])['vm'] if r.get('type') == 'web']
+    assert (lines[0]['status'], lines[0]['extra']) == ('timeout', '(no answer within 1 s)')
+
+
+def test_status_checks_the_public_urls_beside_the_hosts_with_their_own_limit(module, host):
+    """cx host status: the public URLs are checked while the hosts are, with --public_timeout (10 s unless said);
+    their longer limit adds no time to the whole check."""
+    h = {'alias': 'vm', 'type': 'ssh', 'desc': {'projects': {}}, 'state': {}}
+    seen = {}
+
+    def hosts_checked(ctx, hosts, **kwargs):
+        time.sleep(0.8)
+        hosts[0]['status'] = 'up'
+
+    def public_checked(hosts, timeout=None):
+        seen['timeout'] = timeout
+        time.sleep(0.8)
+        hosts[0]['public_status'] = {'site': [{'url': 'https://example.org/', 'status': 'works'}]}
+
+    host._select = lambda ctx, *args, **kwargs: {'return': 0, 'hosts': [h]}
+    host._status_all = hosts_checked
+    host._project_status_all = lambda ctx, hosts, **kwargs: time.sleep(0.8)
+    host._public_status_all = public_checked
+    host._row = lambda h, status: {'public': h.get('public_status')}
+    ctx = {'control': {'con': False}}
+
+    started = time.monotonic()
+    r = host.status_(ctx)
+    took = time.monotonic() - started
+    assert r['return'] == 0 and r['hosts'] == [{'public': {'site': [{'url': 'https://example.org/', 'status': 'works'}]}}]
+    assert seen['timeout'] == module.DEFAULT_PUBLIC_TIMEOUT == 10
+    assert took < 2.2                     # 0.8 + 0.8 with the public check beside them; one after the other: 2.4
+
+    host.status_(ctx, public_timeout=30)
+    assert seen['timeout'] == 30
 
 
 def test_a_site_behind_a_sign_in_says_which_answer_is_right(host):

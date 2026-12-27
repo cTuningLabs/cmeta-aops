@@ -133,8 +133,10 @@ class CTask(InitCTask):
             meta = loaded_files[key]
             data = meta.get('data')
             if data:
-                inherits = data.get('inherits')
-                if inherits:
+                inherits = data.get('inherits') or []
+                # A program that inherits nothing gets its own updates and updates_cmd too: before 2026-12-25 both were
+                # read only after an inheritance, and --cmd=launch of such a program ran its default command (install)
+                if inherits or data.get('updates') or data.get('updates_cmd'):
                     _data = {}
 
                     for a in inherits:

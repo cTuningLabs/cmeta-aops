@@ -20,6 +20,27 @@ import time
 # (prompt_via_file below); the session reads it, follows it and stays interactive as before.
 MAX_PROMPT_ARG_CHARS = 30000
 
+
+def duration_text(seconds):
+    """A duration for a person: 7.4s, 45s, 10m32s, 2h34m20s, 6d05h07m11s - a session of an AI harness may stay open
+    for days, and bare seconds then say little. What is no number, or not above zero, reads as 0.0s."""
+    try:
+        x = float(seconds or 0)
+    except (TypeError, ValueError):
+        x = 0.0
+    if not (0 < x < float('inf')):
+        return '0.0s'
+    if x < 9.95:
+        return f'{x:.1f}s'
+    s = int(round(x))
+    if s < 60:
+        return f'{s}s'
+    if s < 3600:
+        return f'{s // 60}m{s % 60:02d}s'
+    if s < 86400:
+        return f'{s // 3600}h{(s % 3600) // 60:02d}m{s % 60:02d}s'
+    return f'{s // 86400}d{(s % 86400) // 3600:02d}h{(s % 3600) // 60:02d}m{s % 60:02d}s'
+
 # Model providers in the environment of an AI harness (2026-10-30). A run of a cMeta gateway (set-ai-gateway) names the
 # variables it puts into its process in GATEWAY_VARS, and every run of a harness - Claude Code, Codex, OpenCode,
 # OpenClaw, Gemini CLI, agy, Hermes - drops those of a parent's gateway first: a session that runs through a company
@@ -938,6 +959,30 @@ def targets_on_device(found, compute, device_os):
     of the target: android, ios). found: what targets() gave.
     """
     return any(((found.get(c) or {}).get('support') or {}).get('device_os') == device_os for c in compute or [])
+
+
+def built_like(found, compute):
+    """
+    The targets a compiler is chosen for: each target of a request as its programs are built. A target whose programs
+    are built like another target's says so (`built_like: <target>` in its _desc.yaml: the programs of a DSP of an
+    Android device are Android programs that call the DSP) and counts as that target; a chain is followed, a name met
+    again ends it. The order is kept, each name once. compute: a list, or the text of a command line (names separated
+    by commas). found: what targets() gave.
+    """
+    names = [str(c).strip() for c in (compute if isinstance(compute, (list, tuple)) else str(compute or '').split(','))
+             if str(c).strip()]
+    out = []
+    for c in names:
+        seen = [c]
+        while True:
+            like = str((found.get(c) or {}).get('built_like') or '').strip()
+            if not like or like in seen:
+                break
+            seen.append(like)
+            c = like
+        if c not in out:
+            out.append(c)
+    return out
 
 
 # The AI harnesses are artifacts of the graph (2026-11-25, the user: selectors from the graph, never a table in code):

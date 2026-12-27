@@ -553,11 +553,15 @@ class CTask(InitCTask):
 
         run_time_cmds.append(run_time_cmd)
 
+        # --cmd_resume of a call whose step lies ahead (the run made by hand): its outputs are what it made, kept
+        decoupled = ctx['tasks'].get('decoupled')
+        keep_outputs = isinstance(decoupled, dict) and decoupled.get('mode') == 'resume' and not decoupled.get('done')
+
         for f in output_files:
             # First clean on the host (remote device will upload to host)
             output_file = os.path.join(target_path, f) if target_path else os.path.join(os.getcwd(), f)
 
-            if os.path.isfile(output_file):
+            if os.path.isfile(output_file) and not keep_outputs:
                 if con and verbose:
                     print (f'{space}INFO: Removing "{output_file}"')
                 os.remove(output_file)
@@ -622,7 +626,12 @@ class CTask(InitCTask):
         if 'setup-dynamic-libs' in ctx['tasks']['local']:
             dynamic_lib_paths = ctx['tasks']['local']['setup-dynamic-libs'].get('found_dynamic_lib_paths')
             if dynamic_lib_paths:
-                ctx['tasks']['local']['run_time_env']['+PATH'] = dynamic_lib_paths
+                # Added after the folders already there (a program's global_keys_with_dynamic_libs, above), which
+                # this list replaced before (2026-12-24: LibTorch's CUDA libraries were dropped on Windows)
+                env_path = ctx['tasks']['local']['run_time_env'].setdefault('+PATH', [])
+                for f in dynamic_lib_paths:
+                    if f not in env_path:
+                        env_path.append(f)
 
         if cmds:
             if con and verbose:

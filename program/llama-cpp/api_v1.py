@@ -78,9 +78,7 @@ class CProgram(InitCProgram):
         """
 
         tool = ctx['tasks']['global']['llama-cpp']
-        backend = tool.get('features', {}).get('with', {}).get('backend', 'cpu')
-        common_llama_cpp.target_run(self.cm, ctx, tool['completion_path'],
-                                    f"release-b{tool.get('version')}-{backend}")
+        common_llama_cpp.target_run(self.cm, ctx, tool['completion_path'], common_llama_cpp.release_variant(tool))
 
         return {'return':0}
 

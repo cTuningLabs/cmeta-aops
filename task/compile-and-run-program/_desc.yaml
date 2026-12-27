@@ -3,6 +3,10 @@ copyright: 2025-2026 Grigori Fursin and cTuning Labs. See the COPYRIGHT and LICE
 store_global: False
 storage_key: compile-and-run-program
 cache: False
+
+# The cmd step a decoupled run stops at by default (--cmd_prepare, --cmd_resume, --cmd_shell): the program's run
+# command (storage key of the template's run step); --cmd_shell=compile-program gives the compiler's
+decoupled_step: run-program
 preserve_global_keys:
   - compiler
   - lib-*

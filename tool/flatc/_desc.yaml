@@ -18,7 +18,7 @@ copyright: 2025-2026 Grigori Fursin and cTuning Labs. See the COPYRIGHT and LICE
 names:
   - flatc{{global.host.vars.file_ext_exe}}
 
-default_version: '25.12.19'
+default_version: '26.12.11'
 
 match_version:
   - regex: 'flatc version (\d+\.\d+\.\d+)'

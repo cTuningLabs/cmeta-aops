@@ -13,7 +13,7 @@ import yaml
 
 from cmeta.utils.common import compare_versions
 
-from task_c36be4b9314a45e0.api.ctask import InitCTask, prompt_via_file, prompt_via_file_done, drop_provider_variables, gateway_into_environment, choose_gateway, main_screen, NO_ALT_SCREEN
+from task_c36be4b9314a45e0.api.ctask import InitCTask, prompt_via_file, prompt_via_file_done, drop_provider_variables, gateway_into_environment, choose_gateway, main_screen, NO_ALT_SCREEN, duration_text
 
 # Suffix appended to the prompt file name (without extension) when
 # --output_file is not given
@@ -757,7 +757,7 @@ class CTask(InitCTask):
                 if returncode != 0:
                     # Leaving a session early is normal - report the code, do not fail the task
                     print (f'{space}INFO: claude exited with return code {returncode}')
-                print (f'{space}Duration: {duration:.1f} sec')
+                print (f'{space}Duration: {duration_text(duration)}')
 
             result = {'return':0,
                       'output': '',
@@ -941,7 +941,7 @@ class CTask(InitCTask):
 
         if con:
             print ('')
-            print (f'{space}Duration: {duration:.1f} sec')
+            print (f'{space}Duration: {duration_text(duration)}')
 
         if returncode != 0:
             return self.cm.error(f'claude failed with return code {returncode}', 99)
