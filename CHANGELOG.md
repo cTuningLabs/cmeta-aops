@@ -2,7 +2,7 @@
 
 All notable changes to cMeta AOps are documented here, newest first.
 
-## DEV VERSION (0.92.0.1)
+## 0.93.0
 - **The test of `run-ai --send` on Windows reads the process of the run from the run's own marker.** In a virtual
   environment on Windows the python that a test starts is a launcher and the run is its child: the test compared
   the answer with the launcher and failed there, while the message reached the run. `tests/cmeta_aops_basic_tests/
