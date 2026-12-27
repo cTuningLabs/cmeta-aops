@@ -841,12 +841,26 @@ def test_release_on_jetson_linux_follows_nvidia(up, monkeypatch, tmp_path):
 def test_the_jetson_script_changes_only_the_release_of_nvidias_two_lines(up, tmp_path):
     """The sed line of jetson-upgrade.sh on a copy of the apt source: both deb lines to r32.7, nothing else."""
     import pathlib, re, shutil, subprocess
-    if not shutil.which("sh") or not shutil.which("sed"):
-        pytest.skip("a POSIX sh with sed")
+    if not shutil.which("sh"):
+        pytest.skip("a POSIX sh")
+
+    # the script runs on Jetson Linux, whose sed is GNU's: BSD sed (macOS) reads the word after -i as a suffix of a
+    # backup file - its sed is taken only when it is GNU's, else brew's gsed, else the test is skipped
+    def gnu(name):
+        found = shutil.which(name)
+        if not found:
+            return ""
+        v = subprocess.run([found, "--version"], capture_output = True, text = True, timeout = 30)
+        return name if v.returncode == 0 and "GNU" in v.stdout else ""
+
+    sed = gnu("sed") or gnu("gsed")
+    if not sed:
+        pytest.skip("GNU sed (the script is for Jetson Linux)")
     script = (pathlib.Path(up["JETSON_UPGRADE"])).read_text(encoding = "utf-8")
     line = next(x for x in script.splitlines() if x.startswith("sed -i -E "))
     source = tmp_path / "source.list"
     source.write_text(NANO_SOURCE + "# deb https://example.org/other r32.5 main\n")
+    line = sed + line[len("sed"):]
     p = subprocess.run(["sh", "-c", line.replace('"$F"', '"' + source.as_posix() + '"').replace("$B", "r32.7")],
                        capture_output = True, text = True, timeout = 30)
     assert p.returncode == 0, p.stderr

@@ -6,6 +6,7 @@ Offline guards for Android APK deployment and relocated Gradle builds.
 """
 
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -294,7 +295,11 @@ def test_the_apk_folder_of_a_root_project_and_a_flavor(app, tmp_path):
     found = outputs / '_root/outputs/apk/vulkan/debug'          # declared "vulkan", asked "Vulkan"
     found.mkdir(parents=True)
     (found / 'output-metadata.json').write_text('{}')
-    assert app['apk_output_dir'](outputs, ':', 'Vulkan', 'debug') == found
+
+    # the folder Gradle wrote, under either spelling: a volume that does not tell capitals apart (macOS's APFS by
+    # default, NTFS) finds ".../Vulkan/debug" itself, and a POSIX path keeps the capitals it was asked with
+    got = app['apk_output_dir'](outputs, ':', 'Vulkan', 'debug')
+    assert got.is_dir() and os.path.samefile(got, found), got
     assert app['apk_output_dir'](outputs, ':', 'OpenGLES', 'debug') == outputs / '_root/outputs/apk/OpenGLES/debug'
 
 

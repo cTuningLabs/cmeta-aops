@@ -3,6 +3,11 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.92.0.1)
+- **Three tests mended for macOS** (the code was right in each): `test_android_gradle_app.py` compares the APK folder
+  as the same folder (a volume that does not tell capitals apart finds `Vulkan` for `vulkan`); `test_upgrade_os.py`
+  runs the Jetson script's sed line with GNU sed (`sed` when it is GNU's, else `gsed`, else skipped: BSD sed reads
+  `-i -E` otherwise); `test_screens_without_cx.py` lists "neither cMeta nor GNU Screen" with a PATH of the empty
+  folder alone (`/usr/bin` of macOS has a Screen).
 - **One approved connection for every command: `access: share`** - for a host behind a gateway that asks for an
   approval at every login (a link to open in a browser). `cx host connect <host>` opens the connection in a window of
   its own (approve there, keep the window open; `--check`, `--stop`); every ssh of cMeta to the host then goes through

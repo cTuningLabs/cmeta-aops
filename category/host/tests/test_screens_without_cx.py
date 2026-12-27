@@ -34,7 +34,11 @@ class ScreensWithoutCx(unittest.TestCase):
             got = module.parse_screens(p.stdout)
             self.assertEqual([(x['name'], x['state']) for x in got], [('shell', 'detached')])
             fake.unlink()
-            p = subprocess.run(['sh', '-c', module.SCREENS_SCRIPT], capture_output=True, text=True, env=env, timeout=30)
+
+            # a host with neither: the PATH holds the empty folder alone - /usr/bin may have a Screen of the system
+            # (macOS has 4.00.03 there), and that branch needs only the shell's own commands
+            p = subprocess.run([shutil.which('sh'), '-c', module.SCREENS_SCRIPT], capture_output=True, text=True,
+                               env={'PATH': d, 'HOME': d}, timeout=30)
             self.assertEqual(p.returncode, 2)
             self.assertIn('neither cMeta nor GNU Screen', p.stderr)
             self.assertNotIn('@@ls', p.stdout)
