@@ -240,6 +240,14 @@ class CTool(InitCTool):
 
         if _venv_path:
             _venv_path = os.path.abspath(_venv_path)
+
+            # venv_path is the folder that holds the venv (<venv_path>/.venv): a venv named there itself would get a
+            # new venv inside it - a second Python with its packages, gigabytes for PyTorch (2026-12-26: a venv of
+            # another program, given to share its PyTorch, got a .venv of its own inside)
+            if os.path.isfile(os.path.join(_venv_path, 'pyvenv.cfg')) and not os.path.isdir(os.path.join(_venv_path, '.venv')):
+                return self.cm.error(f'venv_path={_venv_path} is a venv itself: venv_path is the folder that holds one '
+                                     f'(its .venv)' + (f' - venv_path={os.path.dirname(_venv_path)}'
+                                                       if os.path.basename(_venv_path) == '.venv' else ''))
             params['venv_path'] = _venv_path
 
             # Detect only the venv in venv_path: a venv found elsewhere (on PATH, activated, or the one

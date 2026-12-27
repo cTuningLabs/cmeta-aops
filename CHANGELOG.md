@@ -3,6 +3,20 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.92.0.1)
+- **One approved connection for every command: `access: share`** - for a host behind a gateway that asks for an
+  approval at every login (a link to open in a browser). `cx host connect <host>` opens the connection in a window of
+  its own (approve there, keep the window open; `--check`, `--stop`); every ssh of cMeta to the host then goes through
+  it - `run`, `run --script`, `status`, `push`, `pull`, `sync` - and none logs in by itself: a command stops at once
+  with what to do while the connection is not open. `share: auto` takes the system ssh's sharing on Linux and macOS,
+  on Windows the ssh of a WSL distro (`wsl`, `wsl:<distro>`), else PuTTY's `plink -share` (`plink`; commands only -
+  rclone's sftp for push / pull / sync needs `wsl` or `ssh`). Windows' own ssh cannot share a connection. The task
+  `rclone-to-ssh` takes `--ssh_command` (the ssh of such a connection). Not with `access: jump`.
+  Tests: `test_share.py`.
+- **A Windows path given for a host that is not Windows is refused** (`cx host push --to=`, `cx host pull`): Git Bash
+  turns a path that starts with `/` into `C:/Program Files/Git/...`, which would be made as a folder of that name in
+  the login's home; the message says `MSYS_NO_PATHCONV=1`.
+- **tool/python: a `venv_path` that is a venv itself is refused** (`venv_path` is the folder that holds `.venv`): such a
+  request would make a second venv inside the first, gigabytes with PyTorch.
 - **A step run by hand: `--cmd_prepare`, `--cmd_resume`, `--cmd_shell`** for every task, tool, program and benchmark
   that runs its commands through the task `cmd`. `--cmd_prepare` writes `_run_before` (the step with its folder, its
   variables and its commands - it runs without cMeta, its return code into `_run_rc.txt`), `_run_after` (the same

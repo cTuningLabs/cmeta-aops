@@ -272,6 +272,15 @@ access:
                                # status, run and probe (Grid'5000, 2026-12-06); push and sync build their ssh from
                                # the same parts, not yet tried through a jump. One level (a jump host has no jump of
                                # its own), and no path with spaces in the jump's command
+  share: auto                  # ONE approved connection for every command (2026-12-26), optional: a gateway that asks for
+                               # an approval at every login (a link to open in a browser) - "cx host connect <host>" in a
+                               # window of its own opens it (approve there, keep the window open; --check, --stop), then
+                               # every ssh of cMeta to the host goes through it and none logs in by itself (it stops at
+                               # once while the connection is not open). auto: the system ssh's sharing on Linux / macOS;
+                               # on Windows the ssh of a WSL distro (wsl, wsl:<distro>), else PuTTY's plink -share (plink)
+                               # - Windows' own ssh cannot share a connection, Git's cannot pass a command through one.
+                               # push / pull / sync go through it too (rclone's sftp: share wsl or ssh - plink carries
+                               # commands only). Not with jump
   gate:                        # in a JUMP host's record, optional: cMeta's own pace of the new connections through it,
     gap: 1                     # shared by every cx process of this machine (files/gate.py runs before the jump's ssh in
     per_minute: 20             # the ProxyCommand, the starts in state::local:host-gate): gap seconds apart, at most

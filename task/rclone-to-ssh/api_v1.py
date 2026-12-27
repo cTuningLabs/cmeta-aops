@@ -73,6 +73,9 @@ class CTask(InitCTask):
             workdir: str = None,          # bisync working dir, where the lock and listings live
                                           # (default: rclone's own <cache dir>/bisync)
             ssh_options: str = None,      # extra flags for the ssh binary, e.g. --ssh_options="-p 2222 -i ~/.ssh/nas"
+            ssh_command: str = None,      # the ssh to run in place of the one task open-ssh resolves, as words before
+                                          # the options: the ssh of a shared connection (cx host push / pull / sync of
+                                          # a host with access: share - "wsl.exe --exec ssh" on Windows)
             env: dict = {},               # extra environment variables for the rclone process
             timeout: int = None,          # kill rclone after N seconds (default: no limit)
             unparsed: list = None,        # everything after "--" is quoted and appended to the rclone command
@@ -210,10 +213,17 @@ class CTask(InitCTask):
             # kept and the resolved path is only reported.
             ssh_exe = ssh_path
 
+        # a shared connection's own ssh (its socket is that ssh's): the caller names it
+        if ssh_command and ssh_command.strip():
+            ssh_exe, ssh_path = ssh_command.strip(), ''
+
         if con:
             print('')
-            print(f'{space}INFO: ssh client:  {ssh_path or "(not resolved - using PATH)"}'
-                  + (f'  (version {ssh_resolved["version"]})' if ssh_resolved.get('version') else ''))
+            if ssh_command and ssh_command.strip():
+                print(f'{space}INFO: ssh client:  {ssh_exe} (the ssh of a shared connection)')
+            else:
+                print(f'{space}INFO: ssh client:  {ssh_path or "(not resolved - using PATH)"}'
+                      + (f'  (version {ssh_resolved["version"]})' if ssh_resolved.get('version') else ''))
             if ssh_path and ssh_exe == 'ssh':
                 print(f'{space}INFO: that path contains a space, so "ssh" from PATH is used instead')
 

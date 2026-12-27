@@ -1929,12 +1929,17 @@ class Category(InitCategory):
     ############################################################
     def connect_(self, ctx, arg1=None, endpoint=None, serial=None, pair: bool = False,
                  pairing_endpoint=None, keepalive: bool = False, period=10, duration=0,
-                 timeout=15, instructions: bool = False):
-        """Connect an Android fleet host over Wi-Fi, optionally pair or keep reconnecting.
+                 timeout=15, instructions: bool = False, stop: bool = False, check: bool = False):
+        """Connect an Android fleet host over Wi-Fi, optionally pair or keep reconnecting; or open the one shared
+        connection of an ssh host whose record says "access: share" (a gateway that asks for an approval at every
+        login).
 
         cx host connect <watch> --pair       # adb asks for the watch PIN in this terminal
         cx host connect <watch> --endpoint=IP:port
         cx host connect <watch> --keepalive  # foreground loop; stop with Ctrl+C
+        cx host connect <ssh host>           # access: share - approve once, keep the window open
+        cx host connect <ssh host> --check   # is it open?
+        cx host connect <ssh host> --stop    # close it
 
         Runs on this host's declared local ADB controller. Pairing credentials stay with
         adb; observed device identity and connection endpoint live in the host state.
@@ -1943,7 +1948,9 @@ class Category(InitCategory):
         r = self._get_host(ctx, arg1)
         if self.cm.catch_error(r): return r
         h = r['host']
-        if h['type'] != 'adb': return self.cm.error('connect currently supports adb hosts')
+        if h['type'] == 'ssh' and self._shared(h):
+            return self._share_connect(h, stop=stop, check=check, con=ctx['control'].get('con', True))
+        if h['type'] != 'adb': return self.cm.error('connect supports adb hosts and ssh hosts with access: share')
         parents = h.get('via_list') or []
         if parents:
             local_parent = False
@@ -3704,6 +3711,9 @@ class Category(InitCategory):
             repository = arg2
             remote_path = to or (self._sync_repos_path(h, h['desc'].get('sync') or {})[0].rstrip('/') + '/' + os.path.basename(local))
 
+        r = self._posix_path_check(h, remote_path, '--to')
+        if r['return'] > 0: return r
+
         # a repository of secrets: only by name, only on purpose
         holds_secrets = bool(repository) and bool(self._repo_desc(local).get('secrets'))
         if holds_secrets and not (secrets and patterns):
@@ -3832,6 +3842,8 @@ class Category(InitCategory):
             extra.append('--dry-run')
 
         # "copy" of a remote file puts it into the local folder, of a remote folder its contents
+        r = self._posix_path_check(h, arg2, 'the remote path')
+        if r['return'] > 0: return r
         r = self._rclone(ctx, h, 'copy', local, arg2.replace('\\', '/'), whitelist=list(self._csv(files)),
                          extra=extra, con=con, verbose=verbose, from_remote=True)
         if self.cm.catch_error(r): return r
@@ -8340,6 +8352,9 @@ class Category(InitCategory):
     def _ssh_parts(self, h, batch=True, tty=False, x11=False, forwards=None):
         """target 'user@address', the option string, and the full 'ssh <options> target' prefix."""
         acc = h['desc'].get('access') or {}
+        if self._shared(h):
+            # one approved connection for every command (access: share): never a login of its own
+            return self._share_parts(h, batch=batch, tty=tty, x11=x11, forwards=forwards)
         addr = acc.get('address') or h['alias']
         user = acc.get('user')
         target = f'{user}@{addr}' if user else str(addr)
@@ -8390,6 +8405,260 @@ class Category(InitCategory):
         options = ' '.join(opts)
         return {'return': 0, 'target': target, 'options': options,
                 'cmd': f'{q(self._ssh_exe())} {options} {q(target)}'.strip()}
+
+    ############################################################
+    # access: share - one approved connection for every command (2026-12-26). A gateway that asks for an approval at
+    # every login (Warpgate: a link to open in a browser, then Enter) would ask for it at every command cMeta runs. The
+    # person opens the connection once - "cx host connect <host>" in a window of its own, approved there - and every
+    # ssh of cMeta to that host then goes through it; none logs in by itself (it fails at once while the connection
+    # is not open). How the connection is shared, by one setting:
+    #   ssh    the system's ssh (ControlMaster): Linux, macOS, this machine being a WSL distro
+    #   wsl    Windows: the ssh of a WSL distro ("share: wsl:<distro>", else WSL's own default distro). Windows' own
+    #          ssh cannot share a connection, and Git's opens one but cannot pass a command through it on Windows
+    #          ("mux_client_request_session: read from master failed", 2026-12-26: no descriptor passing there)
+    #   plink  Windows without WSL: PuTTY's plink -share (a named pipe of Windows)
+    #   auto   (or yes) ssh on Linux / macOS; on Windows wsl when a distro is installed, else plink when it is found
+    SHARE_WAYS = ('auto', 'ssh', 'wsl', 'plink')
+
+    @staticmethod
+    def _shared(h):
+        """Whether a host's record asks for one shared connection (access: share, not no / false)."""
+        s = (h.get('desc', {}).get('access') or {}).get('share')
+        return s not in (None, False, '', 'no', 'false', 'none')
+
+    def _wsl_distros(self):
+        """The WSL distros of this machine (wsl.exe -l -q, its UTF-16 text), once a process; [] without WSL."""
+        if getattr(self, '_wsl_distros_memo', None) is None:
+            names = []
+            exe = shutil.which('wsl.exe') if os.name == 'nt' else None
+            if exe:
+                try:
+                    p = subprocess.run([exe, '-l', '-q'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                       stdin=subprocess.DEVNULL, timeout=30)
+                    raw = p.stdout
+                    text = raw.decode('utf-16-le', 'replace') if b'\x00' in raw else raw.decode('utf-8', 'replace')
+                    names = [n.strip().strip('\x00') for n in text.splitlines() if n.strip().strip('\x00')] if p.returncode == 0 else []
+                except (OSError, subprocess.TimeoutExpired):
+                    names = []
+            self._wsl_distros_memo = names
+        return self._wsl_distros_memo
+
+    @staticmethod
+    def _plink_exe():
+        """PuTTY's plink: on the PATH, else where PuTTY's own installer puts it; None when it is not here."""
+        p = shutil.which('plink')
+        if p:
+            return p
+        for root in (os.environ.get('ProgramFiles'), os.environ.get('ProgramFiles(x86)')):
+            if root and os.path.isfile(os.path.join(root, 'PuTTY', 'plink.exe')):
+                return os.path.join(root, 'PuTTY', 'plink.exe')
+        return None
+
+    def _share_way(self, h):
+        """How a shared host's connection is shared on this machine -> {return, way, distro, exe (a list)}."""
+        acc = h['desc'].get('access') or {}
+        s = acc.get('share')
+        s = 'auto' if s is True else str(s).strip()
+        way, _, distro = s.partition(':')
+        way = way.strip().lower()
+        distro = distro.strip()
+        if way in ('yes', 'true'):
+            way = 'auto'
+        if way not in self.SHARE_WAYS:
+            return self.cm.error(f'host "{h["alias"]}": access: share: {s} - one of {", ".join(self.SHARE_WAYS)}, '
+                                 f'wsl:<distro> or no')
+        if acc.get('jump'):
+            return self.cm.error(f'host "{h["alias"]}": access: share and access: jump together are not supported')
+        if way == 'auto':
+            if os.name != 'nt':
+                way = 'ssh'
+            elif self._wsl_distros():
+                way = 'wsl'
+            elif self._plink_exe():
+                way = 'plink'
+            else:
+                return self.cm.error(f'host "{h["alias"]}": its connection is shared (access: share), and this Windows '
+                                     f'machine has neither a WSL distro nor PuTTY\'s plink to share one with - Windows\' '
+                                     f'own ssh cannot; install one of them (wsl --install, or PuTTY)')
+        if way == 'ssh':
+            if os.name == 'nt':
+                return self.cm.error(f'host "{h["alias"]}": access: share: ssh - Windows\' own ssh cannot share a '
+                                     f'connection; share: wsl (or wsl:<distro>) or plink, or auto')
+            return {'return': 0, 'way': 'ssh', 'distro': '', 'exe': ['ssh']}
+        if way == 'wsl':
+            if os.name != 'nt':
+                return self.cm.error(f'host "{h["alias"]}": access: share: wsl is for Windows; share: ssh or auto here')
+            have = self._wsl_distros()
+            if not have:
+                return self.cm.error(f'host "{h["alias"]}": access: share: wsl, but this machine has no WSL distro')
+            if distro and distro not in have:
+                return self.cm.error(f'host "{h["alias"]}": access: share: wsl:{distro} - no such WSL distro here '
+                                     f'({", ".join(have)})')
+            exe = ['wsl.exe'] + (['-d', distro] if distro else []) + ['--exec', 'ssh']
+            return {'return': 0, 'way': 'wsl', 'distro': distro, 'exe': exe}
+        p = self._plink_exe()
+        if not p:
+            return self.cm.error(f'host "{h["alias"]}": access: share: plink, but PuTTY\'s plink is not found here '
+                                 f'(neither on the PATH nor in PuTTY\'s own folder)')
+        return {'return': 0, 'way': 'plink', 'distro': '', 'exe': [p]}
+
+    @staticmethod
+    def _share_control(h, way):
+        """The control socket of a shared connection: in ~/.ssh (ssh), in the distro's /tmp (wsl) - named by the
+        host's UID, so that a rename of its alias keeps it; plink finds its own by user, address and port."""
+        name = 'cmeta-share-' + str(h.get('uid') or h['alias'])[:16]
+        if way == 'ssh':
+            return os.path.join(os.path.expanduser('~'), '.ssh', name)
+        return '/tmp/' + name
+
+    def _share_target(self, h, way):
+        """The login of a shared host: [user@]address for ssh / wsl; for plink the address and its -l / -P words."""
+        acc = h['desc'].get('access') or {}
+        addr = str(acc.get('address') or h['alias'])
+        user = acc.get('user')
+        if way == 'plink':
+            words = (['-P', str(acc['port'])] if acc.get('port') else []) + (['-l', str(user)] if user else [])
+            return words, addr
+        return (['-p', str(acc['port'])] if acc.get('port') else []), (f'{user}@{addr}' if user else addr)
+
+    def _share_open(self, h, w):
+        """Whether the shared connection of a host is open now (ssh -O check; plink -shareexists)."""
+        words, target = self._share_target(h, w['way'])
+        if w['way'] == 'plink':
+            cmd = w['exe'] + ['-shareexists', '-ssh'] + words + [target]
+        else:
+            cmd = w['exe'] + ['-S', self._share_control(h, w['way']), '-O', 'check'] + words + [target]
+        try:
+            p = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return p.returncode == 0
+
+    def _share_parts(self, h, batch=True, tty=False, x11=False, forwards=None):
+        """The parts of _ssh_parts for a shared host: its ssh (or plink) through the shared connection, and an error
+        at once when that connection is not open - checked once a process."""
+        w = self._share_way(h)
+        if w['return'] > 0: return w
+        q = self.cm.utils.files.quote_path
+        words, target = self._share_target(h, w['way'])
+        opts = []
+        if w['way'] == 'plink':
+            opts += ['-share', '-ssh']
+            if batch:
+                opts.append('-batch')
+            if tty:
+                opts.append('-t')
+            if x11:
+                opts.append('-X')
+        else:
+            # ControlMaster=no: never become a master; ProxyCommand=false: without the master, no login is tried (the
+            # gateway would ask for an approval nobody sees) - ssh ends at once instead
+            opts += ['-S', self._share_control(h, w['way']), '-o', 'ControlMaster=no', '-o', 'ProxyCommand=false']
+            if batch:
+                opts += ['-o', 'BatchMode=yes']
+            if tty:
+                opts += ['-t', '-o', 'LogLevel=ERROR']
+            if x11:
+                opts.append('-Y')
+        for fw in forwards or []:
+            fw = str(fw).strip()
+            if not fw: continue
+            local_port, _, remote_port = fw.partition(':')
+            opts += ['-L', f'{local_port}:localhost:{remote_port or local_port}']
+        opts += words
+
+        memo = getattr(self, '_share_memo', None)
+        if memo is None:
+            memo = self._share_memo = {}
+        if not memo.get(h['alias']):
+            if not self._share_open(h, w):
+                how = f'"cx host connect {h["alias"]}"'
+                return self.cm.error(f'host "{h["alias"]}": its shared connection is not open ({w["way"]}) - run {how} '
+                                     f'in a window of its own, approve the login there and keep that window open')
+            memo[h['alias']] = True
+
+        exe = ' '.join(q(x) for x in w['exe'])
+        options = ' '.join(q(x) if ' ' in x else x for x in opts)
+        return {'return': 0, 'target': target, 'options': options, 'share': w['way'],
+                'cmd': f'{exe} {options} {q(target)}'.strip()}
+
+    def _share_connect(self, h, stop=False, check=False, con=True):
+        """cx host connect <host> for a shared ssh host: open its connection here, in the foreground (the person
+        approves the login in this window, which then holds the connection: closing it or Ctrl+C ends it for every
+        command); --check: is it open; --stop: close it (ssh / wsl; plink's ends with its window)."""
+        w = self._share_way(h)
+        if w['return'] > 0: return w
+        way, alias = w['way'], h['alias']
+        is_open = self._share_open(h, w)
+        if check:
+            if con:
+                print(f'{alias}: the shared connection ({way}) is ' + ('OPEN' if is_open else 'not open'))
+            return {'return': 0, 'open': is_open, 'way': way}
+        words, target = self._share_target(h, way)
+        if stop:
+            if not is_open:
+                if con: print(f'{alias}: the shared connection ({way}) is not open')
+                return {'return': 0, 'open': False, 'way': way}
+            if way == 'plink':
+                return self.cm.error(f'{alias}: plink\'s shared connection has no command to end it - close the window '
+                                     f'of "cx host connect {alias}" (or press Ctrl+C there)')
+            p = subprocess.run(w['exe'] + ['-S', self._share_control(h, way), '-O', 'exit'] + words + [target],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+            if con: print(f'{alias}: the shared connection ({way}) is closed')
+            return {'return': 0, 'open': False, 'way': way, 'exit': p.returncode}
+        if is_open:
+            if con: print(f'{alias}: the shared connection ({way}) is already open')
+            return {'return': 0, 'open': True, 'way': way}
+
+        acc = h['desc'].get('access') or {}
+        if way == 'plink':
+            # -N: no shell, the connection alone; plink keeps PuTTY's own record of host keys (it asks once)
+            cmd = w['exe'] + ['-share', '-ssh', '-N'] + words + [target]
+        else:
+            ctl = self._share_control(h, way)
+            cmd = w['exe'] + ['-M', '-S', ctl, '-N', '-o', 'ControlPersist=no', '-o', 'ServerAliveInterval=30',
+                              '-o', 'ServerAliveCountMax=6']
+            key = None
+            if acc.get('key'):
+                r = self._key_path(acc['key'])
+                if r['return'] > 0: return r
+                key = r['path']
+            known = os.path.join(os.path.expanduser('~'), '.ssh', 'known_hosts')
+            if way == 'wsl':
+                # the distro's ssh reads this machine's files through its own paths (wslpath); the host keys this
+                # machine already trusts are the ones it is held to
+                def wsl_path(p):
+                    r = subprocess.run(w['exe'][:-2] + ['--exec', 'wslpath', '-a', '-u', p], stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+                    return r.stdout.decode('utf-8', 'replace').strip() if r.returncode == 0 else ''
+                if key:
+                    key = wsl_path(key)
+                    if not key:
+                        return self.cm.error(f'{alias}: the key {acc["key"]} has no path inside WSL')
+                if os.path.isfile(known):
+                    kh = wsl_path(known)
+                    if kh:
+                        cmd += ['-o', f'UserKnownHostsFile={kh}']
+            else:
+                os.makedirs(os.path.dirname(ctl), mode=0o700, exist_ok=True)
+            if key:
+                cmd += ['-i', key, '-o', 'IdentitiesOnly=yes']
+            if acc.get('options'):
+                cmd += shlex.split(str(acc['options']))
+            cmd += words + [target]
+        if con:
+            print(f'{alias}: opening ONE shared connection ({way}) for every command of cMeta to this host.')
+            print('  Approve the login if the gateway asks (a link to open in your browser, then Enter here).')
+            print('  Then nothing more appears: the connection is open. Keep this window open;')
+            print('  closing it, or Ctrl+C here, ends it for every command.')
+            print('')
+        try:
+            rc = subprocess.call(cmd)
+        except KeyboardInterrupt:
+            rc = 130
+        if con:
+            print(f'{alias}: the shared connection ({way}) has ended (exit {rc})')
+        return {'return': 0, 'open': False, 'way': way, 'exit': rc}
 
     def _jump_command(self, jump, batch):
         """
@@ -11717,6 +11986,41 @@ class Category(InitCategory):
         if self.cm.catch_error(r): return r
         return {'return': 0}
 
+    def _posix_path_check(self, h, path, what):
+        """A path on a host that is not Windows never starts with a drive: such a path is a Windows one, most often
+        made by Git Bash out of a path that started with "/" (MSYS turns /home/u/x into C:/Program Files/Git/home/u/x)
+        - copied there it would land in a folder of that name under the login's home (2026-12-26, on a shared node)."""
+        system = str(h['desc'].get('os') or '').lower()
+        if system in ('', 'windows') or not re.match(r'^[A-Za-z]:[\\/]', str(path or '')):
+            return {'return': 0}
+        msys = ' - Git Bash turned a path that started with "/" into this one: MSYS_NO_PATHCONV=1 before the command keeps it' \
+            if re.match(r'^[A-Za-z]:[\\/]Program Files[\\/]Git[\\/]', str(path)) else ''
+        return self.cm.error(f'host "{h["alias"]}" is not a Windows host, and {what} is a Windows path: {path}{msys}')
+
+    def _rclone_ssh(self, h):
+        """The ssh rclone's sftp runs for a host (task rclone-to-ssh): target and options - and, for a host whose
+        connection is shared (access: share), ssh_command: the ssh of that connection (wsl.exe ... ssh, or ssh) with
+        its socket, the login given by -o User= and the target the address alone: a gateway's login names its
+        target after a colon (user:target@gateway), which sftp and rclone's remote would take for a path. rclone
+        puts "-s sftp" after the target, which OpenSSH takes and plink does not: a plink-shared connection carries
+        commands only (2026-12-26)."""
+        if not self._shared(h):
+            return self._ssh_parts(h)
+        w = self._share_way(h)
+        if w['return'] > 0: return w
+        if w['way'] == 'plink':
+            return self.cm.error(f'host "{h["alias"]}": its connection is shared by plink, which carries commands but '
+                                 f'not rclone\'s sftp - push, pull and sync need share: wsl (or ssh); "cx host run '
+                                 f'{h["alias"]} --script" goes through plink')
+        r = self._share_parts(h)
+        if r['return'] > 0: return r
+        acc = h['desc'].get('access') or {}
+        q = self.cm.utils.files.quote_path
+        user = acc.get('user')
+        options = r['options'] + (' -o ' + q(f'User={user}') if user else '')
+        return {'return': 0, 'target': str(acc.get('address') or h['alias']), 'options': options.strip(),
+                'ssh_command': ' '.join(w['exe']), 'share': w['way']}
+
     def _rclone(self, ctx, h, command, local, remote_path, whitelist=None, blacklist=None, extra=None,
                 con=True, verbose=False, workdir=None, unlock=False, from_remote=False, capture=False, accept=(0,),
                 progress=False, label='', _log=None, rules_first=None):
@@ -11725,7 +12029,7 @@ class Category(InitCategory):
         the return codes that are not an error (rclone check answers 1 when the sides differ); progress: rclone logs
         into a file whose statistics (every 10 s) are shown as one line each while it runs (_FollowRclone) - with
         capture, the log is the output; without, every line of it is shown as it comes."""
-        r = self._ssh_parts(h)
+        r = self._rclone_ssh(h)
         if r['return'] > 0: return r
 
         log = None
@@ -11749,6 +12053,7 @@ class Category(InitCategory):
             'category': self.cmeta['uses_categories']['task'],
             'command': 'run',
             'arg1': self.cmeta['uses_artifacts']['task::rclone-to-ssh'],
+            **({'ssh_command': r['ssh_command']} if r.get('ssh_command') else {}),
             'rclone_command': command,
             'local_dir': local,
             'remote': f'{r["target"]}:{self._sftp_path(remote_path)}',
