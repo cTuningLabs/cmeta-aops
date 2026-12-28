@@ -40,6 +40,14 @@ All notable changes to cMeta AOps are documented here, newest first.
   `--with.cuda_build=<build>` forces one. `tool/pip-vllm/api_v1.py`, README.tech.md,
   `tests/cmeta_aops_basic_tests/test_pip_vllm_cuda_build.py` (4 tests); tried on a GB10 (driver 580, CUDA 13.0):
   0.36.0 refused, 0.34.0 installed from PyPI with torch 2.14.0+cu130 and generated.
+- **`tool/kubectl-oidc-login`: the OpenID Connect credential plugin of kubectl.** int128/kubelogin, the plugin a
+  kubeconfig names as `kubectl oidc-login get-token --oidc-issuer-url=... --oidc-client-id=...` to sign in to a
+  Kubernetes API through any OIDC provider (a browser sign-in, then a cached token) - for instance an API behind an
+  access gateway. Detected on the PATH, else installed from the pinned release 1.36.5 (install ladder tier 1, the
+  asset's SHA-256 checked against its `.sha256` file) as `kubectl-oidc_login`, the name kubectl looks for; kept apart
+  from Azure's `tool/kubelogin`, whose upstream binary has the same name. Its release binaries print no version, so
+  the version an installation of cMeta made is kept beside the binary. `tool/kubectl-oidc-login/` (`_desc.yaml`,
+  `api_v1.py`); installed and used for a sign-in on Windows.
 
 ## 0.93.0
 - **The test of `run-ai --send` on Windows reads the process of the run from the run's own marker.** In a virtual
