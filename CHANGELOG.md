@@ -30,6 +30,16 @@ All notable changes to cMeta AOps are documented here, newest first.
 - **`cx host push --dirs=<folder>` without its `/` pushes the folder.** As a rule of rclone the word matched a file of
   that name only, and the push copied nothing and said nothing; a `--dirs` entry that names a folder of the local side
   (no wildcard) now gets its `/`. `category/host/api/v1.py` (`push_`), `tests/test_projects.py` (1 test).
+- **`tool/pip-vllm`: the CUDA build of a release is read from vLLM's index and chosen for the driver.** The rule was
+  "a driver of CUDA 13+ takes PyPI's wheel (CUDA 13.0), CUDA 12 the cu129 build", but PyPI's build moves with the
+  releases (CUDA 13.0 to 0.34, CUDA 13.2 from 0.35) and 0.33+ has no cu129 build: a CUDA 13.0 driver (580) got vLLM
+  0.36, whose kernels would not load ("the provided PTX was compiled with an unsupported toolchain"). Now the builds
+  are read from `https://wheels.vllm.ai/<version>/` and the newest one whose CUDA the driver supports is taken - the
+  one whose wheels carry no local version is PyPI's, any other comes from its folder with its torch and its local
+  version pinned (0.32.0+cu129); a release with no build for the driver is refused before anything is installed, and
+  `--with.cuda_build=<build>` forces one. `tool/pip-vllm/api_v1.py`, README.tech.md,
+  `tests/cmeta_aops_basic_tests/test_pip_vllm_cuda_build.py` (4 tests); tried on a GB10 (driver 580, CUDA 13.0):
+  0.36.0 refused, 0.34.0 installed from PyPI with torch 2.14.0+cu130 and generated.
 
 ## 0.93.0
 - **The test of `run-ai --send` on Windows reads the process of the run from the run's own marker.** In a virtual

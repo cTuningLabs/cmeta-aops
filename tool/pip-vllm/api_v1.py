@@ -11,8 +11,11 @@ Windows (use WSL2 or Docker). PyPI's wheel is the CUDA 13.0 build; the other bui
 vLLM's per-release indexes https://wheels.vllm.ai/<version>/<variant> and carry a local
 version (0.30.0+cu129, 0.30.0+cpu), which pip prefers over PyPI's plain 0.30.0:
 
-  cuda   driver with CUDA 13+: PyPI (CUDA 13.0, torch from PyPI)
-         driver with CUDA 12.x: /<version>/cu129 + torch from download.pytorch.org/whl/cu129
+  cuda   the release's CUDA builds are read from /<version>/ (cu129 + cu130 to 0.32, cu130 for 0.33-0.34,
+         cu132 from 0.35) and the newest one the driver runs is taken: the one whose wheels carry no local version
+         is PyPI's (torch from PyPI), another one is /<version>/<build> + torch from download.pytorch.org/whl/<build>
+         with the wheel's local version pinned (0.32.0+cu129); a release with no build for the driver is refused
+         (--with.cuda_build=<build> forces one)
   cpu    /<version>/cpu (+ torch +cpu from download.pytorch.org/whl/cpu on Linux);
          Linux wheels need glibc 2.39 (0.30.0), the macOS wheel Python 3.12 and macOS 14
   rocm   /rocm/<version>/<build> (Python 3.12): the build folder is read from the release's listing
@@ -62,9 +65,51 @@ def rocm_builds(version, timeout = 30):
         return None
 
 
-def vllm_indexes(version, compute, uname, cuda_driver = None, rocm_build = None):
+def cuda_builds_in(html):
+    """The CUDA builds in the listing of a release's index (https://wheels.vllm.ai/<version>/): ['cu129', 'cu130']."""
+    return sorted(set(re.findall(r'href="(cu\d{3,})/"', str(html or ''))), key = cuda_of_build)
+
+
+def cuda_of_build(build):
+    """The CUDA version of a build folder as (major, minor): cu129 -> (12, 9), cu130 -> (13, 0), cu132 -> (13, 2)."""
+    digits = build[2:]
+    return (int(digits[:2]), int(digits[2:] or 0))
+
+
+def cuda_of_driver(cuda_driver):
+    """The CUDA version a driver supports (nvidia-smi's "CUDA Version", 13.0) as (major, minor), or None."""
+    m = re.match(r'^\s*(\d+)(?:\.(\d+))?', str(cuda_driver or ''))
+    return (int(m.group(1)), int(m.group(2) or 0)) if m else None
+
+
+def cuda_build_for(builds, cuda_driver):
+    """The newest of a release's CUDA builds the driver runs (its CUDA not newer than the driver's), or None."""
+    driver = cuda_of_driver(cuda_driver)
+    fits = [b for b in builds if driver is None or cuda_of_build(b) <= driver]
+    return fits[-1] if fits else None
+
+
+def cuda_build_has_local_version(html, version, build):
+    """True when the build's wheels carry a local version (vllm-0.32.0+cu129-...whl): the release's other builds;
+    the build whose wheels have none (vllm-0.34.0-...whl) is the one PyPI has."""
+    text = str(html or '').replace('%2B', '+')
+    return f'vllm-{version}+{build}-' in text
+
+
+def read_url(url, timeout = 30):
+    import urllib.request
+    try:
+        with urllib.request.urlopen(url, timeout = timeout) as r:
+            return r.read().decode('utf-8', 'replace')
+    except Exception:
+        return None
+
+
+def vllm_indexes(version, compute, uname, cuda_driver = None, rocm_build = None, cuda_build = None):
     """(extra index URLs, a note) for this vLLM version, compute and OS - or raise ValueError. rocm_build: the ROCm
-    build of the release (rocm_builds)."""
+    build of the release (rocm_builds). cuda_build: the CUDA build of the release chosen for the driver
+    ({'build': 'cu130', 'pypi': True when its wheels are PyPI's}); without it the rule of before (CUDA 12 -> cu129,
+    else PyPI)."""
     if uname == 'windows':
         raise ValueError('vLLM publishes no Windows wheels and does not support Windows natively: '
                          'run it in WSL2 (the same cMeta commands) or in Docker (vllm/vllm-openai)')
@@ -76,6 +121,14 @@ def vllm_indexes(version, compute, uname, cuda_driver = None, rocm_build = None)
 
     if 'xpu' in compute:
         return [f'{WHEELS}/{version}/xpu', f'{TORCH_INDEX}/xpu'], 'the XPU wheels need Python 3.12'
+
+    if 'cuda' in compute and uname == 'linux' and cuda_build:
+        build = cuda_build['build']
+        cuda = '.'.join(str(x) for x in cuda_of_build(build))
+        if cuda_build.get('pypi'):
+            return [], f'its CUDA {cuda} build (PyPI; the driver supports CUDA {cuda_driver or "unknown"})'
+        return [f'{WHEELS}/{version}/{build}', f'{TORCH_INDEX}/{build}'], \
+               f'its CUDA {cuda} build {build} (the driver supports CUDA {cuda_driver or "unknown"})'
 
     if 'cuda' in compute and uname == 'linux':
         major = None
@@ -155,8 +208,37 @@ class CTool(InitCTool):
             rocm_build = asked or builds[0]
             params['version'] = f'{simple}+{rocm_build}'
 
+        # CUDA on Linux: the release's CUDA builds from its listing, the newest one the driver runs. PyPI's build moves
+        # with the releases (CUDA 13.0 to 0.34, 13.2 from 0.35): a driver of CUDA 13.0 (580, a DGX Spark) refused the
+        # PTX of 0.36 ("compiled with an unsupported toolchain", 2026-12-28) - such a release is refused here instead
+        cuda_build = None
+        if 'cuda' in compute and 'rocm' not in compute and uname == 'linux':
+            listing = read_url(f'{WHEELS}/{simple}/')
+            if listing is None:
+                return self.cm.error(f"cannot read vLLM's index for {simple} ({WHEELS}/{simple}/): no network?")
+            builds = cuda_builds_in(listing)
+            if not builds:
+                return self.cm.error(f'vLLM {simple} lists no CUDA build in {WHEELS}/{simple}/')
+            asked = str(_with.get('cuda_build') or '').strip()
+            if asked and asked not in builds:
+                return self.cm.error(f'vLLM {simple} has no CUDA build "{asked}" - it has: {", ".join(builds)}')
+            build = asked or cuda_build_for(builds, cuda_driver)
+            if not build:
+                cudas = ', '.join(f'{".".join(str(x) for x in cuda_of_build(b))} ({b})' for b in builds)
+                return self.cm.error(f'vLLM {simple} is built for CUDA {cudas} only and the driver supports '
+                                     f'CUDA {cuda_driver}: its kernels would not load - ask for an older vLLM '
+                                     f'(--version), update the driver, or force a build with --with.cuda_build=<build>')
+            wheels = read_url(f'{WHEELS}/{simple}/{build}/vllm/')
+            if wheels is None:
+                return self.cm.error(f"cannot read vLLM's {build} wheels for {simple} ({WHEELS}/{simple}/{build}/vllm/)")
+            local = cuda_build_has_local_version(wheels, simple, build)
+            cuda_build = {'build': build, 'pypi': not local}
+            if local:
+                # the wheel's local version pinned: pip can then take no other vLLM (PyPI's is another CUDA build)
+                params['version'] = f'{simple}+{build}'
+
         try:
-            indexes, note = vllm_indexes(simple, compute, uname, cuda_driver, rocm_build)
+            indexes, note = vllm_indexes(simple, compute, uname, cuda_driver, rocm_build, cuda_build)
         except ValueError as e:
             return self.cm.error(str(e))
 

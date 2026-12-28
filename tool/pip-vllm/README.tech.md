@@ -13,13 +13,15 @@ vLLM does not run on native Windows: use the same commands in WSL2.
 
 | Target | Wheel |
 |---|---|
-| `cuda`, driver with CUDA 13+ | PyPI (the CUDA 13.0 build, torch from PyPI) |
-| `cuda`, driver with CUDA 12.x | `https://wheels.vllm.ai/<version>/cu129` + torch `cu129` |
+| `cuda` | the newest CUDA build of the release (`https://wheels.vllm.ai/<version>/`: cu129 + cu130 to 0.32, cu130 for 0.33–0.34, cu132 from 0.35) whose CUDA the driver supports: PyPI's build from PyPI, another one from `https://wheels.vllm.ai/<version>/<build>` + torch `<build>` with its local version pinned |
 | `cpu` | `https://wheels.vllm.ai/<version>/cpu` (+ torch `+cpu` on Linux); Linux wheels need glibc 2.39 |
 | `rocm` | `https://wheels.vllm.ai/rocm/<version>/rocm723` (Python 3.12) |
 | `xpu` | `https://wheels.vllm.ai/<version>/xpu` + torch `xpu` |
 
 - Without a version the newest vLLM on PyPI is used and recorded.
+- A release with no CUDA build the driver supports is refused before anything is installed: its kernels would not
+  load (vLLM 0.36's CUDA 13.2 PTX on a CUDA 13.0 driver: "the provided PTX was compiled with an unsupported
+  toolchain"). Ask for an older release with `--version`, or force a build with `--use.pip-vllm.with.cuda_build=<build>`.
 - vLLM needs Python 3.10–3.14 (not 3.14.1), and 3.12 on macOS. A wrong Python gets an error
   that says which one to use.
 - Pip installs are cached per target variation (`with.variations.compute`: `cpu`, `cuda`,
