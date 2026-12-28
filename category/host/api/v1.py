@@ -9240,8 +9240,40 @@ class Category(InitCategory):
         fd, path = tempfile.mkstemp(prefix='cmeta-host-', suffix=suffix)
         with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as f:
             f.write(cmd.rstrip('\n') + '\n')
-        atexit.register(lambda p=path: os.path.isfile(p) and os.remove(p))
+        atexit.register(self._remove_temp_script, path)
         return {'return': 0, 'path': path}
+
+    @staticmethod
+    def _remove_temp_script(path, tries=12, pause=0.25, older_than=86400):
+        """
+        The removal of a one-off script at the process's exit. On Windows the ssh of a jump host - started by the
+        ProxyCommand of the host's own ssh, which hands it its handles - may hold the script (that ssh's input) open a
+        moment after the command ended: "[WinError 32] ... being used by another process" at every exit through a chain
+        of jump hosts, the file left in the temp dir (2026-12-27; 271 such files had piled up there since November).
+        The removal waits for it quietly, 3 s at most; scripts of this kind older than a day that an earlier process
+        could not remove go with it (a script still in use cannot be removed on Windows, and on POSIX its reader keeps it).
+        """
+        for _ in range(tries):
+            try:
+                if os.path.isfile(path):
+                    os.remove(path)
+                break
+            except PermissionError:
+                time.sleep(pause)
+            except OSError:
+                break
+        try:
+            folder, limit = os.path.dirname(path), time.time() - older_than
+            for name in os.listdir(folder):
+                if name.startswith('cmeta-host-') and name.endswith(('.sh', '.ps1')):
+                    p = os.path.join(folder, name)
+                    try:
+                        if os.path.getmtime(p) < limit:
+                            os.remove(p)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
 
     def _cmd_stdin(self, ctx, h, script, account=None):
         """Run a local script file on the host, through its shell's stdin ("bash -l -s < file"). account: the

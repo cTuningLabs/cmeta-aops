@@ -11,6 +11,12 @@ All notable changes to cMeta AOps are documented here, newest first.
   opens the last one. Each jump host keeps its key, user, port, its `-o Key=Value` options (HostKeyAlias, ...) and
   its gate. Status follows the chain hop by hop. One jump host works as before. `category/host/api/v1.py`
   (`_jump_chain`, `_chain_command`, `_hop_options`), README, `tests/test_jump_chain.py` (8 tests, Windows and Linux).
+- **`cx host`: the one-off script of a command is removed at exit even when a jump host's ssh still holds it.** On
+  Windows the ssh of a jump host, started by the ProxyCommand of the host's own ssh, inherits that ssh's input - the
+  script - and holds it a moment after the command ended: every exit through a jump host said "[WinError 32] ... being
+  used by another process" and left the script in the temp folder. The removal now waits for it quietly (3 s at most)
+  and takes along the scripts of this kind older than a day that an earlier process could not remove.
+  `category/host/api/v1.py` (`_remove_temp_script`), `tests/test_temp_script.py` (4 tests).
 
 ## 0.93.0
 - **The test of `run-ai --send` on Windows reads the process of the run from the run's own marker.** In a virtual
