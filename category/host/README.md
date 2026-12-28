@@ -280,6 +280,15 @@ access:
                                # -4 -6 -A -C) only; its gate runs before the ssh that opens it. Status goes hop by
                                # hop (the first one's banner, a login on each one after it). Checked with status, run,
                                # an interactive ssh and push through two jump hosts from Windows (2026-12-27)
+  relay:                       # optional (2026-12-28): another ssh host in front of this one, for a host whose owner
+    host: home-box             # lets in some public addresses only (a bastion's allowlist), reached from elsewhere
+    unless_from: [198.51.100.7]  # through a machine that has one of them. It forwards only (ssh -W): the keys stay on
+    use: auto                  # this machine. It is a jump host when it applies: unless_from lists this machine's
+                               # public addresses that reach the host directly (read once per process from
+                               # address_url, https://api.ipify.org by default; an address that cannot be read is an
+                               # error, never a guess); none listed = always; use: yes / no = always / never.
+                               # "relay: <host>" alone = always. On the first host of a chain (not with jump); the
+                               # host's status = the relay's, then its banner through the relay (no login on it)
   share: auto                  # ONE approved connection for every command (2026-12-26), optional: a gateway that asks for
                                # an approval at every login (a link to open in a browser) - "cx host connect <host>" in a
                                # window of its own opens it (approve there, keep the window open; --check, --stop), then

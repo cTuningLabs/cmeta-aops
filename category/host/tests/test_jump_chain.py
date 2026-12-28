@@ -205,6 +205,109 @@ class JumpChain(unittest.TestCase):
         s = self.cat._status({}, self.hosts['box'], cmd_timeout=20)
         self.assertTrue(s.startswith('error: ') and 'a loop of jump hosts' in s, s)
 
+    def relay_setup(self, relay):
+        """The bastion lets in one public address only; 'home' (a machine with that address) relays to it."""
+        self.hosts['home'] = host('home', {'address': 'home.example.org', 'user': 'me', 'key': '/keys/k3'})
+        self.hosts['bastion']['desc']['access']['relay'] = relay
+        module.Category._public_addresses = {}
+
+    def test_a_relay_is_the_first_hop_away_from_its_addresses_and_absent_at_them(self):
+        self.relay_setup({'host': 'home', 'unless_from': ['198.51.100.7']})
+        with mock.patch.object(module.Category, '_public_address',
+                               lambda self, url: {'return': 0, 'address': '203.0.113.9'}):
+            r = self.cat._ssh_parts(self.hosts['box'])
+        self.assertEqual(r['return'], 0, r)
+        path, text = self.chain_file()
+        b = blocks(text)
+        self.assertEqual(list(b), ['cmeta-hop-home', 'cmeta-hop-bastion', 'cmeta-hop-relay'])
+        self.assertIn('IdentityFile /keys/k3', b['cmeta-hop-home'])
+        self.assertIn(f'ProxyCommand ssh -F {path} -W %h:%p cmeta-hop-home', b['cmeta-hop-bastion'])
+        # at the allowed address: the chain of before, without the relay
+        with mock.patch.object(module.Category, '_public_address',
+                               lambda self, url: {'return': 0, 'address': '198.51.100.7'}):
+            r = self.cat._ssh_parts(self.hosts['box'])
+        self.assertEqual(r['return'], 0, r)
+        self.assertEqual(list(blocks(self.chain_file()[1])), ['cmeta-hop-bastion', 'cmeta-hop-relay'])
+
+    def test_a_relay_turns_one_jump_host_into_a_chain_and_a_host_of_its_own_into_a_jump(self):
+        self.relay_setup('home')   # a plain host name: always
+        r = self.cat._ssh_parts(self.hosts['relay'])
+        self.assertEqual(r['return'], 0, r)
+        self.assertIn(' -F ', r['options'])
+        r = self.cat._ssh_parts(self.hosts['bastion'])
+        self.assertEqual(r['return'], 0, r)
+        self.assertTrue(r['options'].endswith('-W %h:%p me@home.example.org"'), r['options'])
+        self.assertEqual(r['target'], 'jumper@bastion.example.org')
+
+    def test_use_yes_and_no_decide_without_the_address_and_an_unread_address_is_an_error(self):
+        never = mock.patch.object(module.Category, '_public_address', side_effect=AssertionError('not asked'))
+        for use, hops in (('yes', ['cmeta-hop-home', 'cmeta-hop-bastion', 'cmeta-hop-relay']),
+                          ('no', ['cmeta-hop-bastion', 'cmeta-hop-relay'])):
+            self.relay_setup({'host': 'home', 'unless_from': '198.51.100.7', 'use': use})
+            with never:
+                r = self.cat._ssh_parts(self.hosts['box'])
+            self.assertEqual(r['return'], 0, r)
+            self.assertEqual(list(blocks(self.chain_file()[1])), hops)
+        self.relay_setup({'host': 'home', 'unless_from': ['198.51.100.7']})
+        with mock.patch.object(module.Category, '_public_address',
+                               lambda self, url: {'return': 1, 'error': 'it could not be read'}):
+            r = self.cat._ssh_parts(self.hosts['box'])
+        self.assertEqual(r['return'], 1, r)
+        self.assertIn('use: yes', r['error'])
+        self.assertIn('it could not be read', r['error'])
+
+    def test_what_a_relay_refuses(self):
+        for relay, words in (({'unless_from': ['198.51.100.7']}, 'access: relay is a host'),
+                             ({'host': 'home', 'use': 'maybe', 'unless_from': ['x']}, 'one of auto, yes, no')):
+            self.relay_setup(relay)
+            r = self.cat._ssh_parts(self.hosts['box'])
+            self.assertEqual(r['return'], 1, (relay, r))
+            self.assertIn(words, r['error'])
+        self.relay_setup('home')
+        self.hosts['relay']['desc']['access']['relay'] = 'home'   # beside its own jump
+        r = self.cat._ssh_parts(self.hosts['box'])
+        self.assertEqual(r['return'], 1, r)
+        self.assertIn('access: jump and access: relay together', r['error'])
+
+    def test_status_reads_the_banner_of_a_relayed_host_through_its_relay(self):
+        self.relay_setup('home')
+        self.cat._here = lambda h: False
+        self.cat._retired = lambda h: False
+        self.cat._get_host = lambda ctx, alias: {'return': 0, 'host': self.hosts[alias]}
+        logins, through = [], []
+        self.cat._status_through_ssh = lambda ctx, h, t: logins.append(h['alias']) or 'up'
+        self.cat._banner_through = lambda relay, addr, port, t: through.append((relay['alias'], addr, port)) or 'up'
+        with mock.patch.object(module, 'ssh_banner_status', return_value='up') as banner:
+            self.assertEqual(self.cat._status({}, self.hosts['box'], cmd_timeout=20), 'up')
+        # the relay's own banner, the bastion's banner through the relay (no login there), then logins as before
+        self.assertEqual([c.args[0] for c in banner.call_args_list], ['home.example.org'])
+        self.assertEqual(through, [('home', 'bastion.example.org', 22)])
+        self.assertEqual(logins, ['relay', 'box'])
+        with mock.patch.object(module, 'ssh_banner_status', return_value='down'):
+            self.assertEqual(self.cat._status({}, self.hosts['bastion'], cmd_timeout=20), 'relay home down')
+
+    def test_the_public_address_is_read_once_per_process(self):
+        module.Category._public_addresses = {}
+        answers = []
+
+        class Answer:
+            def __init__(self, text): self.text = text
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self, n): return self.text
+
+        def urlopen(url, timeout):
+            answers.append(url)
+            return Answer(b'203.0.113.9\n')
+
+        with mock.patch('urllib.request.urlopen', urlopen):
+            for _ in range(3):
+                self.assertEqual(self.cat._public_address('https://addr.example')['address'], '203.0.113.9')
+        self.assertEqual(answers, ['https://addr.example'])
+        with mock.patch('urllib.request.urlopen', lambda url, timeout: Answer(b'<html>')):
+            self.assertEqual(self.cat._public_address('https://other.example')['return'], 1)
+        module.Category._public_addresses = {}
+
 
 if __name__ == '__main__':
     unittest.main()

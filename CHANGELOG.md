@@ -17,6 +17,19 @@ All notable changes to cMeta AOps are documented here, newest first.
   used by another process" and left the script in the temp folder. The removal now waits for it quietly (3 s at most)
   and takes along the scripts of this kind older than a day that an earlier process could not remove.
   `category/host/api/v1.py` (`_remove_temp_script`), `tests/test_temp_script.py` (4 tests).
+- **`cx host`: `access: relay` - a host that lets in some public addresses only, reached from elsewhere.** A bastion
+  whose owner allows one address (an office's, a home line's) is reached from any other network through a machine
+  that has that address: `relay: {host: <host>, unless_from: [<address>, ...]}`. The relay forwards only (ssh -W),
+  the keys stay on this machine. It counts as the host's jump host when this machine's public address is none of
+  `unless_from` (read once per process from `address_url`, https://api.ipify.org by default; an address that cannot be
+  read is an error saying to write `use: yes` or `use: no`), always with `use: yes` or no list, never with `use: no`.
+  It makes a chain of jump hosts when the host is itself a jump host of others; status asks the relay, then reads
+  the host's banner through it (a bastion lets no login run a command). Not together with `jump` or `share`.
+  `category/host/api/v1.py` (`_jump_of`, `_relay_jump`, `_public_address`, `_banner_through`), README,
+  `tests/test_jump_chain.py` (6 tests more, 14 in all).
+- **`cx host push --dirs=<folder>` without its `/` pushes the folder.** As a rule of rclone the word matched a file of
+  that name only, and the push copied nothing and said nothing; a `--dirs` entry that names a folder of the local side
+  (no wildcard) now gets its `/`. `category/host/api/v1.py` (`push_`), `tests/test_projects.py` (1 test).
 
 ## 0.93.0
 - **The test of `run-ai --send` on Windows reads the process of the run from the run's own marker.** In a virtual

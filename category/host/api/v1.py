@@ -373,6 +373,8 @@ GATE_STATE = 'local:host-gate'     # the starts of the new connections through e
 GATE_MAX_WAIT = 300               # seconds a connection waits at most for its gate (access: gate: max_wait:)
 CHAIN_STATE = 'local:host-jump-chains'   # the ssh config file of each chain of jump hosts (_chain_command)
 MAX_JUMP_CHAIN = 8                # jump hosts at most in one chain
+PUBLIC_ADDRESS_URL = 'https://api.ipify.org'   # answers with this machine's public address (access: relay: unless_from)
+PUBLIC_ADDRESS_TIMEOUT = 8        # seconds
 WAIT_EVERY = 30                   # cx host wait: seconds between two tries of the condition on the host
 WAIT_TIMEOUT = 3600               # cx host wait: seconds at most
 WAIT_RETRIES = 5                  # cx host wait: lost connections in a row before it gives up
@@ -3731,6 +3733,11 @@ class Category(InitCategory):
             d = d.replace('\\', '/')
             if not d.startswith('/'):
                 d = '/' + d          # anchored: "task/run-ai/" means the top-level one, not every match
+            if not d.endswith('/') and not any(c in d for c in '*?[{') and os.path.isdir(local) and \
+                    os.path.isdir(os.path.join(local, d.lstrip('/'))):
+                # a folder named without its "/" is the folder with all it holds: as a rule of rclone it matched one
+                # file of that name, and the push copied nothing and said nothing (2026-12-28)
+                d += '/'
             whitelist.append(d)
         if patterns and not whitelist:
             r = self._selection_rules(local, patterns)
@@ -8022,19 +8029,33 @@ class Category(InitCategory):
         if t == 'ssh':
             if self._here(h):
                 return 'here'
-            if acc.get('jump'):
-                # reached through another host (access: jump): its address means something there only - the jump's
-                # own status first, then this host's own ssh command through it (a login, as after "blocked here")
-                r = self._get_host(ctx, self._ref_alias(acc['jump']) or str(acc['jump']))
+            rj = self._jump_of(h)
+            if rj['return'] > 0:
+                return f'error: {rj["error"]}'
+            if rj['jump']:
+                # reached through another host (access: jump, or a relay that applies here): its address means
+                # something there only - the jump's own status first, then this host's own ssh command through it (a
+                # login, as after "blocked here")
+                r = self._get_host(ctx, self._ref_alias(rj['jump']) or str(rj['jump']))
                 if r['return'] > 0:
-                    return f'error: jump {acc["jump"]} - {r["error"]}'
-                if (r['host']['desc'].get('access') or {}).get('jump'):
+                    return f'error: jump {rj["jump"]} - {r["error"]}'
+                rjj = self._jump_of(r['host'])
+                if rjj['return'] > 0:
+                    return f'error: {rjj["error"]}'
+                if rjj['jump']:
                     # a jump host with a jump of its own asks its own the same way (a chain): a loop would never
                     # end, so the chain is checked first
                     c = self._jump_chain(h)
                     if c['return'] > 0:
                         return f'error: {c["error"]}'
                 js = self._jump_status(ctx, r['host'], timeout, cmd_timeout)
+                if not acc.get('jump'):
+                    # a relay forwards to this host's port, which a login need not open (a bastion that lets no
+                    # shell in): its banner, read through the relay
+                    if js != 'up':
+                        return f'relay {r["host"]["alias"]} {js}'
+                    return self._banner_through(r['host'], acc.get('address') or h['alias'],
+                                                int(acc.get('port') or DEFAULT_SSH_PORT), max(timeout, cmd_timeout))
                 if js != 'up':
                     return f'jump {r["host"]["alias"]} {js}'
                 return self._status_through_ssh(ctx, h, cmd_timeout)
@@ -8191,6 +8212,36 @@ class Category(InitCategory):
             if 'status' not in slot:
                 slot['status'] = self._status(ctx, j, timeout, cmd_timeout)
             return slot['status']
+
+    def _banner_through(self, relay, addr, port, timeout):
+        """
+        ssh_banner_status of addr:port as the relay host sees it: the relay's own ssh forwards a connection to it (ssh
+        -W), and the first line that comes back must be an ssh server's identification. up | down (through <relay>)
+        | no banner (through <relay>) | timeout (...); "error: ..." when the relay's ssh cannot be built.
+        """
+        r = self._ssh_parts(relay, batch=True)
+        if r['return'] > 0:
+            return f'error: relay {relay["alias"]} - {r["error"]}'
+        cmd = f'{self._ssh_exe()} {r["options"]} -W {addr}:{port} {r["target"]}'
+        try:
+            p = subprocess.Popen(cmd if os.name == 'nt' else shlex.split(cmd), stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError as e:
+            return f'error: relay {relay["alias"]} - {e}'
+        got = []
+        t = threading.Thread(target=lambda: got.append(p.stdout.read(4)), daemon=True)
+        t.start()
+        t.join(timeout)
+        try:
+            p.kill()
+        except OSError:
+            pass
+        if t.is_alive():
+            return f'timeout ({int(timeout)}s, through {relay["alias"]})'
+        data = got[0] if got else b''
+        if data.startswith(b'SSH-'):
+            return 'up'
+        return f'{"down" if not data else "no banner"} (through {relay["alias"]})'
 
     def _status_through_ssh(self, ctx, h, cmd_timeout):
         """
@@ -8398,9 +8449,12 @@ class Category(InitCategory):
 
         # A host reached through another one ("access: jump: <host>" - a bastion that lets no shell in, such as the
         # access machine of Grid'5000, 2026-12-06): the jump host's own ssh command, made from its record (its key
-        # resolved on this machine), is the ProxyCommand. ssh's -J would not do: -i reaches the destination alone
-        if acc.get('jump'):
-            r = self._jump_command(acc['jump'], batch)
+        # resolved on this machine), is the ProxyCommand. ssh's -J would not do: -i reaches the destination alone.
+        # A relay that applies here (access: relay) is such a jump host too
+        r = self._jump_of(h)
+        if r['return'] > 0: return r
+        if r['jump']:
+            r = self._jump_command(r['jump'], batch)
             if r['return'] > 0: return r
             opts += ['-o', r['option']]
             if r.get('wait'):
@@ -8475,8 +8529,9 @@ class Category(InitCategory):
         if way not in self.SHARE_WAYS:
             return self.cm.error(f'host "{h["alias"]}": access: share: {s} - one of {", ".join(self.SHARE_WAYS)}, '
                                  f'wsl:<distro> or no')
-        if acc.get('jump'):
-            return self.cm.error(f'host "{h["alias"]}": access: share and access: jump together are not supported')
+        if acc.get('jump') or acc.get('relay'):
+            return self.cm.error(f'host "{h["alias"]}": access: share and access: {"jump" if acc.get("jump") else "relay"} '
+                                 f'together are not supported')
         if way == 'auto':
             if os.name != 'nt':
                 way = 'ssh'
@@ -8681,14 +8736,84 @@ class Category(InitCategory):
             return self.cm.error(f'jump host "{name}" is of type {j["type"]}, not ssh')
         return {'return': 0, 'host': j}
 
+    def _jump_of(self, h):
+        """
+        The jump host through which host h is reached from this machine: its access: jump, else its relay when the
+        relay applies here (_relay_jump), else None - {'return': 0, 'jump': <alias or cRef> | None}.
+        """
+        acc = h['desc'].get('access') or {}
+        if acc.get('jump'):
+            if acc.get('relay'):
+                return self.cm.error(f'host "{h["alias"]}": access: jump and access: relay together - a relay goes on '
+                                     f'the first host of a chain (the one this machine reaches by itself)')
+            return {'return': 0, 'jump': acc['jump']}
+        return self._relay_jump(h)
+
+    def _relay_jump(self, h):
+        """
+        access: relay of host h (2026-12-28): another ssh host in front of it - a host whose owner lets connections in
+        from some public addresses only (a bastion's allowlist), reached from elsewhere through a machine that has
+        one of them. The relay only forwards (ssh -W): the keys stay on this machine. As a jump host that applies
+
+          relay: <host>                       always
+          relay: {host: <host>, unless_from: [<public address>, ...]}
+                                              when this machine's public address is none of them (read once per
+                                              process from address_url, by default PUBLIC_ADDRESS_URL; an address
+                                              that cannot be read is an error, never a guess)
+          relay: {host: <host>, use: yes|no}  always / never (whatever the address)
+        """
+        rel = (h['desc'].get('access') or {}).get('relay')
+        if not rel:
+            return {'return': 0, 'jump': None}
+        if isinstance(rel, str):
+            rel = {'host': rel}
+        if not isinstance(rel, dict) or not rel.get('host'):
+            return self.cm.error(f'host "{h["alias"]}": access: relay is a host, or {{host: <host>, unless_from: '
+                                 f'[<address>, ...], use: auto|yes|no}}')
+        use = str(rel.get('use', 'auto')).strip().lower()
+        if use in ('no', 'false', 'off'):
+            return {'return': 0, 'jump': None}
+        unless = rel.get('unless_from') or []
+        if isinstance(unless, str):
+            unless = [unless]
+        if use in ('yes', 'true', 'on') or not unless:
+            return {'return': 0, 'jump': rel['host']}
+        if use != 'auto':
+            return self.cm.error(f'host "{h["alias"]}": access: relay: use: {use} - one of auto, yes, no')
+        r = self._public_address(rel.get('address_url') or PUBLIC_ADDRESS_URL)
+        if r['return'] > 0:
+            return self.cm.error(f'host "{h["alias"]}": its relay applies unless this machine goes out from '
+                                 f'{", ".join(map(str, unless))}, and {r["error"]} - say it in the record: access: '
+                                 f'relay: use: yes (through {rel["host"]}) or use: no (directly)')
+        return {'return': 0, 'jump': None if r['address'] in [str(a).strip() for a in unless] else rel['host']}
+
+    _public_addresses = {}
+
+    def _public_address(self, url):
+        """This machine's public address as the service at url sees it (its whole answer is the address), once per
+        process and url."""
+        if url not in Category._public_addresses:
+            try:
+                with urllib.request.urlopen(url, timeout=PUBLIC_ADDRESS_TIMEOUT) as f:
+                    text = f.read(100).decode('ascii', 'replace').strip()
+            except Exception as e:
+                return self.cm.error(f'this machine\'s public address could not be read from {url} ({e})')
+            if not re.match(r'^[0-9A-Fa-f.:]+$', text):
+                return self.cm.error(f'{url} did not answer with an address: {text[:40]!r}')
+            Category._public_addresses[url] = text
+        return {'return': 0, 'address': Category._public_addresses[url]}
+
     def _jump_chain(self, h):
         """
         The jump hosts between this machine and host h, the first one reached from here first: [j] for one jump host,
         [j1, j2, ...] when a jump host has a jump of its own (a chain, 2026-12-27: a bastion, then a machine of an
-        office network behind it, then the host). A loop and more than MAX_JUMP_CHAIN jump hosts are refused.
+        office network behind it, then the host). A loop and more than MAX_JUMP_CHAIN jump hosts are refused. A jump
+        host's relay (access: relay) counts as its jump when it applies.
         """
         hops, seen = [], [h['alias']]
-        jump = (h['desc'].get('access') or {}).get('jump')
+        r = self._jump_of(h)
+        if r['return'] > 0: return r
+        jump = r['jump']
         while jump:
             r = self._jump_host(jump)
             if r['return'] > 0: return r
@@ -8700,7 +8825,9 @@ class Category(InitCategory):
             if len(hops) > MAX_JUMP_CHAIN:
                 return self.cm.error(f'host "{h["alias"]}": more than {MAX_JUMP_CHAIN} jump hosts in a chain '
                                      f'({" -> ".join(seen)})')
-            jump = (j['desc'].get('access') or {}).get('jump')
+            r = self._jump_of(j)
+            if r['return'] > 0: return r
+            jump = r['jump']
         return {'return': 0, 'hops': hops}
 
     def _jump_command(self, jump, batch):
@@ -8713,7 +8840,9 @@ class Category(InitCategory):
         if r['return'] > 0: return r
         j = r['host']
         name = self._ref_alias(jump) or str(jump)
-        if (j['desc'].get('access') or {}).get('jump'):
+        r = self._jump_of(j)
+        if r['return'] > 0: return r
+        if r['jump']:
             # its ProxyCommand would have to be quoted inside this one, which cmd.exe cannot do: the hops go into an
             # ssh config file instead, each one opening the one before it from that file
             return self._chain_command(j, batch)

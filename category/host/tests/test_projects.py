@@ -613,8 +613,10 @@ class Push(unittest.TestCase):
         self.cat._here = lambda h: False
         self.cat._sync_entries = lambda h: {}
         self.cat._repo_desc = lambda path: {}
+        self.whitelists = []
         self.cat._rclone = lambda ctx, h, command, local, remote, **k: \
-            self.calls.append((command, local, remote, k.get('extra'))) or {'return': 0}
+            self.calls.append((command, local, remote, k.get('extra'))) or \
+            self.whitelists.append(k.get('whitelist')) or {'return': 0}
         self.cat._index_on_host = lambda *a, **k: {'return': 0, 'cmd': 'reindex', 'returncode': 0, 'seconds': 0}
 
     def push(self, arg2='my-repo', **kwargs):
@@ -635,6 +637,12 @@ class Push(unittest.TestCase):
     def test_a_dry_run_copies_no_identity_either(self):
         self.push(dirs='category/page/', dry_run=True)
         self.assertEqual(self.calls[1][3], ['--ignore-existing', '--dry-run'])
+
+    def test_a_folder_named_without_its_slash_goes_whole(self):
+        # 2026-12-28: "--dirs=tool/x" matched a file of that name only, and the push copied nothing and said nothing
+        (self.repo / 'category' / 'page.txt').write_text('x')
+        self.push(dirs='category/page,category/page.txt,category/p*')
+        self.assertEqual(self.whitelists[0], ['/category/page/', '/category/page.txt', '/category/p*'])
 
     def test_a_file_is_no_repository(self):
         self.push(arg2=str(self.repo / 'category' / 'page' / '..' / '..' / '_cmr.yaml'), to='D:/tmp/x.yaml')
