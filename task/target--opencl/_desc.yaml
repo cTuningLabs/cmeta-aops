@@ -7,7 +7,9 @@ cache: True
 # On Linux an Intel GPU computes through Intel's user-space runtime, which the kernel driver does
 # not bring: intel_gpu_runtime (api_v1.py) sets it up first (tool/intel-gpu-runtime, without root),
 # so its ICD joins the system's. An AMD GPU no OpenCL runtime of the system serves gets AMD's, from
-# AMD's Python distribution of ROCm (amd_gpu_runtime: tool/rocm 10 or newer, without root). Then the
+# AMD's Python distribution of ROCm (amd_gpu_runtime: tool/rocm 10 or newer, without root). A GPU
+# that only Mesa's rusticl serves (a Raspberry Pi's V3D, an Arm board's Mali) is listed by rusticl
+# only when RUSTICL_ENABLE names its driver: mesa_rusticl sets it (rusticl_drivers below). Then the
 # OpenCL library lists the platforms and devices.
 uses:
   - task: runner,1e48cc0c5f6041a5
@@ -16,8 +18,22 @@ uses:
 
   - internal_func: amd_gpu_runtime
 
+  - internal_func: mesa_rusticl
+
   - task: setup,a2f9b61079ce4333
     name: opencl,14ea96800e2841cc
+
+# The GPUs whose OpenCL is Mesa's rusticl alone: the kernel driver of a render device (/sys/class/drm/renderD*) ->
+# the rusticl (Gallium) driver that RUSTICL_ENABLE names. Kernel drivers with a vendor runtime (i915, xe, amdgpu,
+# nvidia) are left out: rusticl would list the same GPU a second time. A new board is a line here
+rusticl_drivers:
+  v3d: v3d
+  panfrost: panfrost
+  panthor: panfrost
+  msm: freedreno
+  etnaviv: etnaviv
+  asahi: asahi
+  nouveau: nouveau
 
 env_if_not_used:
   CMETA_TARGET_OPENCL: 0

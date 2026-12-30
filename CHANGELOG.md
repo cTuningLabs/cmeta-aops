@@ -3,6 +3,14 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.93.0.1)
+- **`target--opencl`: a GPU that only Mesa's rusticl serves is found without setting anything by hand.** rusticl lists
+  no device until `RUSTICL_ENABLE` names the GPU's driver, so on a Raspberry Pi 5 (V3D) an OpenCL run found none. The
+  target now sets it, before tool opencl lists the devices, for the render devices whose kernel driver is in the new
+  table `rusticl_drivers` of its `_desc.yaml` (v3d, panfrost, panthor, msm, etnaviv, asahi, nouveau: GPUs without a
+  vendor runtime; i915, xe, amdgpu and nvidia are left out so that no GPU is listed twice), when the system registers
+  rusticl (`/etc/OpenCL/vendors/rusticl*.icd`). A `RUSTICL_ENABLE` set already is kept;
+  `--use.target--opencl.skip_rusticl` skips it; a render node this user cannot open is said. `task/target--opencl`
+  (`mesa_rusticl`). `--compute=auto` does not probe such a GPU yet.
 - **GitHub's tests run on Linux and Windows alone.** GitHub often had no macOS machine for a job, and the whole run then
   counted as failed. The maintainers' machines test macOS before a release. `.github/workflows/test-*.yml`.
 - **`cx host`: a chain of jump hosts.** A host's `access: jump` may now name a jump host that has a jump of its own (a

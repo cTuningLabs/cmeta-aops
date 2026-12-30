@@ -16,6 +16,20 @@ ROCM = 'rocm,b2584c1c8e984202'
 # AMD's OpenCL runtime registered with the system (AMD's packages, a distribution's rocm-opencl-icd)
 AMD_SYSTEM_ICDS = '/etc/OpenCL/vendors/amdocl*.icd'
 
+# Mesa's rusticl registered with the system (a distribution's mesa-opencl-icd)
+RUSTICL_SYSTEM_ICDS = '/etc/OpenCL/vendors/rusticl*.icd'
+
+
+def render_drivers(drm = '/sys/class/drm'):
+    """{render node: its kernel driver} of this machine."""
+    import glob
+    found = {}
+    for node in sorted(glob.glob(os.path.join(drm, 'renderD*'))):
+        driver = os.path.join(node, 'device', 'driver')
+        if os.path.exists(driver):
+            found['/dev/dri/' + os.path.basename(node)] = os.path.basename(os.path.realpath(driver))
+    return found
+
 
 def amd_gpu_on_drm(drm = '/sys/class/drm'):
     """Whether an AMD GPU driven by amdgpu is a DRM card (vendor 0x1002), as detect-targets' probes read it."""
@@ -85,6 +99,48 @@ class CTask(InitCTask):
                             'arg1': 'setup,a2f9b61079ce4333', 'name': ROCM, 'version': '>=10.0', 'with': {'opencl': True},
                             'con': c.get('con', False), 'quiet': c.get('quiet', False), 'verbose': c.get('verbose', False)})
         if self.cm.catch_error(r): return r
+
+        return {'return': 0}
+
+    ############################################################
+    def mesa_rusticl(self, ctx, desc = None, params = {}, extra_desc_params = None):
+        """
+        On Linux with Mesa's rusticl registered (/etc/OpenCL/vendors/rusticl*.icd) and a GPU whose kernel driver is in
+        rusticl_drivers (_desc.yaml) - a GPU no vendor runtime serves - export RUSTICL_ENABLE with their rusticl drivers
+        for the steps that follow (tool/opencl's probe, the program's run): rusticl lists no device without it. A
+        RUSTICL_ENABLE set already (the environment, a step before such as ext2's opencl-mesa) is kept as it is.
+        --use.target--opencl.skip_rusticl skips it.
+        """
+
+        import glob
+
+        host = ctx['tasks']['global']['host']['os']
+        if host['uname'] != 'linux' or params.get('skip_rusticl'):
+            return {'return': 0}
+        env = ctx['tasks'].setdefault('aggregated', {}).setdefault('env', {})
+        if os.environ.get('RUSTICL_ENABLE') or env.get('RUSTICL_ENABLE') or not glob.glob(RUSTICL_SYSTEM_ICDS):
+            return {'return': 0}
+
+        table = (desc or {}).get('rusticl_drivers') or {}
+        devices = render_drivers()
+        enable = []
+        for driver in devices.values():
+            name = table.get(driver)
+            if name and name not in enable:
+                enable.append(name)
+        if not enable:
+            return {'return': 0}
+        env['RUSTICL_ENABLE'] = ','.join(enable)
+
+        con = ctx['control'].get('con', False)
+        verbose = ctx['control'].get('verbose', False)
+        if con and verbose:
+            print(f'INFO: target--opencl: RUSTICL_ENABLE={env["RUSTICL_ENABLE"]} (Mesa\'s rusticl for '
+                  f'{", ".join(n for n, d in devices.items() if d in table)})')
+        denied = [n for n, d in devices.items() if d in table and not os.access(n, os.R_OK | os.W_OK)]
+        if con and denied:
+            print(f'cMeta warning: target--opencl: this user cannot open {", ".join(denied)}: OpenCL will list no device '
+                  f'there - the render group (a new login takes it)')
 
         return {'return': 0}
 
