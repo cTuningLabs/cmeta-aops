@@ -3,6 +3,8 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.93.0.1)
+- **GitHub's tests run on Linux and Windows alone.** GitHub often had no macOS machine for a job, and the whole run then
+  counted as failed. The maintainers' machines test macOS before a release. `.github/workflows/test-*.yml`.
 - **`cx host`: a chain of jump hosts.** A host's `access: jump` may now name a jump host that has a jump of its own (a
   bastion on the internet, then a machine of an office network behind it, then the host), up to 8 of them; a loop is
   refused. One ProxyCommand inside another would need quotes inside quotes, which cmd.exe cannot nest, so cMeta

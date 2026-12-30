@@ -29,7 +29,7 @@ jobs:
 #        os: [ubuntu-latest, windows-latest, macos-latest]
 # Windows: LLVM via winget does not work (asks for admin rights 
 # - need to add custom install with portable clang+llvm-<version>-x86_64-pc-windows-msvc.tar.xz)
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
         python-version: ["3.9", "3.14"]
 
     runs-on: ${{ matrix.os }}
