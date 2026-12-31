@@ -345,3 +345,28 @@ def test_the_findings_are_kept_per_set_of_targets_probed():
     assert "'targets-' + hashlib.sha256(','.join(sorted(probes)).encode('utf-8')).hexdigest()[:12] + '.json'" in src
     assert "'targets.json'" not in src
 
+
+
+def test_opencl_probes_every_gpu_that_only_rusticl_serves(mod, tmp_path):
+    """The probe names the same kernel drivers as rusticl_drivers (what mesa_rusticl enables), and finds such a GPU
+    by its render device only when rusticl is registered."""
+    import re
+    desc = yaml.safe_load((ROOT / 'task' / 'target--opencl' / '_desc.yaml').read_text(encoding = 'utf-8'))
+    branch = [c for c in desc['probe']['linux']['any'] if 'rusticl' in str(c)]
+    assert len(branch) == 1
+    icd, gpus = branch[0]['all']
+    probed = {re.search(r'/drivers/([^/]+)/', c['glob']).group(1) for c in gpus['any']}
+    assert probed == set(desc['rusticl_drivers'])
+
+    # a made-up board: a V3D render device, with and without rusticl's ICD
+    node = tmp_path / 'bus' / 'platform' / 'drivers' / 'v3d' / '1002000000.v3d' / 'drm' / 'renderD128'
+    node.mkdir(parents = True)
+    vendors = tmp_path / 'vendors'
+    vendors.mkdir()
+    spec = {'any': [{'all': [{'glob': str(vendors / 'rusticl*.icd')},
+                             {'any': [{'glob': str(tmp_path / 'bus' / '*' / 'drivers' / 'v3d' / '*' / 'drm' / 'renderD*'),
+                                       'names': True}]}]}]}
+    assert not mod['probe'](spec, HOST, {})['present']
+    (vendors / 'rusticl.icd').write_text('libRusticlOpenCL.so.1\n')
+    out = mod['probe'](spec, HOST, {})
+    assert out['present'] and out['devices'] == ['renderD128']

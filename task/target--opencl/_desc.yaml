@@ -76,6 +76,18 @@ probe:
           - {kfd_gfx: true}
           - {machine: [x86_64, amd64]}
       - {drm_vendor: '0x8086', drivers: [i915, xe]}
+      # a GPU that only Mesa's rusticl serves: rusticl registered and a render device bound to one of the kernel
+      # drivers of rusticl_drivers above (a new board: a line there and a line here)
+      - all:
+          - {glob: '/etc/OpenCL/vendors/rusticl*.icd'}
+          - any:
+              - {glob: '/sys/bus/*/drivers/v3d/*/drm/renderD*', names: true}
+              - {glob: '/sys/bus/*/drivers/panfrost/*/drm/renderD*', names: true}
+              - {glob: '/sys/bus/*/drivers/panthor/*/drm/renderD*', names: true}
+              - {glob: '/sys/bus/*/drivers/msm/*/drm/renderD*', names: true}
+              - {glob: '/sys/bus/*/drivers/etnaviv/*/drm/renderD*', names: true}
+              - {glob: '/sys/bus/*/drivers/asahi/*/drm/renderD*', names: true}
+              - {glob: '/sys/bus/*/drivers/nouveau/*/drm/renderD*', names: true}
   windows:
     any:
       - {pnp_driver_value: {class: [Display, SoftwareComponent], value: OpenCLDriverName}}
