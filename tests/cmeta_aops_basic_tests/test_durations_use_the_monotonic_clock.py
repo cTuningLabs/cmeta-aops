@@ -46,6 +46,8 @@ ALLOWED = (
     # the modification time the file system wrote for it (a lock left by a process that ended is taken after STALE_LOCK;
     # the wait itself is on the monotonic clock)
     ('category/host/files/gate.py', 'if time.time() - os.path.getmtime(lock) > STALE_LOCK:'),
+    # cx host: the one-off scripts of earlier commands older than a limit, against their files' modification times
+    ('category/host/api/v1.py', 'folder, limit = os.path.dirname(path), time.time() - older_than'),
 )
 
 

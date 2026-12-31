@@ -193,6 +193,7 @@ class CTool(InitCTool):
                 'any_intel_gpu',
                 'rocm_channel',
                 'rocm_lines',
+                'cuda_build',      # tool/pip-vllm: the CUDA build of a vLLM release (2026-12-28)
                 'rocm_source',
                 'rocm_build',
                 'jax_extras',

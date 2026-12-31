@@ -3,6 +3,9 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.93.0.1)
+- **`tool/pip`: a setup of the tool alone takes `--with.cuda_build`**, which tool/pip-vllm reads since 2026-12-28 (the
+  test of the words the pip tools read failed on dev). The test of durations on the monotonic clock lists the one-off
+  scripts' clean-up of `cx host` (a limit compared with files' modification times) as a place the wall clock is right.
 - **A reused build of a program is linked again when one of its libraries comes from another cache entry now.**
   Before, a build kept the library it was linked with until `--recompile`: a plain request went on running with a
   tuned build of OpenBLAS after lib-openblas had learnt to tell its builds apart. Before a build is reused,
