@@ -28,6 +28,7 @@ uses_before_init:
 # The switches as words of the command line (--here=no, --use.<key>.here=yes): run() reads its
 # parameters through **kwargs, so the task category is told here which ones are booleans (cMeta 0.37+)
 cli_params:
+  check_libraries: bool
   here: bool
   recompile: bool
   skip_compile: bool
@@ -162,6 +163,10 @@ cli_help:
   recompile:
     desc: Build again even when a build is there
     conflicts: [skip_compile]
+  check_libraries:
+    default: true
+    desc: 'Before a build is reused, resolve its libraries again and build again when one comes from another cache
+      entry now (no: reuse the build as it is)'
   skip_compile:
     desc: Run the build that is there, without building
     conflicts: [recompile]

@@ -3,6 +3,15 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.93.0.1)
+- **A reused build of a program is linked again when one of its libraries comes from another cache entry now.**
+  Before, a build kept the library it was linked with until `--recompile`: a plain request went on running with a
+  tuned build of OpenBLAS after lib-openblas had learnt to tell its builds apart. Before a build is reused,
+  `compile-and-run-program` now resolves the program's setup steps again (from the cache, as a compile would) and
+  compares each tool's cache entry with the one the build took; one that differs (the tool chooses otherwise, an
+  entry removed or made again) rebuilds the program and says which library and which entries. What those steps put
+  into the context is taken back before the build's own context is restored. `--check_libraries=no` reuses the build
+  as it is. `task/compile-and-run-program` (`libraries_changed`, `setup_steps`, `changed_entries`),
+  `tests/cmeta_aops_basic_tests/test_reused_build_libraries.py` (6 tests, one of the method with a stand-in cMeta).
 - **`target--opencl`: `--compute=auto` and `detect-targets` find a GPU that only Mesa's rusticl serves.** A branch of
   the Linux probe: rusticl registered (`/etc/OpenCL/vendors/rusticl*.icd`) and a render device bound to one of the
   kernel drivers of `rusticl_drivers` (the device is named by its render node, `renderD128` on a Raspberry Pi 5). Data

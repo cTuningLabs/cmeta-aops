@@ -33,6 +33,34 @@ def decoupled_stopped(ctx):
     return isinstance(d, dict) and bool(d.get('stopped'))
 
 
+SETUP_TASK_UID = 'a2f9b61079ce4333'
+
+
+def setup_steps(uses):
+    """The steps of a compile pipeline that set up a tool or a library (task setup): what a build links with. The
+    other steps (the compiler, the program's hooks, the compile command) are left out."""
+    return [s for s in (uses or []) if isinstance(s, dict) and str(s.get('task') or '').split(',')[-1] == SETUP_TASK_UID]
+
+
+def entry_of(value):
+    """The cache entry a set-up tool came from (its folder), or None."""
+    if not isinstance(value, dict):
+        return None
+    entry = value.get('_cmeta_entry_path')
+    return os.path.normcase(os.path.normpath(entry)) if entry else None
+
+
+def changed_entries(built, now, keys):
+    """The tools of `keys` that the build took from one cache entry and that resolve to another one now:
+    [(key, entry of the build, entry now)]. A tool that one side lacks, or that names no entry, is not compared."""
+    out = []
+    for key in sorted(keys):
+        was, is_ = entry_of((built or {}).get(key)), entry_of((now or {}).get(key))
+        if was and is_ and was != is_:
+            out.append((key, (built[key] or {}).get('_cmeta_entry_path'), (now[key] or {}).get('_cmeta_entry_path')))
+    return out
+
+
 def size_text(n):
     """A size in bytes as text, 1000-based."""
     if not isinstance(n, (int, float)):
@@ -1019,6 +1047,59 @@ class CTask(InitCTask):
         return identity if any(identity.values()) else None
 
     ############################################################
+    def libraries_changed(self,
+                          ctx: dict,
+                          compile_uses: list,
+                          built_global: dict,
+                          params: dict,
+                          desc: dict,
+    ):
+        """
+        Before a build is reused: the program's setup steps (the libraries and tools it links with) are resolved
+        again as this request asks for them - from the cache, as a compile would - and compared with the cache
+        entries the build was linked with. A library that resolves to another entry now (the tool chooses its
+        entries otherwise since, a --with of the request, an entry removed or made again) means the build is
+        stale: before 2026-12-31 it ran with the old library until --recompile. What the steps put into the
+        context is taken back: the reuse that follows restores the build's own. --check_libraries=no skips it.
+        Returns {'return': 0, 'changed': [(key, entry of the build, entry now)]}.
+        """
+        steps = setup_steps(compile_uses)
+        if not steps or not built_global:
+            return {'return': 0, 'changed': []}
+
+        tasks = ctx['tasks']
+        saved_global = dict(tasks['global'])
+        saved_aggregated = copy.deepcopy(tasks.get('aggregated') or {})
+        p = {'category': self.category_alias + ',' + self.category_uid,
+             'command': 'use',
+             'con': False,
+             'quiet': True,
+             'verbose': False,
+             'ctx': ctx,
+             'desc': copy.deepcopy(steps),
+             'local': tasks['local'],
+             'task_artifact_alias': self.artifact_alias,
+             'task_artifact_uid': self.artifact_uid,
+             'task_artifact_path': self.artifact_path,
+             'self_desc': desc,
+             'uparams': params,
+            }
+        try:
+            r = self.cm.access(p)
+            now = dict(tasks['global'])
+        finally:
+            tasks['global'].clear()
+            tasks['global'].update(saved_global)
+            tasks['aggregated'] = saved_aggregated
+        if r.get('return', 0) > 0:
+            # a step that cannot resolve now: the compile that follows says why; nothing is concluded here
+            return {'return': 0, 'changed': [], 'error': r.get('error')}
+        # the tools these steps resolved: set or replaced by them, or named by them (a key the run held already)
+        named = {str(s.get('name') or '').split(',')[0] for s in steps}
+        keys = ({k for k, v in now.items() if saved_global.get(k) is not v} | named) & set(now) & set(built_global)
+        return {'return': 0, 'changed': changed_entries(built_global, now, keys)}
+
+    ############################################################
     def refuse_stale_build(self,
                            ctx: dict,
                            target_path: str,
@@ -1655,6 +1736,19 @@ class CTask(InitCTask):
                         target_path_exe = _compiled_state_local.get('target_path_exe')
                         if target_path_exe and not os.path.isfile(target_path_exe):
                             recompile = True
+
+                    # The libraries the build was linked with: one that resolves to another cache entry now is
+                    # linked again (2026-12-31; before, the old one stayed until --recompile)
+                    if not recompile and _compiled_state_global and params.get('check_libraries', True) not in (False, 'no', 'false', '0', 'off'):
+                        r = self.libraries_changed(ctx, compile_desc.get('uses'), _compiled_state_global, params, desc)
+                        if self.cm.catch_error(r): return r
+                        if r['changed']:
+                            recompile = True
+                            if con:
+                                print ('')
+                                for key, was, now in r['changed']:
+                                    print (f'{space}INFO: {key} resolves to another cache entry than this build was linked with '
+                                           f'({last_part(was)} -> {last_part(now)}): recompiling')
 
                     # The stamp of the build folder: a build for other targets, another compiler
                     # (asked for with --use) or other compile parameters is not reused
