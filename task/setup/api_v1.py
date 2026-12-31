@@ -16,6 +16,34 @@ from . import detect
 from . import install
 from . import upgrade
 
+TRUE_WORDS = ('1', 'true', 'yes', 'on')
+
+
+def with_word(value, default):
+    """A --with word as compared for the cache: its default when it is not given; yes/no words as one boolean when
+    the default is a boolean; otherwise the text, without the case."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        value = default
+    if isinstance(default, bool):
+        return value if isinstance(value, bool) else str(value).strip().lower() in TRUE_WORDS
+    return '' if value is None else str(value).strip().lower()
+
+
+def same_build_words(defaults, asked, made):
+    """The words of with_defaults (a tool's _desc.yaml) of a request and of a cache entry are the same, a word left
+    out on either side counted as its default. Words the tool does not declare are not compared here."""
+    asked, made = asked or {}, made or {}
+    return all(with_word(asked.get(k), d) == with_word(made.get(k), d) for k, d in (defaults or {}).items())
+
+
+
+def without_defaults(defaults, asked):
+    """The --with words of a request for the cache query: a word asked with its default value is left out (the same
+    build as a request without it)."""
+    return {k: v for k, v in (asked or {}).items()
+            if k not in (defaults or {}) or with_word(v, defaults[k]) != with_word(None, defaults[k])}
+
+
 class CTask(InitCTask):
     """
     """
@@ -459,6 +487,16 @@ class CTask(InitCTask):
             if 'with' in params:
                 cache_params['with'] = params['with']
 
+                # with_defaults: a word asked with its default value is the request without it (the same build), so
+                # the query finds the entries made without the word too (the filter below compares the rest)
+                defaults = desc.get('with_defaults')
+                if isinstance(defaults, dict) and defaults and isinstance(params['with'], dict):
+                    kept = without_defaults(defaults, params['with'])
+                    if kept:
+                        cache_params['with'] = kept
+                    else:
+                        del cache_params['with']
+
         desc_cache_params_use = desc.get('cache_params_use')
         if desc_cache_params_use:
             v = None
@@ -507,8 +545,9 @@ class CTask(InitCTask):
         """
         Called by the task engine with the cache entries that match the cache query (artifacts) and the
         unfinished or broken ones (tmp_artifacts): the tool may drop entries that are not meant for this
-        request (filter_tool_cache_artifacts in its api_v1.py, e.g. tool/python). Without that function
-        every entry is kept.
+        request: the words of with_defaults in its _desc.yaml are compared with a word left out counted as its
+        default, then its own filter_tool_cache_artifacts in its api_v1.py (e.g. tool/python) has the rest. Without
+        either every entry is kept.
         """
 
         r = self.read_tool(
@@ -524,8 +563,25 @@ class CTask(InitCTask):
 
         tool_api_code = r['tool_api_code']
 
+        # with_defaults of the tool: the cache takes an entry whose --with words include the request's, so a request
+        # that leaves a word out took an entry made with any value of it (a plain lib-blis took AMD's AOCL build,
+        # 2026-12-29). For the words it declares, a word left out means its default, on both sides (2026-12-31)
+        defaults = (r.get('desc') or {}).get('with_defaults')
+        if isinstance(defaults, dict) and defaults:
+            asked = params.get('with') if isinstance(params.get('with'), dict) else {}
+
+            def same(a):
+                made = ((a.get('cmeta') or {}).get('params') or {}).get('with')
+                return same_build_words(defaults, asked, made if isinstance(made, dict) else {})
+
+            artifacts = [a for a in artifacts if same(a)]
+            tmp_artifacts = [a for a in tmp_artifacts if same(a)]
+
         if hasattr(tool_api_code, 'filter_tool_cache_artifacts') and callable(getattr(tool_api_code, 'filter_tool_cache_artifacts')):
             return tool_api_code.filter_tool_cache_artifacts(ctx, artifacts, tmp_artifacts, params, **extra)
+
+        if isinstance(defaults, dict) and defaults:
+            return {'return': 0, 'artifacts': artifacts, 'tmp_artifacts': tmp_artifacts}
 
         return {'return':0}
 

@@ -3,6 +3,15 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.93.0.1)
+- **`with_defaults` of a tool: a request that leaves a `--with` word out no longer takes a build made with another
+  value of it.** The cache takes an entry whose `--with` words include the request's, so a plain request took any
+  build of a tool that keeps one entry per set of words (a plain lib-blis took AMD's AOCL build). A tool now declares
+  in its `_desc.yaml` the words that make another build, each with the value a request without it gets
+  (`with_defaults: {source: flame, threads: pthreads}`); for those words `task/setup` counts a word left out as its
+  default on both sides, and a word asked with its default value is the same request as none. Words a tool does not
+  declare, and tools without the block, behave as before; a tool's own `filter_tool_cache_artifacts` runs after it.
+  `task/setup` (`with_word`, `same_build_words`, `without_defaults`, `filter_cache_artifacts`),
+  `docs/cmeta-aops/tool-abstraction.md`, `tests/cmeta_aops_basic_tests/test_setup_with_defaults.py` (6 tests).
 - **`tool/pip`: a setup of the tool alone takes `--with.cuda_build`**, which tool/pip-vllm reads since 2026-12-28 (the
   test of the words the pip tools read failed on dev). The test of durations on the monotonic clock lists the one-off
   scripts' clean-up of `cx host` (a limit compared with files' modification times) as a place the wall clock is right.

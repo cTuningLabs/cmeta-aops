@@ -33,6 +33,28 @@ After `setup name:X`, `ctx['tasks']['global'][X]` holds (among others):
 `cache: True`, `cache_params: [name, @version, tool_path]` — so a tool is set up once per
 run and reused across runs from the category cache.
 
+### Builds told apart by `--with` words: `with_defaults`
+
+A tool whose builds differ by `--with` words (`cache_params_with: True`: a library built with OpenMP or pthreads, from
+one source or another) keeps one cache entry per set of words. The cache takes an entry whose words *include* the
+request's, so a request that leaves a word out would take an entry made with any value of it: a plain `lib-blis` took
+AMD's AOCL build. Declare the words that make another build, each with the value a request without it gets:
+
+```yaml
+cache_params_with: True
+with_defaults:
+  source: flame          # --with.source: flame | aocl
+  threads: pthreads
+  tuners: False          # a yes/no word: no, false, off, 0 and an absent word are the same
+```
+
+For these words `task/setup` counts a word left out as its default, on both sides: a plain request takes only an
+entry made without `source` or with `source: flame`, and `--with.source=flame` is the same request as none (the
+query leaves out a word asked with its default value). Words the tool does not declare keep the cache's own match;
+leave out a word every build shares, such as `accept_eula` (an entry made after the licence was accepted serves a
+plain request) or `sha256`. A tool's own `filter_tool_cache_artifacts` (api_v1.py) still runs after this, on the
+entries left.
+
 ## `_desc.yaml` — detection (always)
 
 ```yaml
