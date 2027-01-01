@@ -1,0 +1,21 @@
+artifact: 15fb0565236a4cbf
+category: task,c36be4b9314a45e0
+authors: Grigori Fursin
+creation_timestamp: '2027-01-01T10:05:57.000000+00:00'
+generator:
+  method: agent
+  agent: Claude Code
+  model: claude-opus-5-6
+  via: cmeta 0.51.1
+  by: Grigori Fursin
+desc: Tell the disks which blocks are free (TRIM) - a report of what each file system can do, or the trim itself -
+  with each system's own command (fstrim on Linux, defrag.exe on Windows; macOS does it by itself).
+tags:
+  - trim
+  - disk
+  - ssd
+  - discard
+  - fstrim
+  - clean
+uses_categories:
+  task: task,c36be4b9314a45e0

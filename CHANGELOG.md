@@ -3,6 +3,12 @@
 All notable changes to cMeta AOps are documented here, newest first.
 
 ## DEV VERSION (0.93.0.1)
+- **tool/fstrim and task/trim-disk: the free blocks of the disks given back to the disks (TRIM).** After files are
+  deleted, a trim makes an SSD erase them, a virtual disk give the space back to its host, and the data really go from
+  the disk. `cx task run trim-disk` reports the file systems, whether their disks take a trim and what the system does by
+  itself; `cx task run trim-disk run [--volume=<one>]` trims now: `fstrim` of util-linux through sudo on Linux,
+  `defrag.exe /L` as an administrator on Windows; macOS does it by itself and the task says so. The tool finds or
+  installs `fstrim` (util-linux, Linux alone). `tests/cmeta_aops_basic_tests/test_trim_disk.py` (12 tests).
 - **`with_defaults` of a tool: a request that leaves a `--with` word out no longer takes a build made with another
   value of it.** The cache takes an entry whose `--with` words include the request's, so a plain request took any
   build of a tool that keeps one entry per set of words (a plain lib-blis took AMD's AOCL build). A tool now declares

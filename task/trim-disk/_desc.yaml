@@ -1,0 +1,22 @@
+authors: Grigori Fursin
+
+# The free blocks of the disks given back to the disks (TRIM); api_v1.py, README.md
+#
+#   cx task run trim-disk                     the file systems, whether their disks take a trim, and what the system does by itself
+#   cx task run trim-disk run                 trim every one of them now
+#   cx task run trim-disk run --volume=/      this one alone (Windows: --volume=D:)
+
+cache: False
+
+params_map:
+  arg2: action
+
+uses:
+  # What this machine is (the conditions below ask it)
+  - task: runner,1e48cc0c5f6041a5
+
+  # Linux, for the trim itself: fstrim of util-linux, found (or installed) by its tool
+  - task: setup,a2f9b61079ce4333
+    name: fstrim,99f993f3e0684038
+    if_os: linux
+    if: '"{{params.action|status}}"=="run"'

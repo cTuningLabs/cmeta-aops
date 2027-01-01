@@ -1,0 +1,18 @@
+artifact: 99f993f3e0684038
+category: tool,c393ba5c6fa14f66
+authors: Grigori Fursin
+creation_timestamp: '2027-01-01T10:05:57.000000+00:00'
+generator:
+  method: agent
+  agent: Claude Code
+  model: claude-opus-5-6
+  via: cmeta 0.51.1
+  by: Grigori Fursin
+note: "fstrim of util-linux: tells a disk which blocks of a mounted file system are free, so that it really gives them up (TRIM / discard). Linux; the task trim-disk does the same job on every system."
+tags:
+  - fstrim
+  - trim
+  - discard
+  - ssd
+  - disk
+  - util-linux
