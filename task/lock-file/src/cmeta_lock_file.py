@@ -911,6 +911,67 @@ def unlock(cm, path, identity = None, to = None, overwrite = False, passphrase_f
             'seconds': now() - started}
 
 
+def check(cm, path, identity = None, passphrase_file = None, passphrase_env = None, ask = False, say = None,
+          now = time.monotonic, bar = False, opener = None, repeat = None):
+    """Whether a locked file opens with a person's own key - opened in memory and read to its end, written nowhere:
+    nothing of its content is kept, shown or returned (a sealed secret - a disk's recovery key, a password - proven to
+    open without being put in a file; 2027-01-01). Every piece is checked as unlock checks it, so a file cut or
+    changed anywhere does not pass. Returns {'opens': True, 'bytes', 'kind', 'with', 'through', 'seconds'}; raises
+    Failed when it does not open. `opener`: an Opener already open (several files, one passphrase); left open."""
+    say = say or (lambda text: None)
+    path = os.path.abspath(path)
+    if not os.path.isfile(path):
+        raise Failed('no such file: %s' % path)
+    with open(path, 'rb') as f:
+        d, start = read_description(f)
+
+    mine = opener is None
+    opener = opener or Opener(cm, identity)
+    person = opener.person
+    opener.holds(d)
+    through = opener.through(d)
+
+    if mine:
+        opener.open(passphrase_file, passphrase_env, ask, repeat)
+    P, sodium = opener.P, opener.sodium
+    try:
+        file_key = opener.key_of(d)
+    finally:
+        if mine:
+            opener.forget()
+
+    shown = os.path.basename(path)
+    started = now()
+    progress = Progress('checking "%s"' % shown, os.path.getsize(path) - start, say, bar, now)
+    counted = [0]
+
+    def read(n, f = None):
+        piece = f.read(n)
+        progress.add(len(piece))
+        return piece
+
+    def nowhere(data):
+        counted[0] += len(data)                          # the piece is dropped here: only its size is kept
+
+    try:
+        with open(path, 'rb') as fin:
+            fin.seek(start)
+            total = P.open_stream(lambda n: read(n, fin), nowhere, file_key, None, sodium)
+        file_key = None
+        progress.end('checked "%s": it opens with %s (%s inside, in %s; nothing written)'
+                     % (shown, person['name'], size_text(total), time_text(now() - started)))
+    except Failed:
+        raise
+    except Exception as e:
+        raise Failed('does not open: %s' % e)
+    finally:
+        progress.end()
+
+    kind = (d.get('content') or {}).get('kind') or 'file'
+    return {'checked': path, 'opens': True, 'kind': kind, 'bytes': total, 'with': person['name'], 'through': through,
+            'seconds': now() - started}
+
+
 ############################################################################################################
 # many files: everything checked before the first one, one key (lock) or one passphrase (unlock) for all
 
@@ -998,3 +1059,36 @@ def unlock_many(cm, paths, identity = None, overwrite = False, passphrase_file =
     finally:
         opener.forget()
     return {'unlocked': done, 'failed': failed, 'with': opener.person['name']}
+
+
+def check_many(cm, paths, identity = None, passphrase_file = None, passphrase_env = None, ask = False, say = None,
+               now = time.monotonic, bar = False, repeat = None):
+    """check() for several locked files with ONE passphrase: each is a locked file for this person before the
+    passphrase is asked; a failure of one does not stop the others. Returns {'checked': [check()'s answers],
+    'failed': [{'file', 'error'}], 'with'}; raises Failed when the check before refuses."""
+    paths = [os.path.abspath(p) for p in paths]
+    opener = Opener(cm, identity)
+    problems = []
+    for p in paths:
+        try:
+            if not os.path.isfile(p):
+                raise Failed('no such file: %s' % p)
+            with open(p, 'rb') as f:
+                d, _ = read_description(f)
+            opener.holds(d)
+        except Failed as e:
+            problems.append('%s: %s' % (os.path.basename(p), str(e).rstrip('. !')))
+    if problems:
+        raise Failed('nothing was checked, no passphrase was asked: %s' % '; '.join(problems))
+
+    opener.open(passphrase_file, passphrase_env, ask, repeat)
+    done, failed = [], []
+    try:
+        for p in paths:
+            try:
+                done.append(check(cm, p, say = say, now = now, bar = bar, opener = opener))
+            except Failed as e:
+                failed.append({'file': p, 'error': str(e).rstrip('. !')})
+    finally:
+        opener.forget()
+    return {'checked': done, 'failed': failed, 'with': opener.person['name']}

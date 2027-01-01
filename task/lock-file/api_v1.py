@@ -32,7 +32,7 @@ import sys
 
 from task_c36be4b9314a45e0.api.ctask import InitCTask
 
-ACTIONS = ('lock', 'unlock', 'status', 'keys')
+ACTIONS = ('lock', 'unlock', 'status', 'keys', 'check')
 WILD = re.compile(r'[*?\[]')
 
 
@@ -240,7 +240,7 @@ class CTask(InitCTask):
     def run(self,
             ctx: dict,                 # cMeta context
             target: str = '',          # The file or folder to lock; the locked file to unlock or to look at.
-            action: str = '',          # lock (default for a plain file or folder) | unlock | status (default for a locked file) | keys
+            action: str = '',          # lock (default for a plain file or folder) | unlock | status (default for a locked file) | keys | check (opens it in memory, writes nothing)
             key: str = '',             # lock: the key it is locked for - a person's, or a team's (then every holder opens it); default: the key to lock for, else who I am.
             identity: str = '',        # Who I am for this command (default: who I am on this machine): unlock opens with it, a lock with no --key is for it.
             to: str = '',              # The file to make instead of the usual name beside the source.
@@ -261,6 +261,7 @@ class CTask(InitCTask):
             cxt lock-file D:\\backups\\*.tar.zst --key=my-team-key
             cxt lock-file D:\\backups\\my-vm-20261203.tar.zst.locked
             cxt lock-file D:\\backups\\*.locked --action=unlock
+            cxt lock-file D:\\keys\\recovery-key.locked --action=check     (opens in memory only: nothing written or shown)
         """
         con = ctx['control'].get('con', False)
         quiet = ctx['control'].get('quiet', False)
@@ -426,6 +427,23 @@ class CTask(InitCTask):
                 if not several:
                     return dict({'return': 0}, **made[0], **said)
                 return dict(self._many(r, 'locked', len(paths)), **said)
+
+            # check: opened with my key in memory and read to its end, written nowhere - whether it opens, nothing of
+            # what it holds (a sealed secret proven without a plain copy; 2027-01-01)
+            if action == 'check':
+                if to:
+                    return {'return': 1, 'error': 'a check writes nothing: --to has no place here (--action=unlock makes a file)'}
+                if several:
+                    r = L.check_many(self.cm, paths, identity = identity or None, passphrase_file = passphrase_file or None,
+                                     passphrase_env = passphrase_env or None, ask = bool(con and not quiet), say = say, bar = bar,
+                                     repeat = repeat or None)
+                    if con:
+                        print('  with %s; nothing was written' % r['with'])
+                    return self._many(r, 'checked', len(paths))
+                r = L.check(self.cm, paths[0], identity = identity or None, passphrase_file = passphrase_file or None,
+                            passphrase_env = passphrase_env or None, ask = bool(con and not quiet), say = say, bar = bar,
+                            repeat = repeat or None)
+                return dict({'return': 0}, **r)
 
             # unlock: the engine asks the passphrase of my key at the console, hidden - when a person is there; once
             # for all the files

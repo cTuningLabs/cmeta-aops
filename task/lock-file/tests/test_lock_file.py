@@ -1405,3 +1405,68 @@ def test_a_team_to_lock_for_without_its_public_half_is_locked_for_its_holders(ho
     finally:
         code, out = home.cx('protection.key', 'lock_for', '--unset')
         assert code == 0, out
+
+
+############################################################ check: opens in memory, writes nothing (2027-01-01)
+
+def test_a_check_opens_in_memory_and_writes_nothing(home):
+    """--action=check: a sealed secret (a disk's recovery key) proven to open with one's own key without a plain copy -
+    the content is read to its end and dropped; only whether it opens and its size come back."""
+    secret = b'made-up-recovery-key-for-a-test\n' * 3
+    plain = home.file(secret)
+    locked = L.lock(home.cm, plain, 'ana-key')['locked']
+    folder = os.path.dirname(locked)
+    before = sorted(os.listdir(folder))
+
+    r = L.check(home.cm, locked, identity = 'ana-key', passphrase_file = home.phrase('ana-key'))
+    assert r['opens'] is True and r['bytes'] == len(secret) and r['with'].startswith('ana-key,') and r['kind'] == 'file'
+    assert sorted(os.listdir(folder)) == before, 'nothing is written beside it'
+    assert secret not in repr(r).encode() and b'made-up-recovery-key' not in repr(r).encode()
+
+    with pytest.raises(L.Failed) as e:
+        L.check(home.cm, locked, identity = 'ana-key', passphrase_file = home.phrase('ana-key', 'not the passphrase'))
+    assert 'does not open here' in str(e.value)
+
+    raw = bytearray(open(locked, 'rb').read())
+    for at in (len(raw) - 5, description(locked)[1] + 60):
+        changed = bytearray(raw)
+        changed[at] ^= 1
+        bad = os.path.join(folder, 'changed.locked')
+        open(bad, 'wb').write(changed)
+        with pytest.raises(L.Failed) as e:
+            L.check(home.cm, bad, identity = 'ana-key', passphrase_file = home.phrase('ana-key'))
+        assert 'does not open' in str(e.value)
+    os.remove(os.path.join(folder, 'changed.locked'))
+    assert sorted(os.listdir(folder)) == before
+
+
+def test_a_check_of_a_stream_and_of_several_files_with_one_passphrase(home):
+    data = body(2 * PIECE + 777)
+    path, locked = locked_stream(home, data)
+    locked.forget()
+    said = []
+    r = L.check(home.cm, path, identity = 'ben-key', passphrase_file = home.phrase('ben-key'), say = said.append)
+    assert r['bytes'] == len(data) and r['opens'] and said[-1].startswith('checked "%s": it opens with ben-key,' % os.path.basename(path))
+
+    other = L.lock(home.cm, home.file(b'another made-up secret\n'), 'ben-key')['locked']
+    m = L.check_many(home.cm, [path, other], identity = 'ben-key', passphrase_file = home.phrase('ben-key'))
+    assert [x['bytes'] for x in m['checked']] == [len(data), len(b'another made-up secret\n')] and m['failed'] == []
+
+    with pytest.raises(L.Failed) as e:
+        L.check_many(home.cm, [path, other + '.missing'], identity = 'ben-key', passphrase_file = home.phrase('ben-key'))
+    assert 'no passphrase was asked' in str(e.value)
+
+
+def test_the_task_checks_and_refuses_to(home):
+    plug_tasks(home)
+    path = home.file(b'checked the long way\n' * 100)
+    code, out = home.cx('task', 'run', 'lock-file', path, '--key=ben-key', '-q')
+    assert code == 0, out[-600:]
+    folder = os.path.dirname(path)
+    before = sorted(os.listdir(folder))
+    code, out = home.cx('task', 'run', 'lock-file', path + '.locked', '--action=check', '--identity=ben-key',
+                        '--passphrase_file=' + home.phrase('ben-key'))
+    assert code == 0, out[-600:]
+    assert 'it opens with ben-key,' in out and 'checked the long way' not in out and sorted(os.listdir(folder)) == before
+    code, out = home.cx('task', 'run', 'lock-file', path + '.locked', '--action=check', '--to=' + path + '.x', '-q')
+    assert code != 0 and 'writes nothing' in out and not os.path.exists(path + '.x')

@@ -11,6 +11,8 @@ cx task run lock-file <file or folder>                   lock it for the default
 cx task run lock-file <file or folder> --key             choose the key at the console: 0) the default key, then the others
 cx task run lock-file <name>.locked                      what it holds, for whom, whether a key here opens it
 cx task run lock-file <name>.locked --action=unlock      unlock it with my own key (its passphrase is asked, hidden)
+cx task run lock-file <name>.locked --action=check       whether it opens with my own key: opened in memory, read to its
+                                                         end, written nowhere - nothing of what it holds is shown
 cxt unlock-file <name>.locked                            the same, the short way (the task unlock-file, 2026-12-11)
 cxt lock-file D:\backups\*.tar.zst --key=<key>           several files: a wildcard, or the names one after the other
 cxt unlock-file D:\backups\*.locked                      several locked files, ONE passphrase for all of them

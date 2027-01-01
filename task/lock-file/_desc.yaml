@@ -14,6 +14,8 @@ authors: Grigori Fursin
 #                                                            then the others sorted by name (2026-12-12)
 #   cx task run lock-file <name>.locked                      what it holds, for whom, whether a key here opens it
 #   cx task run lock-file <name>.locked --action=unlock      unlock with my own key: its passphrase is asked, hidden
+#   cx task run lock-file <name>.locked --action=check       whether it opens with my own key: opened in memory and read to
+#                                                            its end, written nowhere, nothing of it shown (2027-01-01)
 #   cxt lock-file D:\backups\*.zst --key=<key>              several files: a wildcard, or the names one after the other
 #                                                            (an unlock of several asks the passphrase once; 2026-12-12)
 #
@@ -37,7 +39,7 @@ params_map:
 
 cli_params:
   action:
-    values: [lock, unlock, status, keys]
+    values: [lock, unlock, status, keys, check]
   # --key alone: the keys of this machine to choose from at the console (2026-12-12)
   key:
     bare: choose from the keys of this machine
