@@ -4408,9 +4408,15 @@ class Category(InitCategory):
         # a machine that archives itself (on_host: true) and is not this one: the same command run there, its lines
         # streamed back (2026-11-11: the fleet's backups started from the Hub)
         if block['on_host'] and not self._here(h):
-            words = [f'cx host archive {h["alias"]}'] + [f'--{k}={v}' for k, v in (('to', to), ('paths', paths), ('exclude', exclude),
-                                                                                  ('keep', keep), ('incremental', incremental),
-                                                                                  ('protect', protect)) if v not in (None, '')]
+            # a list is one --<word>+=<item> per item, and every word is quoted for the host's shell (2026-12-31: a list
+            # went as its Python form, "--exclude=['/proc', '/sys']", and its spaces made stray words there)
+            words = [f'cx host archive {h["alias"]}']
+            for k, v in (('to', to), ('paths', paths), ('exclude', exclude), ('keep', keep), ('incremental', incremental),
+                         ('protect', protect)):
+                if isinstance(v, (list, tuple)):
+                    words += [shlex.quote(f'--{k}+={x}') for x in v]
+                elif v not in (None, ''):
+                    words.append(shlex.quote(f'--{k}={v}'))
             words += [w for w, on in (('--dry_run', dry_run), ('--copy_only', copy_only), ('--full', full), ('--check=no', no_check)) if on]
             if con:
                 print(f'=== {h["alias"]} archives itself onto its own drives: {" ".join(words)}', flush=True)
@@ -5102,6 +5108,13 @@ class Category(InitCategory):
         lines = ['EXISTS() { [ -e "$1" ] || sudo -n test -e "$1" 2>/dev/null; }',
                  'P=(' + ' '.join(_archive_rel(p) for p in block['paths']) + ')',
                  'X=(' + ' '.join(_archive_rel(p) for p in block['exclude']) + ')',
+                 # "/" is its top folders (2026-12-31: as "" tar got an empty name and du measured /proc - 141.6 TB),
+                 # less the excluded ones and the file systems without files of their own (proc, sysfs, tmpfs ...)
+                 'P2=(); for p in "${P[@]}"; do if [ -n "$p" ]; then P2+=("$p"); continue; fi; '
+                 'for d in /* /.[!.]* /..?*; do { [ -e "$d" ] || [ -L "$d" ]; } || continue; d=${d#/}; s=; '
+                 'for x in "${X[@]}"; do [ "$x" = "$d" ] && s=excluded; done; '
+                 'case "$(stat -f -c %T "/$d" 2>/dev/null)" in proc|sysfs|tmpfs|devtmpfs|devpts|cgroup*|ramfs|securityfs|debugfs|tracefs|efivarfs|pstore|bpf|configfs|fusectl|mqueue|hugetlbfs|autofs) s=${s:-virtual};; esac; '
+                 'if [ -n "$s" ]; then printf "ROOT-LEFT-OUT /%s %s\\n" "$d" "$s" >&2; else P2+=("$d"); fi; done; done; P=("${P2[@]}")',
                  'E=(); MISSING=(); for p in "${P[@]}"; do if EXISTS "/$p"; then E+=("$p"); else MISSING+=("/$p"); fi; done']
         return '\n'.join(lines) + '\n'
 
@@ -5154,10 +5167,13 @@ class Category(InitCategory):
         size = sum(int(l.split()[1]) for l in text.splitlines() if l.startswith('SIZE ') and l.split()[1:2] and l.split()[1].isdigit())
         size -= sum(int(l.split()[1]) for l in text.splitlines() if l.startswith('EXCL ') and l.split()[1:2] and l.split()[1].isdigit())
         missing = [l.split(' ', 1)[1] for l in text.splitlines() if l.startswith('MISSING ')]
+        left = [l.split(' ', 1)[1] for l in err.decode('utf-8', 'replace').splitlines() if l.startswith('ROOT-LEFT-OUT ')]
+        if con and left:
+            print('    "/" is its top folders, without: ' + ', '.join(left), flush=True)
         if size <= 0 and not missing:
             return self.cm.error(f'{h["alias"]}: the sizes could not be read (ssh exit {r["process"].returncode}): '
                                  + ((err.decode('utf-8', 'replace').strip()[-300:] + ' ' + text.strip()[-300:]).strip() or 'no answer'))
-        return {'return': 0, 'bytes': max(size, 0), 'missing': missing}
+        return {'return': 0, 'bytes': max(size, 0), 'missing': missing, 'root_left_out': left}
 
     def _archive_stream(self, h, block, part, estimate, con, tools, snar='', fresh=False, lock=None, checking=True):
         """sudo tar | zstd on the host, its stdout written to part: a line every 10 s (read of the estimate, the speed,

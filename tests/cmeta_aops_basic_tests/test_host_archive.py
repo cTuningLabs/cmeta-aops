@@ -1428,3 +1428,50 @@ def test_a_machine_that_archives_itself_is_given_check_no(host, monkeypatch):
     assert host.archive_({'control': {'con': False}}, arg1='vm-a', verify='false', check='no')['return'] == 0
     r = host.archive_({'control': {'con': False}}, arg1='vm-a', verify='maybe')
     assert r['return'] > 0 and '--check (--verify) is yes or no' in r['error'], r
+
+
+def test_a_machine_that_archives_itself_is_given_lists_word_by_word(host, monkeypatch):
+    # 2026-12-31: --exclude+=/proc --exclude+=/sys went as "--exclude=['/proc', '/sys']" and broke the command there
+    h = dict(HOST, desc={'archive': {'to': ['X1'], 'paths': ['~'], 'on_host': True}})
+    monkeypatch.setattr(host, '_get_host', lambda ctx, name, project=None: {'return': 0, 'host': h})
+    monkeypatch.setattr(host, '_here', lambda hh: False)
+    seen = {}
+
+    def run_(ctx, arg1=None, arg2=None, timeout=None):
+        seen['words'] = arg2
+        return {'return': 0}
+    monkeypatch.setattr(host, 'run_', run_)
+    assert host.archive_({'control': {'con': False}}, arg1='vm-a', paths='/', exclude=['/proc', '/home/me/my files'],
+                         keep=2, dry_run=True)['return'] == 0
+    w = seen['words']
+    assert "--exclude+=/proc '--exclude+=/home/me/my files'" in w and '--paths=/' in w and '--keep=2' in w, w
+    assert '[' not in w and w.endswith('--dry_run -q'), w
+    host.archive_({'control': {'con': False}}, arg1='vm-a', exclude='/proc,/sys')
+    assert '--exclude=/proc,/sys' in seen['words'], 'a text stays one word, as before'
+
+
+def test_the_root_is_its_top_folders_without_the_excluded_and_virtual_ones(host, capsys):
+    # 2026-12-31: "--paths=/" became an empty name - tar was given "" and du measured /proc (an estimate of 141.6 TB)
+    s = host._archive_paths_script({'paths': ['/'], 'exclude': ['/home/u/.cache', '/snap']})
+    assert "P=('')" in s and 'for d in /* /.[!.]* /..?*' in s and 'proc|sysfs|tmpfs|devtmpfs' in s
+    assert s.index('P=("${P2[@]}")') < s.index('if EXISTS "/$p"')
+
+    def popen(h, script):
+        return {'return': 0, 'process': FakeProcess(b'SIZE 4096 /etc\nSIZE 8192 /home\nEXCL 1024 /home/u/.cache\n',
+                                                     b'ROOT-LEFT-OUT /proc virtual\nROOT-LEFT-OUT /snap excluded\n')}
+    host._ssh_popen = popen
+    r = host._archive_estimate(HOST, {'paths': ['/'], 'exclude': ['/home/u/.cache', '/snap'], 'level': 3}, con=True)
+    assert r['bytes'] == 4096 + 8192 - 1024 and r['root_left_out'] == ['/proc virtual', '/snap excluded']
+    assert '"/" is its top folders, without: /proc virtual, /snap excluded' in capsys.readouterr().out
+
+
+@pytest.mark.skipif(os.name == 'nt' or not shutil.which('bash') or not os.path.isdir('/proc/self'),
+                    reason='the script runs in bash on a Linux host (it reads / and stat -f there, nothing else)')
+def test_the_root_expands_on_a_real_linux(host):
+    show = ('cd / || exit 9\n' + host._archive_paths_script({'paths': ['/'], 'exclude': ['/usr']})
+            + 'for p in "${E[@]}"; do printf "E %s\\n" "$p"; done\n')
+    r = subprocess.run(['bash', '-s'], input=show.encode('utf-8'), capture_output=True, timeout=120)
+    got = r.stdout.decode('utf-8', 'replace').split()
+    left = r.stderr.decode('utf-8', 'replace')
+    assert 'etc' in got and 'usr' not in got and 'proc' not in got and '' not in got
+    assert 'ROOT-LEFT-OUT /proc virtual' in left and 'ROOT-LEFT-OUT /usr excluded' in left
