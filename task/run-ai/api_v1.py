@@ -549,8 +549,12 @@ class CTask(InitCTask):
             return self.cm.error('the run %s of %s is in a terminal of %s: a program cannot type into it from outside (Windows only)' % (
                 run.get('stamp'), cref, sys.platform))
         helper = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'console_input.py')
+        # a harness whose task declares console_message: paste gets a message as a bracketed paste (a "!" typed key by
+        # key switched OpenCode's prompt to its shell); --as_typed: keys, as a person types them (an answer to a question)
+        decl = self._harness_decl(run.get('harness') or entry.get('harness') or '') or {}
+        paste = not as_typed and str((decl.get('declared') or {}).get('console_message') or '') == 'paste'
         try:
-            pr = subprocess.run([sys.executable, helper, str(run.get('pid')), '1'], input=text.encode('utf-8'),
+            pr = subprocess.run([sys.executable, helper, str(run.get('pid')), '1'] + (['paste'] if paste else []), input=text.encode('utf-8'),
                                 capture_output=True, timeout=SEND_SECONDS, creationflags=0x00000008)     # DETACHED_PROCESS: no console
         except subprocess.TimeoutExpired:
             return self.cm.error('not sent to %s: no answer within %d s' % (cref, SEND_SECONDS))

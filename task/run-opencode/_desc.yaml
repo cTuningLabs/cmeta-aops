@@ -14,6 +14,11 @@ harness:
   # the flags that continue a native session ({session}: its id); chooses_session_id: cMeta names a new one
   wires: [anthropic, openai]
   resume: ['--session', '{session}']
+  # console_message: paste - a message typed into its console from outside (cxt run-ai --send, the page AI sessions)
+  # goes as a bracketed paste (ESC[200~ ... ESC[201~), as a terminal pastes: every character stays text, a new line
+  # stays in the message; typed key by key a "!" may switch its prompt to a shell. Without it: key by key (Codex
+  # shows the paste marks as text)
+  console_message: paste
 
 # Run the "opencode" CLI (OpenCode.AI) non-interactively on an assembled prompt
 # and exit. Same flags as the sister tasks "run-claude" and "run-codex":

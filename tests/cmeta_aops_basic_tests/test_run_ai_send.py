@@ -94,6 +94,19 @@ class Project:
             p.wait()
 
 
+def test_a_message_goes_as_a_paste_where_the_harness_declares_it(keys, monkeypatch):
+    # 2027-01-02: typed key by key, a "!" switched OpenCode's prompt to its shell; a harness whose task declares
+    # console_message: paste gets the text as a bracketed paste (when its console takes VT input), the Enter alone
+    calls = []
+    monkeypatch.setattr(keys, '_type', lambda pid, text, paste=False: calls.append((text, paste)) or len(text))
+    monkeypatch.setattr(keys.time, 'sleep', lambda s: None)
+    if os.name == 'nt':
+        keys.type_into(1, 'a ! b', enter=True, paste=True)
+        keys.type_into(1, 'a ! b', enter=True)
+        assert calls == [('a ! b', True), ('\r', False), ('a ! b', False), ('\r', False)]
+    assert keys.PASTE_START == '\x1b[200~' and keys.PASTE_END == '\x1b[201~'
+
+
 def send(cm, **params):
     request = {'category': 'task', 'command': 'run', 'arg1': 'run-ai', 'con': False}
     request.update(params)

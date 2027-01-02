@@ -17,6 +17,11 @@ each character's key on this keyboard (VkKeyScanW), a control character as its l
 the Enter alone a moment later: a harness that reads a fast burst of keys as a paste takes the text whole, then the
 Enter submits it (a newline inside the text adds a line in Claude Code's prompt).
 
+A harness whose task declares `console_message: paste` (Claude Code, OpenCode) gets the text as a bracketed paste
+(ESC[200~ ... ESC[201~), as a terminal pastes, when its console takes VT input (2027-01-02): typed key by key, a "!"
+switched OpenCode's prompt to its shell and the message ran as a PowerShell command. Codex shows those marks as text:
+key by key for it (it declares nothing).
+
 The same way as the page cserver.ai.sessions types into such a console (its files/console_mirror.py, which also reads
 the console); here only what typing needs. Standard library only (ctypes).
 """
@@ -29,6 +34,7 @@ import time
 
 SHIFT, LALT, LCTRL = 0x0010, 0x0002, 0x0008
 ENTER_PAUSE = 0.4           # seconds between the text and the Enter
+PASTE_START, PASTE_END = '\x1b[200~', '\x1b[201~'
 
 
 def key_events(text, vt, vk_of=None):
@@ -104,8 +110,9 @@ def _vk_of(ch):
     return scan & 0xFF, (SHIFT if shift & 1 else 0) | (LCTRL if shift & 2 else 0) | (LALT if shift & 4 else 0)
 
 
-def _type(pid, text):
-    """Attach to the console of pid, type the text, leave -> how many key events were written."""
+def _type(pid, text, paste=False):
+    """Attach to the console of pid, type the text (paste: as a bracketed paste when the console takes VT input), leave
+    -> how many key events were written."""
     _k32.FreeConsole()
     if not _k32.AttachConsole(int(pid)):
         raise OSError('cannot attach to the console of process %d: %s' % (int(pid), ctypes.WinError(ctypes.get_last_error())))
@@ -118,7 +125,7 @@ def _type(pid, text):
             raise OSError('cannot open the input of that console: %s' % ctypes.WinError(ctypes.get_last_error()))
         mode = wintypes.DWORD()
         vt = bool(_k32.GetConsoleMode(inp, ctypes.byref(mode)) and mode.value & 0x0200)
-        events = key_events(text, vt, vk_of=_vk_of)
+        events = key_events(PASTE_START + text + PASTE_END if paste and vt else text, vt, vk_of=_vk_of)
         if not events:
             return 0
         arr = (_INPUT * len(events))()
@@ -139,11 +146,12 @@ def _type(pid, text):
         _k32.FreeConsole()
 
 
-def type_into(pid, text, enter=True, pause=ENTER_PAUSE):
-    """The text typed into the console of pid, then (enter) Enter a moment later -> how many key events were written."""
+def type_into(pid, text, enter=True, pause=ENTER_PAUSE, paste=False):
+    """The text typed into the console of pid (paste: as a bracketed paste), then (enter) Enter a moment later -> how
+    many key events were written."""
     if os.name != 'nt':
         raise OSError('a console of another process is typed into on Windows only')
-    n = _type(pid, text) if text else 0
+    n = _type(pid, text, paste) if text else 0
     if enter:
         time.sleep(pause)
         try:
@@ -154,10 +162,10 @@ def type_into(pid, text, enter=True, pause=ENTER_PAUSE):
 
 
 def main(argv):
-    """python console_input.py <pid> 0|1 (Enter after the text), the text on stdin -> one line of JSON."""
+    """python console_input.py <pid> 0|1 (Enter after the text) [paste], the text on stdin -> one line of JSON."""
     try:
         text = sys.stdin.buffer.read().decode('utf-8')
-        answer = {'typed': type_into(int(argv[1]), text, enter=argv[2] == '1')}
+        answer = {'typed': type_into(int(argv[1]), text, enter=argv[2] == '1', paste=argv[3:4] == ['paste'])}
     except Exception as e:
         answer = {'error': str(e)}
     sys.stdout.write(json.dumps(answer) + '\n')
