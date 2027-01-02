@@ -306,6 +306,40 @@ def test_claude_sessions_are_found_and_exported(tmp_path, monkeypatch):
     assert C.export_session("claude", "other", str(project)) is None
 
 
+def test_claude_messages_sent_during_a_turn_are_the_persons_and_the_harness_own_turns_are_not(tmp_path, monkeypatch):
+    # 2027-01-02: a message typed while a turn runs is an attachment in Claude Code's record (every transcript lacked
+    # it); the summary of a compaction and the notice of a background task are user entries the person never typed
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    project = tmp_path / "p"
+    project.mkdir()
+    folder = pathlib.Path(C.claude_project_dirs(str(project))[0])
+    put(folder / "sess-2.jsonl", [
+        {"type": "user", "timestamp": "2027-01-02T16:00:00.000Z", "message": {"content": "build the page"}},
+        {"type": "assistant", "timestamp": "2027-01-02T16:00:05.000Z", "message": {"content": [{"type": "text", "text": "Building it."}]}},
+        {"type": "queue-operation", "operation": "enqueue", "timestamp": "2027-01-02T16:00:09.000Z", "content": "and a dark theme"},
+        {"type": "attachment", "timestamp": "2027-01-02T16:00:09.000Z", "attachment": {
+            "type": "queued_command", "prompt": "and a dark theme", "commandMode": "prompt", "origin": {"kind": "human"},
+            "timestamp": "2027-01-02T16:00:09.000Z"}},
+        {"type": "attachment", "attachment": {"type": "queued_command", "prompt": "an older record names no origin"}},
+        {"type": "attachment", "attachment": {"type": "queued_command", "prompt": "from a program", "origin": {"kind": "cron"}}},
+        {"type": "attachment", "attachment": {"type": "edited_text_file", "filename": "a.txt"}},
+        {"type": "user", "timestamp": "2027-01-02T16:10:00.000Z", "origin": {"kind": "task-notification"},
+         "message": {"content": "<task-notification>\n<task-id>b1</task-id>\n</task-notification>"}},
+        {"type": "user", "message": {"content": "<task-notification>\n<task-id>b2</task-id>\n</task-notification>"}},
+        {"type": "user", "timestamp": "2027-01-02T16:20:00.000Z", "isCompactSummary": True, "isVisibleInTranscriptOnly": True,
+         "message": {"content": "This session is being continued from a previous conversation ..."}},
+        {"type": "assistant", "timestamp": "2027-01-02T16:20:05.000Z", "message": {"content": [{"type": "text", "text": "Done, both."}]}},
+    ])
+    messages = C.export_session("claude", "sess-2", str(project))
+    assert [(role, blocks) for role, ts, blocks in messages] == [
+        ("user", [("text", "build the page")]),
+        ("assistant", [("text", "Building it.")]),
+        ("user", [("text", "and a dark theme")]),
+        ("user", [("text", "an older record names no origin")]),
+        ("assistant", [("text", "Done, both.")])]
+    assert messages[2][1] and messages[2][1] >= messages[1][1]      # its time: when it was sent
+
+
 def test_a_long_project_path_finds_the_folder_claude_code_shortened(tmp_path, monkeypatch):
     # Claude Code cuts a slug longer than 200 characters to 200 and appends "-<hash of the path>"; the hash depends on
     # its runtime, so run-ai takes the folders with the prefix - not one whose sessions ran in another folder

@@ -50,7 +50,7 @@ MAX_TRANSCRIPT = 6000000  # bytes; beyond it the oldest segments are summarised 
 
 HARNESS_KEY = {'antigravity': 'agy'}    # harness names that share one native store
 CLAUDE_META_TAGS = ('<command-name>', '<command-message>', '<command-args>', '<local-command-stdout>', '<local-command-caveat>',
-                    '<system-reminder>', '<user-prompt-submit-hook>')
+                    '<system-reminder>', '<user-prompt-submit-hook>', '<task-notification>')
 
 
 def _glob(directory, *pattern):
@@ -529,14 +529,28 @@ def claude_export(project_path, sid):
             except Exception:
                 continue
             t = d.get('type')
+            if t == 'attachment' and not d.get('isSidechain'):
+                # a message the person sent while a turn ran is no user entry: Claude Code keeps it as an attachment
+                # the model reads with its next tool result - a message of the person all the same (2027-01-02: the
+                # transcripts lacked every such message)
+                a = d.get('attachment') if isinstance(d.get('attachment'), dict) else {}
+                origin = a.get('origin') if isinstance(a.get('origin'), dict) else {}
+                if (a.get('type') == 'queued_command' and a.get('commandMode', 'prompt') == 'prompt'
+                        and origin.get('kind') in (None, 'human')):
+                    blocks = [(k, v) for k, v in _blocks(a.get('prompt')) if k == 'text' and str(v).strip()]
+                    if blocks:
+                        out.append(('user', local_ts(a.get('timestamp') or d.get('timestamp')), blocks))
+                continue
             if t not in ('user', 'assistant') or d.get('isSidechain'):
                 continue
             msg = d.get('message') or {}
             blocks = _blocks(msg.get('content'))
             if not blocks or all(k == 'result' for k, _ in blocks):
                 continue
-            if t == 'user' and d.get('isMeta'):
-                continue
+            if t == 'user' and (d.get('isMeta') or d.get('isCompactSummary')):
+                continue            # (a compaction's summary: the harness's words; what it sums up is in the file before it)
+            if t == 'user' and isinstance(d.get('origin'), dict) and d['origin'].get('kind') not in (None, 'human'):
+                continue            # a turn the harness began itself - the notice of a background task that ended ...
             blocks = [(k, v) for k, v in blocks if k != 'result']
             if t == 'user':
                 # slash commands and their output are recorded as user entries: not part of the conversation
@@ -1018,6 +1032,8 @@ def opencode_export(sid):
                 except Exception:
                     continue
                 if p.get('type') == 'text':
+                    if role == 'user' and p.get('synthetic'):
+                        continue    # (OpenCode's own words in the person's place: "The following tool was executed by the user")
                     blocks.append(('text', str(p.get('text') or '')))
                 elif p.get('type') == 'tool':
                     blocks.append(('tool', '%s %s' % (p.get('tool') or '?', ' '.join(json.dumps((p.get('state') or {}).get('input') or {}, ensure_ascii=False).split())[:160])))

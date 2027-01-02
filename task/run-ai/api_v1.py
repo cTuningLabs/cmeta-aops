@@ -90,6 +90,9 @@ works with) is a plain source (2026-11-10): the harness is told what it is and w
 (its name and desc from its _cmeta), and may read it, so it goes there instead of searching; nothing of it is staged
 or guarded.
 
+After a run with a conversation, this machine's commands of the key "after_run" of the same config artifact are run
+(2027-01-02): {<name>: {command: [...], when_context: [<cRef with its UID>, ...], timeout: <s>}} - see _after_run.
+
 The memory and skills of the artifacts a project uses (its `ai_uses`, --context) are read-only for a run, and changed
 only on the user's word (pending.py) - by run-ai itself, so the same for every harness, platform and
 permission mode: a session that wants to change one stages the new version under the project's own
@@ -199,6 +202,9 @@ LOCAL_AI_USES_KEY = 'local_ai_uses'
 CONFIG_TOKENS_KEY = 'max_context_tokens'
 CONFIG_TRIM_KEY = 'trim_context'        # true: --trim_context on every run of this machine
 CONFIG_OTHER_RUNS_KEY = 'other_runs'    # report (default) | ask | refuse: a run of this project recorded as running on another machine
+CONFIG_AFTER_RUN_KEY = 'after_run'      # {<name>: {command, when_context, timeout}}: run after each run of this machine (_after_run)
+AFTER_RUN_TIMEOUT = 300                 # seconds a command after a run may take, unless its entry says otherwise
+AFTER_RUN_NAMES = ('project', 'conversation', 'harness', 'session', 'log', 'python')     # {name} in a command's words
 OTHER_RUNS_MODES = ('report', 'ask', 'refuse')
 RUN_REF_ENV = 'CMETA_AI_RUN'                    # the run a request belongs to, for a gateway that asks for it (ai.gateway RUN_VAR)
 SEND_SECONDS = 20                               # --send: how long typing a message into another run's console may take
@@ -1069,6 +1075,76 @@ class CTask(InitCTask):
             return cfg if isinstance(cfg, dict) else {}
         except Exception:
             return {}
+
+    def _after_run(self, project_path, cref, conv_id, harness, session, sources, log_dir):
+        """This machine's commands after a run with a conversation (2027-01-02, the owner: the session file of a
+        project kept whole whatever the harness): the key after_run of the config artifact task-run-ai,
+        {<name>: {"command": [<word>, ...], "when_context": [<cRef with its UID>, ...], "timeout": <seconds>}}.
+        A word may hold {project} {conversation} {harness} {session} {log} {python} and a path {{{<cRef>}}}/<path>
+        (found through the engine, as utils find_by_cid does); when_context: only after a run whose project or context
+        is one of these artifacts, compared by their UIDs. The command runs in the project's folder with no input,
+        its output kept; it never changes how the run ended. -> [notes for the run's record]."""
+        entries = self._run_ai_config().get(CONFIG_AFTER_RUN_KEY)
+        if not isinstance(entries, dict) or not entries:
+            return []
+        import subprocess
+        try:
+            from cmeta.utils.sys import decode_output
+        except ImportError:                                     # (an engine before decode_output)
+            decode_output = lambda b: b.decode('utf-8', 'replace')
+        here = {self._cref_parts(s.get('label') or '')[3] for s in sources or []} | {self._cref_parts(cref or '')[3]}
+        here.discard('')
+        values = {'project': project_path, 'conversation': conv_id or '', 'harness': harness or '', 'session': session or '',
+                  'log': log_dir or '', 'python': sys.executable}
+        notes = []
+        for name, entry in sorted(entries.items()):
+            entry = entry if isinstance(entry, dict) else {'command': entry}
+            words = entry.get('command')
+            words = [words] if isinstance(words, str) else words
+            if not isinstance(words, list) or not words:
+                notes.append('after_run %s: no command - nothing run' % name)
+                continue
+            wanted = entry.get('when_context')
+            if wanted:
+                wanted = [wanted] if isinstance(wanted, str) else wanted
+                uids = [self._cref_parts(w)[3] for w in wanted]
+                if not all(uids):
+                    notes.append('after_run %s: when_context names an artifact without its UID - nothing run' % name)
+                    continue
+                if not here & set(uids):
+                    continue                                    # (not for this run: no note)
+            argv, missing = [], []
+            for w in words:
+                w = str(w)
+                for m in re.findall(r'\{\{\{[^{}]+\}\}\}[^\s"\']*', w):
+                    r = self.cm.access({'category': 'utils', 'command': 'find_by_cid', 'arg1': m, 'con': False})
+                    if r.get('return', 1) == 0 and r.get('path'):
+                        w = w.replace(m, r['path'])
+                    else:
+                        missing.append(m)
+                for k in AFTER_RUN_NAMES:
+                    w = w.replace('{%s}' % k, values[k])
+                argv.append(w)
+            if missing:
+                notes.append('after_run %s: not found on this machine: %s - nothing run' % (name, ', '.join(missing)))
+                continue
+            try:
+                timeout = float(entry.get('timeout') or AFTER_RUN_TIMEOUT)
+            except (TypeError, ValueError):
+                timeout = AFTER_RUN_TIMEOUT
+            t0 = time.monotonic()
+            try:
+                pr = subprocess.run(argv, cwd=project_path, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
+            except subprocess.TimeoutExpired:
+                notes.append('after_run %s: stopped after %.0f s' % (name, timeout))
+                continue
+            except OSError as e:
+                notes.append('after_run %s: could not start (%s)' % (name, e))
+                continue
+            said = [x.strip() for x in (decode_output(pr.stdout) + '\n' + decode_output(pr.stderr)).splitlines() if x.strip()]
+            notes.append('after_run %s: %s in %.1f s%s' % (name, 'done' if pr.returncode == 0 else 'exit code %s' % pr.returncode,
+                                                          time.monotonic() - t0, (' - ' + said[-1][:300]) if said else ''))
+        return notes
 
     @staticmethod
     def _cref_parts(c):
@@ -3424,6 +3500,13 @@ class CTask(InitCTask):
                 CONV.save_conversation(conv)
             except Exception as e:
                 after_notes.append('the transcript could not be written: %s' % e)
+            # this machine's commands after a run (config task-run-ai, after_run), when it has any
+            if not scratch and not no_log:
+                try:
+                    after_notes += self._after_run(project_path, cref, conv['id'], hk, run_entry.get('session') or current or '',
+                                                   sources, log_dir)
+                except Exception as e:
+                    after_notes.append('after_run: %s' % e)
 
         # 6b. the used artifacts are read-only for a run: about what changed in their memory and skills without the
         #     user's word the user is asked; not kept - or with nobody to ask - it becomes a proposal and is put back

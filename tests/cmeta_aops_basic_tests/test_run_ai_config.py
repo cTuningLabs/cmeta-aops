@@ -247,3 +247,49 @@ def test_last_seen_is_recorded_kept_and_never_given_to_the_harness(run_ai, tmp_p
     assert t._record_last_seen(str(project), 'claude', {'model': 'claude-fable-5-1', 'since': 'x'}).endswith('(what the session ran with)')
     assert yaml.safe_load((project / '_desc.yaml').read_text(encoding='utf-8'))['run_ai_config']['model'] == 'claude-fable-5-1'
     assert t._record_last_seen(str(project), 'claude', {}) == ''
+
+
+def test_this_machines_commands_after_a_run(run_ai, tmp_path):
+    """after_run of the config task-run-ai (2027-01-02, the session file kept whole whatever the harness): a command
+    with the run's words in it, run after a run whose project or context names one of its artifacts by UID; a path
+    {{{cRef}}}/... found through the engine; nothing run for an entry that names an artifact without its UID or a
+    path that is not there."""
+    CTask = run_ai['CTask']
+    t = CTask.__new__(CTask)
+    project, log = tmp_path / 'project', tmp_path / 'project' / '!AI' / 'log'
+    log.mkdir(parents=True)
+    tool = tmp_path / 'tools' / 'keep.py'
+    tool.parent.mkdir()
+    tool.write_text('import os, sys\nopen(os.path.join(os.getcwd(), "seen.txt"), "w").write(" ".join(sys.argv[1:]))\n'
+                    'print("kept:", sys.argv[1])\n', encoding='utf-8')
+
+    class Engine:
+        def access(self, i):
+            known = {'{{{rules::mine,1111111111111111}}}/keep.py': str(tool)}
+            return {'return': 0, 'path': known[i['arg1']]} if i['arg1'] in known else {'return': 16, 'error': 'not found'}
+    t.cm = Engine()
+    entry = {'command': ['{python}', '{{{rules::mine,1111111111111111}}}/keep.py', '{conversation}', '--h={harness}',
+                         '{session}', '{project}'],
+             'when_context': ['rules::mine,1111111111111111']}
+    config = {'after_run': {'keep': entry}}
+    t._run_ai_config = lambda: config
+    sources = [{'label': 'rules,2222222222222222::mine,1111111111111111'}]
+
+    notes = t._after_run(str(project), '', '20270102-1749', 'opencode', 'ses_1', sources, str(log))
+    assert len(notes) == 1 and notes[0].startswith('after_run keep: done in ') and notes[0].endswith('kept: 20270102-1749')
+    assert (project / 'seen.txt').read_text() == '20270102-1749 --h=opencode ses_1 %s' % project
+
+    # another context: nothing run, nothing said; the project itself may carry the rule
+    (project / 'seen.txt').unlink()
+    assert t._after_run(str(project), '', 'c', 'claude', 's', [{'label': 'rules::other,3333333333333333'}], str(log)) == []
+    assert not (project / 'seen.txt').exists()
+    assert t._after_run(str(project), 'rules::mine,1111111111111111', 'c', 'claude', 's', [], str(log))[0].endswith('kept: c')
+
+    # an artifact named without its UID, a path not on this machine, no config: nothing run
+    entry['when_context'] = ['rules::mine']
+    assert 'without its UID' in t._after_run(str(project), '', 'c', 'claude', 's', sources, str(log))[0]
+    entry['when_context'] = ['rules::mine,1111111111111111']
+    entry['command'][1] = '{{{rules::gone,4444444444444444}}}/keep.py'
+    assert 'not found on this machine' in t._after_run(str(project), '', 'c', 'claude', 's', sources, str(log))[0]
+    config.clear()
+    assert t._after_run(str(project), '', 'c', 'claude', 's', sources, str(log)) == []

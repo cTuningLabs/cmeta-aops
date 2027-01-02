@@ -596,6 +596,7 @@ cxt run-ai --project=<an artifact of that repository> --dry_run   # the source s
 | `write` | what a run may write when no flag says so: `ask` (the default), `project`, `all` or `none` (the next section) |
 | `other_runs` | a run of this project recorded as running on another machine: `report` (the default: one line, no question), `ask` or `refuse` (the section "Several machines") |
 | `prompt_cache_minutes` | how long the provider is asked to keep the prompt cache of a run on a key when `--prompt_cache_minutes` is not given: 60 when the key is not there, `0` to leave it to the harness (the section "The prompt cache") |
+| `after_run` | this machine's commands after each run with a conversation (the next section) |
 
 ```bash
 cx config set task-run-ai --meta.max_context_tokens=40000
@@ -606,6 +607,29 @@ cx config set task-run-ai --meta.prompt_cache_minutes=5
 cx config set task-run-ai --meta.main_screen=yes
 cx config set task-run-ai --meta.autocompact=400k
 cx config show task-run-ai
+```
+
+## This machine's commands after a run: `after_run`
+
+After each run with a conversation (not `--scratch`, not `--no_log`), when its transcript is written, run-ai runs the
+commands of the key `after_run` - for example one that keeps a record of the project whole whatever the harness did
+(2027-01-02). Each entry has a name of its own:
+
+| Word | Meaning |
+|---|---|
+| `command` | the program and its words; a word may hold `{project}` (the project's folder), `{conversation}`, `{harness}`, `{session}` (the harness's session id), `{log}` (the project's `!AI/log`), `{python}` (the Python run-ai runs on), and a path `{{{<cRef>}}}/<path>` found through the engine as `cx utils find_by_cid` finds it |
+| `when_context` | optional: only after a run whose project or context (`ai_uses`, `--context`) is one of these artifacts - each named with its UID, compared by the UID |
+| `timeout` | seconds it may take (default 300) |
+
+The command runs in the project's folder with no input; its last line goes into the run's record (`- after_run <name>:
+done in 0.6 s - ...`), and it never changes how the run ended. A path that is not on this machine, or an artifact of
+`when_context` without its UID, runs nothing and says so.
+
+```bash
+cx config set task-run-ai "--meta.after_run.keep-notes.command+={python}" \
+  "--meta.after_run.keep-notes.command+={{{my.project::notes,0123456789abcdef}}}/scripts/keep.py" \
+  "--meta.after_run.keep-notes.command+={project}" "--meta.after_run.keep-notes.command+=--conversation={conversation}" \
+  "--meta.after_run.keep-notes.when_context+=my.project::notes,0123456789abcdef"
 ```
 
 ## What a run may write: `--write`, `-w`, and the config
